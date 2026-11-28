@@ -4583,6 +4583,7 @@ dependencies = [
  "simd-adler32",
  "simdutf8",
  "smallvec",
+ "subtle",
  "syn 2.0.119",
  "syn 3.0.9",
  "tracing",
