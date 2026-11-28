@@ -21,35 +21,46 @@ impl fmt::Debug for Authenticator {
     }
 }
 
-/// The token variable is set but is not valid UTF-8, so no token can be built from it.
+/// The token variable is set but holds a value no client could send.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct UnreadableToken;
+pub(crate) enum InvalidToken {
+    NotUtf8,
+    NotVisibleAscii,
+}
 
-impl fmt::Display for UnreadableToken {
+impl fmt::Display for InvalidToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{AUTH_TOKEN_VAR} is set but is not valid UTF-8")
+        let reason = match self {
+            Self::NotUtf8 => "is not valid UTF-8",
+            Self::NotVisibleAscii => "must contain only visible ASCII characters",
+        };
+        write!(f, "{AUTH_TOKEN_VAR} {reason}")
     }
 }
 
-impl std::error::Error for UnreadableToken {}
+impl std::error::Error for InvalidToken {}
 
 impl Authenticator {
     /// An unset, empty or whitespace-only token disables the check.
     pub(crate) fn from_lookup(
-        lookup: impl Fn(&str) -> Result<Option<String>, UnreadableToken>,
-    ) -> Result<Self, UnreadableToken> {
-        let token = lookup(AUTH_TOKEN_VAR)?
+        lookup: impl Fn(&str) -> Result<Option<String>, InvalidToken>,
+    ) -> Result<Self, InvalidToken> {
+        lookup(AUTH_TOKEN_VAR)?
             .map(|raw| raw.trim().to_owned())
             .filter(|token| !token.is_empty())
-            .map(|token| Arc::from(token.into_bytes()));
-        Ok(Self { token })
+            .map(|token| match token.bytes().all(|b| b.is_ascii_graphic()) {
+                true => Ok(Arc::from(token.into_bytes())),
+                false => Err(InvalidToken::NotVisibleAscii),
+            })
+            .transpose()
+            .map(|token| Self { token })
     }
 
-    pub(crate) fn from_env() -> Result<Self, UnreadableToken> {
+    pub(crate) fn from_env() -> Result<Self, InvalidToken> {
         Self::from_lookup(|name| match std::env::var(name) {
             Ok(value) => Ok(Some(value)),
             Err(std::env::VarError::NotPresent) => Ok(None),
-            Err(std::env::VarError::NotUnicode(_)) => Err(UnreadableToken),
+            Err(std::env::VarError::NotUnicode(_)) => Err(InvalidToken::NotUtf8),
         })
     }
 
@@ -104,12 +115,24 @@ mod tests {
 
     #[test]
     fn an_unreadable_token_is_an_error_not_open_mode() {
-        let result = Authenticator::from_lookup(|_| Err(UnreadableToken));
-        assert_eq!(result.unwrap_err(), UnreadableToken);
+        let result = Authenticator::from_lookup(|_| Err(InvalidToken::NotUtf8));
+        assert_eq!(result.unwrap_err(), InvalidToken::NotUtf8);
         assert_eq!(
-            UnreadableToken.to_string(),
-            "DENGJEN_GRPC_AUTH_TOKEN is set but is not valid UTF-8"
+            InvalidToken::NotUtf8.to_string(),
+            "DENGJEN_GRPC_AUTH_TOKEN is not valid UTF-8"
         );
+    }
+
+    #[test]
+    fn a_token_no_client_could_send_is_an_error_not_a_dead_server() {
+        for token in ["sëcret", "two words", "tab\tinside", "nul\u{0}"] {
+            let result = Authenticator::from_lookup(|_| Ok(Some(token.to_owned())));
+            assert_eq!(
+                result.unwrap_err(),
+                InvalidToken::NotVisibleAscii,
+                "{token:?}"
+            );
+        }
     }
 
     fn request_with(header: Option<&str>) -> Request<()> {
