@@ -4,6 +4,12 @@ gRPC server frontend for the dengjen-tts speech synthesis engine.
 
 Serves the `DengjenGrpc` service defined in `proto/dengjen_grpc.proto` over `tonic`, loading voices from a config path and streaming synthesized audio back to clients.
 
+## Authentication
+
+The server listens on `127.0.0.1` only, but any local process can reach that port. Set `DENGJEN_GRPC_AUTH_TOKEN` to require `authorization: Bearer <token>` metadata on every call; a missing or wrong token returns `UNAUTHENTICATED` with one fixed message. A client that spawns the server should generate a random token per launch, pass it in the server's environment and send it on every call. The check does not cover the `DENGJEN_GRPC_LISTENING` announcement line on stdout, which carries only the port.
+
+With the variable unset or blank the server stays open and logs a warning at startup.
+
 ## Limits
 
 The server caps its resource use. Each cap reads an environment variable; unset, zero or unparsable values keep the default.

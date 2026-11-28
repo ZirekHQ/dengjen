@@ -36,6 +36,7 @@ dengjen-tts-melotts.workspace = true
 dengjen-stt = { workspace = true, optional = true }
 dengjen-voices.workspace = true
 prost = "0.14.0"
+subtle = "2.6.1"
 tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "sync"] }
 tokio-stream = "0.1.16"
 tonic = "0.14.0"
