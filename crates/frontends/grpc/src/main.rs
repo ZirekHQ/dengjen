@@ -12,6 +12,7 @@ use dengjen_tts_core::{
     read_ignoring_poison, write_ignoring_poison, CancellationToken, DengjenAudioResult,
     DengjenError, DengjenModel, DengjenResult, SynthesisConfig,
 };
+mod auth;
 mod limits;
 mod recognition;
 mod voices;
@@ -27,10 +28,13 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tokio_stream::{Stream, StreamExt};
+use tonic::service::interceptor::InterceptedService;
+use tonic::service::Interceptor;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 use xxhash_rust::xxh3::xxh3_64;
 
+use auth::Authenticator;
 use limits::Limits;
 use recognition::{pcm_s16le_to_f32, RecognitionError, Transcriber};
 use voices::VoiceStore;
@@ -968,6 +972,24 @@ fn listening_announcement(port: u16) -> String {
     format!("DENGJEN_GRPC_LISTENING port={port}")
 }
 
+fn with_authentication(
+    server: DengjenGrpcServer<DengjenGrpcService>,
+    authenticator: Authenticator,
+) -> InterceptedService<DengjenGrpcServer<DengjenGrpcService>, impl Interceptor + Clone> {
+    InterceptedService::new(server, move |request| authenticator.intercept(request))
+}
+
+fn log_authentication_mode(authenticator: &Authenticator) {
+    if authenticator.is_enforcing() {
+        log::info!("Dengjen GRPC authentication: bearer token required on every call");
+    } else {
+        log::warn!(
+            "{} is not set: any local process can call this server. A future release will refuse to start without it.",
+            auth::AUTH_TOKEN_VAR
+        );
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     setup_logging()?;
@@ -984,6 +1006,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let voice_store = voices::open_store(voices::voices_config_from_lookup(|name| {
         std::env::var(name).ok()
     })?)?;
+
+    let authenticator = Authenticator::from_env()?;
+    log_authentication_mode(&authenticator);
 
     let addr = SocketAddr::new(
         IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
@@ -1003,6 +1028,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = DengjenGrpcServer::new(service)
         .max_decoding_message_size(limits.max_message_bytes)
         .max_encoding_message_size(limits.max_message_bytes);
+    let server = with_authentication(server, authenticator);
     Server::builder()
         .add_service(server)
         .serve_with_incoming(TcpListenerStream::new(listener))
@@ -1086,6 +1112,68 @@ mod error_mapping_tests {
         let status: Status =
             DengjenGrpcError::from(DengjenError::OperationError("x".into())).into();
         assert_eq!(status.code(), tonic::Code::Unknown);
+    }
+}
+
+#[cfg(test)]
+mod authentication_tests {
+    use super::*;
+    use grpc::dengjen_grpc_client::DengjenGrpcClient;
+    use tonic::metadata::MetadataValue;
+
+    const TOKEN: &str = "test-token-value";
+
+    async fn serve(token: Option<&'static str>) -> String {
+        let authenticator = Authenticator::from_lookup(|_| Ok(token.map(str::to_owned))).unwrap();
+        let server = with_authentication(
+            DengjenGrpcServer::new(DengjenGrpcService::new()),
+            authenticator,
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(
+            Server::builder()
+                .add_service(server)
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        format!("http://{address}")
+    }
+
+    async fn fetch_catalogue_code(url: String, bearer: Option<&str>) -> tonic::Code {
+        let mut client = DengjenGrpcClient::connect(url).await.unwrap();
+        let mut request = Request::new(grpc::Empty {});
+        if let Some(token) = bearer {
+            let value = MetadataValue::try_from(format!("Bearer {token}")).unwrap();
+            request.metadata_mut().insert("authorization", value);
+        }
+        client.fetch_catalogue(request).await.unwrap_err().code()
+    }
+
+    #[tokio::test]
+    async fn a_configured_token_gates_every_call_on_the_wire() {
+        let url = serve(Some(TOKEN)).await;
+        assert_eq!(
+            fetch_catalogue_code(url.clone(), None).await,
+            tonic::Code::Unauthenticated
+        );
+        assert_eq!(
+            fetch_catalogue_code(url.clone(), Some("wrong")).await,
+            tonic::Code::Unauthenticated
+        );
+        assert_eq!(
+            fetch_catalogue_code(url, Some(TOKEN)).await,
+            tonic::Code::FailedPrecondition,
+            "an authenticated call must reach the handler, which has no voice manager configured"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_token_calls_pass_through_unchanged() {
+        let url = serve(None).await;
+        assert_eq!(
+            fetch_catalogue_code(url, None).await,
+            tonic::Code::FailedPrecondition
+        );
     }
 }
 
