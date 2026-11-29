@@ -22,7 +22,11 @@ The server caps its resource use. Each cap reads an environment variable; unset,
 | `DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION` | `1` | `Recognize` calls beyond the cap return `RESOURCE_EXHAUSTED`. |
 | `DENGJEN_GRPC_MAX_MESSAGE_BYTES` | `16777216` | Maximum gRPC message size, applied to requests and responses. |
 
-`LoadVoice` logs the underlying filesystem or parse error server-side and returns a generic message to the client.
+`LoadVoice` logs the underlying filesystem or parse error server-side. The client always gets the same `NOT_FOUND` answer, `The voice could not be loaded`, whether the config is missing, outside the allowed directories, not a regular file, over 1 MiB, invalid or fails to load, so it cannot probe which files exist.
+
+| Variable | Effect |
+| --- | --- |
+| `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. Unset or blank allows any path. An entry that is not an existing directory stops the server at startup. |
 
 ## Speech recognition
 
