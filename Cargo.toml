@@ -64,6 +64,7 @@ dengjen-pinyin-phonemizer = { path = "crates/text/pinyin-phonemizer", version = 
 dengjen-stt = { path = "crates/stt", version = "3.3.1" }
 dengjen-voices = { path = "crates/voices", version = "3.3.1" }
 dengjen-audio-ops = { path = "crates/audio/ops", version = "3.3.1" }
+dengjen-app = { path = "crates/app", version = "3.3.1" }
 tracing = "0.1"
 tracing-test = { version = "0.2", features = ["no-env-filter"] }
 
