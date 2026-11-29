@@ -108,6 +108,26 @@
       "groupName": "android gradle plugin and gradle wrapper"
     },
     {
+      "description": "windows-core and windows-registry must share the windows-core that the windows crate depends on; raise these limits together with windows",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "windows-core"
+      ],
+      "allowedVersions": "<0.63"
+    },
+    {
+      "description": "windows-registry 0.100 pulls windows-result 0.100, which does not match the windows crate in use",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "windows-registry"
+      ],
+      "allowedVersions": "<0.7"
+    },
+    {
       "description": "0.x minor bumps of these crates break the API, and Renovate does not regenerate apps/linux/Cargo.lock; migrate them in their own reviewed PR",
       "matchManagers": [
         "cargo"
