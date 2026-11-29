@@ -267,7 +267,7 @@ xref:streaming.adoc[Streaming synthesis and the gRPC frontend].
 `LoadVoice` returns `NotFound` with the same message, `The voice could not be loaded`, for every
 failure of the manifest: a path that does not exist, is outside the directories in
 `DENGJEN_GRPC_VOICE_ROOTS`, is not a regular file, is larger than 1 MiB, is invalid, or whose voice
-fails to load. The server log has the cause. While every synthesis slot is busy, a call for an existing small file returns `ResourceExhausted` and one for a missing file returns `NotFound`, so a caller can still tell them apart under load. Set `DENGJEN_GRPC_VOICE_ROOTS` to a `PATH`-style list of
+fails to load. The server log has the cause. While every synthesis slot is busy, a call for an uncached config that passes the path checks returns `ResourceExhausted` and one for a missing file returns `NotFound`, so a caller can still tell them apart under load. Set `DENGJEN_GRPC_VOICE_ROOTS` to a `PATH`-style list of
 directories to confine `LoadVoice` to them; unset allows any path.
 
 `Recognize` returns `InvalidArgument` for empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX`. It returns `FailedPrecondition` when no model is configured, `ResourceExhausted` while all recognition slots (`DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION`) are busy, and `Internal` when decoding fails.

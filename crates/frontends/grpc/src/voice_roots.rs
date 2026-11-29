@@ -40,10 +40,20 @@ impl VoiceRoots {
         Ok(Self(Some(roots)))
     }
 
-    /// Reads a variable so that a value that is not valid Unicode is kept, with replacement
-    /// characters, instead of reading as unset; `from_lookup` then refuses the entry it names.
-    pub(crate) fn env_lookup(name: &str) -> Option<String> {
-        std::env::var_os(name).map(text_of)
+    /// Reads [`VOICE_ROOTS_VAR`] from the environment. A value that is not valid Unicode is an
+    /// error, never unset and never a lossy path that might name a different directory.
+    pub(crate) fn from_env() -> Result<Self, String> {
+        Self::from_os_value(std::env::var_os(VOICE_ROOTS_VAR))
+    }
+
+    fn from_os_value(value: Option<std::ffi::OsString>) -> Result<Self, String> {
+        let text = value
+            .map(|raw| {
+                raw.into_string()
+                    .map_err(|_| format!("{VOICE_ROOTS_VAR} is not valid Unicode"))
+            })
+            .transpose()?;
+        Self::from_lookup(|_| text.clone())
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -87,10 +97,6 @@ pub(crate) fn vetted_config(path: &Path, roots: &VoiceRoots) -> Result<PathBuf, 
     Ok(canonical)
 }
 
-fn text_of(value: std::ffi::OsString) -> String {
-    value.to_string_lossy().into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,15 +104,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_roots_value_that_is_not_unicode_is_refused_not_read_as_unset() {
+    fn a_roots_value_that_is_not_unicode_is_refused_even_when_its_lossy_form_exists() {
         use std::os::unix::ffi::OsStringExt;
-        let value = std::ffi::OsString::from_vec(b"/voices/caf\xe9".to_vec());
+        let dir = tempfile::tempdir().unwrap();
+        let lossy_named = dir.path().join("caf\u{FFFD}");
+        fs::create_dir_all(&lossy_named).unwrap();
+        let mut raw = dir.path().as_os_str().as_encoded_bytes().to_vec();
+        raw.extend_from_slice(b"/caf\xe9");
 
-        let outcome = VoiceRoots::from_lookup(|_| Some(text_of(value.clone())));
+        let outcome = VoiceRoots::from_os_value(Some(std::ffi::OsString::from_vec(raw)));
 
-        assert!(outcome
-            .unwrap_err()
-            .contains("is not an existing directory"));
+        assert!(outcome.unwrap_err().contains("not valid Unicode"));
+    }
+
+    #[test]
+    fn an_unset_roots_variable_leaves_loading_open() {
+        assert_eq!(VoiceRoots::from_os_value(None), Ok(VoiceRoots::default()));
     }
 
     fn roots_of(dirs: &[&Path]) -> VoiceRoots {
