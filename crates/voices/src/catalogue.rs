@@ -290,6 +290,19 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_sha256_is_rejected_even_beside_a_valid_md5() {
+        let entry = r#"{"size_bytes": 1, "md5_digest": "d335cd06fe4045a7ee9d8fb0712afaa9",
+            "sha256_digest": "not-a-digest"}"#;
+        let json = with_file("a/b.onnx", entry);
+
+        assert!(matches!(
+            Catalogue::from_slice(json.as_bytes()),
+            Err(VoiceError::CatalogueParse(reason))
+                if reason.contains("a/b.onnx") && reason.contains("malformed")
+        ));
+    }
+
+    #[test]
     fn rejects_duplicate_and_reserved_file_names() {
         let entry = r#"{"size_bytes": 1, "md5_digest": "d335cd06fe4045a7ee9d8fb0712afaa9"}"#;
         let duplicate = with_files(&format!(r#""a/m.onnx": {entry}, "b/m.onnx": {entry}"#));
