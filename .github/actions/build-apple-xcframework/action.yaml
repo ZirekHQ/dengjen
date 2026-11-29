@@ -14,7 +14,9 @@ runs:
     - name: Install build tools
       shell: bash
       run: brew install llvm protobuf coreutils espeak-ng
-    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      with:
+        toolchain: stable
     # rust-toolchain.toml pins the toolchain, so the targets must be added to that one.
     - name: Add the Apple targets to the pinned toolchain
       shell: bash

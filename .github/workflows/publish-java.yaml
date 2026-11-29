@@ -209,8 +209,10 @@ jobs:
         run: |
           brew install llvm
           echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
-      # channel comes from rust-toolchain.toml
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # cargo uses the channel in rust-toolchain.toml, not the one this step installs
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: Build libdengjen
         # ort-dylib leaves onnxruntime out of the library (~14 MB -> ~6 MB gzipped per platform);
         # Java users supply it through -Ddengjen.onnxruntime.path or ORT_DYLIB_PATH.

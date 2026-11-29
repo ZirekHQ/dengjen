@@ -39,7 +39,9 @@ jobs:
       # Go/Java bindings compile against libdengjen; building it here is what lets their coverage
       # steps below produce real numbers instead of leaving sonar.coverage at 0% (channel comes
       # from rust-toolchain.toml).
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
