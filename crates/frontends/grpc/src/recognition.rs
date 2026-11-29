@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub(crate) const MODEL_DIR_VAR: &str = "DENGJEN_GRPC_STT_MODEL_DIR";
 pub(crate) const MODEL_SHA256_VAR: &str = "DENGJEN_GRPC_STT_MODEL_SHA256";
+pub(crate) const TOKENS_SHA256_VAR: &str = "DENGJEN_GRPC_STT_TOKENS_SHA256";
 
 // `Failed` is only constructed by the `stt` adapter and by tests.
 #[cfg_attr(not(any(test, feature = "stt")), allow(dead_code))]
@@ -35,6 +36,7 @@ pub(crate) fn pcm_s16le_to_f32(pcm: &[u8]) -> Result<Vec<f32>, RecognitionError>
 pub(crate) struct SttConfig {
     pub model_dir: PathBuf,
     pub sha256: String,
+    pub tokens_sha256: String,
 }
 
 pub(crate) fn stt_config_from_lookup(
@@ -45,14 +47,19 @@ pub(crate) fn stt_config_from_lookup(
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
     };
-    match (get(MODEL_DIR_VAR), get(MODEL_SHA256_VAR)) {
-        (None, None) => Ok(None),
-        (Some(dir), Some(sha256)) => Ok(Some(SttConfig {
+    match (
+        get(MODEL_DIR_VAR),
+        get(MODEL_SHA256_VAR),
+        get(TOKENS_SHA256_VAR),
+    ) {
+        (None, None, None) => Ok(None),
+        (Some(dir), Some(sha256), Some(tokens_sha256)) => Ok(Some(SttConfig {
             model_dir: PathBuf::from(dir),
             sha256,
+            tokens_sha256,
         })),
         _ => Err(format!(
-            "{MODEL_DIR_VAR} and {MODEL_SHA256_VAR} must be set together"
+            "{MODEL_DIR_VAR}, {MODEL_SHA256_VAR} and {TOKENS_SHA256_VAR} must be set together"
         )),
     }
 }
@@ -81,6 +88,8 @@ pub(crate) fn load_transcriber(
         return Ok(None);
     };
     dengjen_stt::verify_model(&config.model_dir, &config.sha256).map_err(|e| e.to_string())?;
+    dengjen_stt::verify_tokens(&config.model_dir, &config.tokens_sha256)
+        .map_err(|e| e.to_string())?;
     let recognizer =
         dengjen_stt::Recognizer::new(&config.model_dir, dengjen_stt::RecognizerConfig::default())
             .map_err(|e| e.to_string())?;
@@ -144,26 +153,42 @@ mod tests {
     }
 
     #[test]
-    fn both_variables_build_the_config() {
+    fn all_three_variables_build_the_config() {
         let config = stt_config_from_lookup(lookup_from(&[
             (MODEL_DIR_VAR, " /models/ku "),
             (MODEL_SHA256_VAR, "ab12"),
+            (TOKENS_SHA256_VAR, "cd34"),
         ]));
         assert_eq!(
             config,
             Ok(Some(SttConfig {
                 model_dir: PathBuf::from("/models/ku"),
                 sha256: "ab12".to_string(),
+                tokens_sha256: "cd34".to_string(),
             }))
         );
     }
 
     #[test]
-    fn only_one_variable_is_a_config_error() {
-        let only_dir = stt_config_from_lookup(lookup_from(&[(MODEL_DIR_VAR, "/m")]));
-        let only_sha = stt_config_from_lookup(lookup_from(&[(MODEL_SHA256_VAR, "ab")]));
-        assert!(only_dir.is_err());
-        assert!(only_sha.is_err());
+    fn any_partial_set_of_variables_is_a_config_error() {
+        let all = [
+            (MODEL_DIR_VAR, "/m"),
+            (MODEL_SHA256_VAR, "ab"),
+            (TOKENS_SHA256_VAR, "cd"),
+        ];
+        for missing in 0..all.len() {
+            let partial: Vec<_> = all
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != missing)
+                .map(|(_, pair)| *pair)
+                .collect();
+            let error = stt_config_from_lookup(lookup_from(&partial)).unwrap_err();
+            assert!(error.contains(all[missing].0), "{error}");
+        }
+        for only in all {
+            assert!(stt_config_from_lookup(lookup_from(&[only])).is_err());
+        }
     }
 
     #[test]
@@ -171,6 +196,7 @@ mod tests {
         let config = stt_config_from_lookup(lookup_from(&[
             (MODEL_DIR_VAR, "  "),
             (MODEL_SHA256_VAR, ""),
+            (TOKENS_SHA256_VAR, " "),
         ]));
         assert_eq!(config, Ok(None));
     }
@@ -191,6 +217,7 @@ mod loading_tests {
         let config = SttConfig {
             model_dir: PathBuf::from("/m"),
             sha256: "ab".to_string(),
+            tokens_sha256: "cd".to_string(),
         };
         assert!(load_transcriber(Some(config)).is_err());
     }
@@ -203,9 +230,31 @@ mod loading_tests {
         let config = SttConfig {
             model_dir: dir.path().to_path_buf(),
             sha256: "0".repeat(64),
+            tokens_sha256: "0".repeat(64),
         };
         let result = load_transcriber(Some(config));
         assert!(matches!(result, Err(message) if message.contains("checksum mismatch")));
+    }
+
+    #[cfg(feature = "stt")]
+    #[test]
+    fn a_tampered_tokens_file_fails_startup_even_when_the_model_matches() {
+        const EMPTY_SHA256: &str =
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(dengjen_stt::MODEL_FILE), b"").unwrap();
+        std::fs::write(dir.path().join(dengjen_stt::TOKENS_FILE), b"tampered").unwrap();
+        let config = SttConfig {
+            model_dir: dir.path().to_path_buf(),
+            sha256: EMPTY_SHA256.to_string(),
+            tokens_sha256: "0".repeat(64),
+        };
+        let result = load_transcriber(Some(config));
+        assert!(
+            matches!(&result, Err(message) if message.contains("checksum mismatch")),
+            "{:?}",
+            result.as_ref().err()
+        );
     }
 
     #[cfg(feature = "stt")]
@@ -215,6 +264,7 @@ mod loading_tests {
         let config = SttConfig {
             model_dir: dir.path().to_path_buf(),
             sha256: "0".repeat(64),
+            tokens_sha256: "0".repeat(64),
         };
         assert!(load_transcriber(Some(config)).is_err());
     }

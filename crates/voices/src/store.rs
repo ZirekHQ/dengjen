@@ -1,7 +1,7 @@
 use crate::catalogue::Voice;
 use crate::digest::sha256_hex;
 use crate::error::{io_at, VoiceError, VoiceResult};
-use crate::validate::validate_key;
+use crate::validate::{file_name, validate_key};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -21,6 +21,8 @@ struct Sidecar {
     language: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -160,11 +162,17 @@ impl Store {
 
     pub fn write_sidecar(&self, dir: &Path, voice: &Voice) -> VoiceResult<()> {
         let path = dir.join(SIDECAR);
+        let files = voice
+            .files
+            .iter()
+            .map(|file| file_name(&file.path).map(str::to_owned))
+            .collect::<VoiceResult<Vec<_>>>()?;
         let sidecar = Sidecar {
             model_type: self.model_type.clone(),
             name: voice.name.clone(),
             language: voice.language.code.clone(),
             description: String::new(),
+            files,
         };
         let bytes = serde_json::to_vec_pretty(&sidecar)
             .map_err(|_| VoiceError::Io(path.clone(), io::ErrorKind::InvalidData))?;
@@ -183,10 +191,25 @@ impl Store {
         swap_in(&staging, &target, &old)
     }
 
-    fn read_installed(&self, key: &str) -> Option<InstalledVoice> {
+    fn read_sidecar(&self, key: &str) -> Option<Sidecar> {
         validate_key(key).ok()?;
         let bytes = fs::read(self.install_dir(key).join(SIDECAR)).ok()?;
-        let sidecar: Sidecar = serde_json::from_slice(&bytes).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    // Sidecars written before the file list existed record no names, so they stay complete.
+    fn has_all_recorded_files(&self, key: &str, sidecar: &Sidecar) -> bool {
+        let dir = self.install_dir(key);
+        sidecar
+            .files
+            .iter()
+            .all(|name| file_name(name) == Ok(name.as_str()) && dir.join(name).is_file())
+    }
+
+    fn read_installed(&self, key: &str) -> Option<InstalledVoice> {
+        let sidecar = self
+            .read_sidecar(key)
+            .filter(|sidecar| self.has_all_recorded_files(key, sidecar))?;
         Some(InstalledVoice {
             key: key.to_owned(),
             model_type: sidecar.model_type,
@@ -217,6 +240,21 @@ impl Store {
             .collect();
         voices.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(voices)
+    }
+
+    /// Keys of voices with a readable `voice.json` but a recorded file that is missing or has an
+    /// unsafe name, sorted.
+    pub fn damaged(&self) -> VoiceResult<Vec<String>> {
+        let mut keys: Vec<String> = self
+            .installed_keys()?
+            .into_iter()
+            .filter(|key| {
+                self.read_sidecar(key)
+                    .is_some_and(|sidecar| !self.has_all_recorded_files(key, &sidecar))
+            })
+            .collect();
+        keys.sort();
+        Ok(keys)
     }
 
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -459,6 +497,77 @@ mod tests {
         assert_eq!(keys, ["ku_a", "ku_b"]);
         assert_eq!(listed[0].model_type, "piper");
         assert_eq!(listed[0].language, "ku_TR");
+    }
+
+    fn stage_with_files(store: &Store, key: &str, names: &[&str]) {
+        let staging = store.staging_dir(key);
+        fs::create_dir_all(&staging).unwrap();
+        let mut recorded = voice(key);
+        for name in names {
+            fs::write(staging.join(name), "x").unwrap();
+            recorded.files.push(crate::catalogue::VoiceFile {
+                path: (*name).into(),
+                size: 1,
+                digest: crate::digest::Digest::Sha256(String::new()),
+            });
+        }
+        store.write_sidecar(&staging, &recorded).unwrap();
+        store.commit(key).unwrap();
+    }
+
+    #[test]
+    fn a_voice_with_all_its_recorded_files_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        stage_with_files(&store, "ku", &["ku.onnx", "ku.onnx.json"]);
+
+        assert_eq!(store.installed().unwrap().len(), 1);
+        assert_eq!(store.damaged(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_voice_missing_a_recorded_file_is_damaged_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        stage_with_files(&store, "ku", &["ku.onnx", "ku.onnx.json"]);
+        stage_with_files(&store, "de", &["de.onnx"]);
+        fs::remove_file(store.install_dir("ku").join("ku.onnx")).unwrap();
+
+        let keys: Vec<_> = store
+            .installed()
+            .unwrap()
+            .into_iter()
+            .map(|v| v.key)
+            .collect();
+        assert_eq!(keys, ["de"]);
+        assert_eq!(store.damaged(), Ok(vec!["ku".to_owned()]));
+    }
+
+    #[test]
+    fn a_sidecar_without_a_file_list_is_still_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let install = store.install_dir("ku");
+        fs::create_dir_all(&install).unwrap();
+        let old_format = r#"{"model_type":"piper","name":"berfin","language":"ku_TR"}"#;
+        fs::write(install.join("voice.json"), old_format).unwrap();
+
+        assert_eq!(store.installed().unwrap().len(), 1);
+        assert_eq!(store.damaged(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_recorded_name_that_is_not_a_plain_file_name_marks_the_voice_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let install = store.install_dir("ku");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(dir.path().join("outside.onnx"), "x").unwrap();
+        let sidecar = r#"{"model_type":"piper","name":"b","language":"ku_TR","files":["../../outside.onnx"]}"#;
+        fs::write(install.join("voice.json"), sidecar).unwrap();
+
+        assert!(store.installed().unwrap().is_empty());
+        assert_eq!(store.damaged(), Ok(vec!["ku".to_owned()]));
     }
 
     #[test]

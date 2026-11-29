@@ -214,14 +214,37 @@ fn verify(part: &Path, file: &VoiceFile) -> VoiceResult<()> {
     }
 }
 
+/// Set to `1` to refuse installing a voice that has a file without a SHA-256 digest.
+pub const REQUIRE_SHA256_VAR: &str = "DENGJEN_REQUIRE_SHA256";
+
+fn strict_digests_from(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    lookup(REQUIRE_SHA256_VAR).is_some_and(|value| value.trim() == "1")
+}
+
+fn require_sha256(voice: &Voice) -> VoiceResult<()> {
+    match voice
+        .files
+        .iter()
+        .find(|file| matches!(file.digest, Digest::Md5(_)))
+    {
+        Some(file) => Err(VoiceError::CatalogueParse(format!(
+            "{} has no SHA-256 digest and {REQUIRE_SHA256_VAR} is set",
+            file.path
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub struct VoiceManager<T: Transport> {
     config: Config,
     store: Store,
     transport: T,
     catalogue: Mutex<Option<Catalogue>>,
+    require_sha256: bool,
 }
 
 impl<T: Transport> VoiceManager<T> {
+    /// Reads [`REQUIRE_SHA256_VAR`] once; [`Self::requiring_sha256`] overrides it.
     pub fn new(config: Config, transport: T) -> VoiceResult<Self> {
         let store = Store::new(config.voices_dir.clone(), &config.model_type)?;
         Ok(Self {
@@ -229,7 +252,14 @@ impl<T: Transport> VoiceManager<T> {
             store,
             transport,
             catalogue: Mutex::new(None),
+            require_sha256: strict_digests_from(|name| std::env::var(name).ok()),
         })
+    }
+
+    #[must_use]
+    pub fn requiring_sha256(mut self, required: bool) -> Self {
+        self.require_sha256 = required;
+        self
     }
 
     fn slot(&self) -> MutexGuard<'_, Option<Catalogue>> {
@@ -280,6 +310,12 @@ impl<T: Transport> VoiceManager<T> {
         self.store.installed()
     }
 
+    /// Voices whose `voice.json` is present but whose files are not all there. Installing the
+    /// voice again repairs it.
+    pub fn damaged(&self) -> VoiceResult<Vec<String>> {
+        self.store.damaged()
+    }
+
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
         self.store.remove(key)
     }
@@ -301,6 +337,9 @@ impl<T: Transport> VoiceManager<T> {
     ) -> VoiceResult<()> {
         let key = validate_key(key)?;
         let voice = self.voice(key)?;
+        if self.require_sha256 {
+            require_sha256(&voice)?;
+        }
         self.store.with_lock(key, || {
             self.stage_and_commit(&voice, on_progress, cancelled)
         })
@@ -586,6 +625,47 @@ mod tests {
             .join(".staging/piper")
             .join(KEY)
             .join(format!("{name}.{prefix}.part"))
+    }
+
+    #[test]
+    fn strict_mode_refuses_a_voice_with_a_file_that_has_only_an_md5_digest() {
+        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
+        let manager = ready(&dir, fake(&f, Mode::Honour)).requiring_sha256(true);
+
+        let error = install(&manager).unwrap_err();
+
+        assert!(
+            matches!(&error, VoiceError::CatalogueParse(reason)
+                if reason.contains("MODEL_CARD") && reason.contains("SHA-256")),
+            "{error}"
+        );
+        assert!(manager.installed().unwrap().is_empty());
+        assert!(!dir.path().join(".staging").exists());
+    }
+
+    #[test]
+    fn without_strict_mode_an_md5_only_file_still_installs() {
+        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
+        let manager = ready(&dir, fake(&f, Mode::Honour)).requiring_sha256(false);
+
+        assert_eq!(install(&manager), Ok(()));
+        assert_eq!(manager.installed().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn strict_mode_is_on_only_when_the_variable_is_one() {
+        let on = |value: Option<&str>| {
+            strict_digests_from(|name| {
+                assert_eq!(name, REQUIRE_SHA256_VAR);
+                value.map(str::to_owned)
+            })
+        };
+
+        assert!(on(Some("1")));
+        assert!(on(Some(" 1 ")));
+        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
+            assert!(!on(off), "{off:?}");
+        }
     }
 
     #[test]

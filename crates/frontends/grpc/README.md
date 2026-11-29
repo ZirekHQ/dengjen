@@ -21,8 +21,14 @@ The server caps its resource use. Each cap reads an environment variable; unset,
 | `DENGJEN_GRPC_MAX_CONCURRENT_SYNTHESIS` | `4` | Synthesis and voice loads beyond the cap return `RESOURCE_EXHAUSTED`. |
 | `DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION` | `1` | `Recognize` calls beyond the cap return `RESOURCE_EXHAUSTED`. |
 | `DENGJEN_GRPC_MAX_MESSAGE_BYTES` | `16777216` | Maximum gRPC message size, applied to requests and responses. |
+| `DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS` | `1` | `InstallVoice` calls beyond the cap return `RESOURCE_EXHAUSTED`. |
+| `DENGJEN_GRPC_MAX_VOICE_BYTES` | `1073741824` | `InstallVoice` of a voice whose catalogue entry declares more bytes returns `RESOURCE_EXHAUSTED` before any download. |
 
-`LoadVoice` logs the underlying filesystem or parse error server-side and returns a generic message to the client.
+`LoadVoice` logs the underlying filesystem or parse error server-side. A config that is missing, outside the allowed directories, not a regular file, over 1 MiB, invalid or fails to load gets the same `NOT_FOUND` answer, `The voice could not be loaded`, so the error text says nothing about the file. While every synthesis slot is busy, a call for an uncached config that passes the path checks returns `RESOURCE_EXHAUSTED` and one for a missing file returns `NOT_FOUND`, so a caller can still tell them apart under load.
+
+| Variable | Effect |
+| --- | --- |
+| `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. Unset or blank allows any path. An entry that is not an existing directory stops the server at startup. |
 
 ## Speech recognition
 
@@ -32,8 +38,9 @@ The server caps its resource use. Each cap reads an environment variable; unset,
 | --- | --- |
 | `DENGJEN_GRPC_STT_MODEL_DIR` | Directory holding `model.int8.onnx` and `tokens.txt`. |
 | `DENGJEN_GRPC_STT_MODEL_SHA256` | Expected SHA-256 of `model.int8.onnx`. |
+| `DENGJEN_GRPC_STT_TOKENS_SHA256` | Expected SHA-256 of `tokens.txt`. |
 
-Set both or neither. The server verifies the checksum and loads the model at startup and exits on failure. With neither set, `Recognize` returns `FAILED_PRECONDITION`. Empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX` returns `INVALID_ARGUMENT`. A failed decode returns `INTERNAL`.
+Set all three or none. A setup that sets only the first two fails at startup until it adds the tokens checksum. The server verifies both checksums and loads the model at startup and exits on failure. With neither set, `Recognize` returns `FAILED_PRECONDITION`. Empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX` returns `INVALID_ARGUMENT`. A failed decode returns `INTERNAL`.
 
 ## Voice manager
 

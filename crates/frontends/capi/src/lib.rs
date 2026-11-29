@@ -97,8 +97,8 @@ impl DengjenVoice {
 impl Drop for DengjenVoice {
     fn drop(&mut self) {
         // Realtime syntheses stop through the token; every mode stops at the next chunk once
-        // `closing` is set, so no nonblocking worker callback fires after unload returns, except
-        // when unloading from that voice's own callback.
+        // `closing` is set, so no nonblocking worker callback fires after unload returns.
+        // Unloading from that voice's own callback is the exception; see `iterate_stream`.
         let _ = _cancel(&self.active_cancel_token);
         self.in_flight.close_and_wait();
     }
@@ -106,6 +106,7 @@ impl Drop for DengjenVoice {
 
 thread_local! {
     static ACTIVE_WORKER_VOICE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static VOICE_UNLOADED_FROM_OWN_CALLBACK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Tracks nonblocking synthesis workers so unloading a voice can stop and drain them.
@@ -126,11 +127,20 @@ impl InFlight {
         self.closing.load(Ordering::Acquire)
     }
 
+    fn identity(&self) -> usize {
+        self as *const Self as usize
+    }
+
+    fn was_unloaded_from_its_own_callback(&self) -> bool {
+        VOICE_UNLOADED_FROM_OWN_CALLBACK.with(std::cell::Cell::get) == self.identity()
+    }
+
     fn close_and_wait(&self) {
         self.closing.store(true, Ordering::Release);
         // A callback that unloads its own voice runs on one of its workers; waiting there would
         // never end. Unloading a different voice from a callback still drains that voice.
-        if ACTIVE_WORKER_VOICE.with(std::cell::Cell::get) == self as *const Self as usize {
+        if ACTIVE_WORKER_VOICE.with(std::cell::Cell::get) == self.identity() {
+            VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(self.identity()));
             return;
         }
         let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
@@ -980,6 +990,7 @@ fn _synthesize(
         let _worker_guard = worker_guard;
         let voice_id = Arc::as_ptr(&_worker_guard.0) as usize;
         let previous_voice = ACTIVE_WORKER_VOICE.with(|id| id.replace(voice_id));
+        VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
         let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
             _do_synthesize(synth, cancel_slot, &_worker_guard.0, text, callback, params)
         }))
@@ -998,6 +1009,7 @@ fn _synthesize(
             );
         }
         ACTIVE_WORKER_VOICE.with(|id| id.set(previous_voice));
+        VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
     });
     Ok(())
 }
@@ -1074,6 +1086,10 @@ fn iterate_stream(
         if !caller_wants_more {
             return Ok(());
         }
+    }
+    // The callback unloaded its own voice and may have freed its `user_data`, so FINISHED is not sent.
+    if in_flight.was_unloaded_from_its_own_callback() {
+        return Ok(());
     }
     callback(SynthesisEvent::with_finished(), user_data);
     Ok(())
@@ -2222,6 +2238,75 @@ mod ffi_flow_tests {
         assert_eq!(OTHER_LOG.count(synth_event::SYNTH_EVENT_FINISHED), 1);
         // SAFETY: `owner` is live and not used again.
         unsafe { libdengjenUnloadDengjenVoice(owner) };
+    }
+
+    static SELF_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C" fn unload_own_voice(event: SynthesisEvent, user_data: *mut c_void) -> u8 {
+        let own = SELF_VOICE.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !own.is_null() {
+            // SAFETY: the test stores a live voice that nothing else uses afterwards.
+            unsafe { libdengjenUnloadDengjenVoice(own) };
+        }
+        record_event(event, user_data)
+    }
+
+    // A callback that unloads its own voice may free its context, so the worker must not call it
+    // again with FINISHED. The sleep covers the window in which a stray FINISHED would arrive.
+    #[test]
+    fn a_callback_that_unloads_its_own_voice_gets_no_finished_afterwards() {
+        static LOG: EventLog = EventLog::new();
+        let voice = voice_with(Script::SlowStream);
+        SELF_VOICE.store(voice, Ordering::SeqCst);
+        let mut self_unloading = params(synth_mode::SYNTH_MODE_LAZY, 1, &LOG);
+        self_unloading.callback = Some(unload_own_voice);
+
+        let out_error = speak(voice, self_unloading);
+        assert!(out_error.get_code().is_success());
+        assert!(LOG.wait_for(synth_event::SYNTH_EVENT_SPEECH, 1));
+
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(LOG.count(synth_event::SYNTH_EVENT_FINISHED), 0);
+    }
+
+    static BYSTANDER_LOG: EventLog = EventLog::new();
+    static BYSTANDER_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+    static UNLOADING_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C" fn unload_own_voice_then_speak_with_another(
+        event: SynthesisEvent,
+        user_data: *mut c_void,
+    ) -> u8 {
+        let own = UNLOADING_VOICE.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !own.is_null() {
+            // SAFETY: the test stores a live voice that nothing else uses afterwards.
+            unsafe { libdengjenUnloadDengjenVoice(own) };
+            let bystander = BYSTANDER_VOICE.load(Ordering::SeqCst);
+            let blocking = params(synth_mode::SYNTH_MODE_LAZY, 0, &BYSTANDER_LOG);
+            assert!(speak(bystander, blocking).get_code().is_success());
+        }
+        record_event(event, user_data)
+    }
+
+    #[test]
+    fn a_self_unload_does_not_suppress_finished_for_another_live_voice() {
+        static LOG: EventLog = EventLog::new();
+        let bystander = voice_with(Script::Speak);
+        BYSTANDER_VOICE.store(bystander, Ordering::SeqCst);
+        let own = voice_with(Script::SlowStream);
+        UNLOADING_VOICE.store(own, Ordering::SeqCst);
+        let mut self_unloading = params(synth_mode::SYNTH_MODE_LAZY, 1, &LOG);
+        self_unloading.callback = Some(unload_own_voice_then_speak_with_another);
+
+        let out_error = speak(own, self_unloading);
+        assert!(out_error.get_code().is_success());
+
+        assert!(BYSTANDER_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
+        // SAFETY: `bystander` is live and not used again.
+        unsafe { libdengjenUnloadDengjenVoice(bystander) };
     }
 
     #[test]

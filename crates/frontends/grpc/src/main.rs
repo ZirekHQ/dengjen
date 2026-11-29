@@ -14,7 +14,9 @@ use dengjen_tts_core::{
 };
 mod auth;
 mod limits;
+mod log_text;
 mod recognition;
+mod voice_roots;
 mod voices;
 
 use grpc::dengjen_grpc_server::{DengjenGrpc, DengjenGrpcServer};
@@ -36,7 +38,9 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use auth::Authenticator;
 use limits::Limits;
+use log_text::escaped;
 use recognition::{pcm_s16le_to_f32, RecognitionError, Transcriber};
+use voice_roots::{vetted_config, VoiceRoots};
 use voices::VoiceStore;
 
 const DEFAULT_DENGJEN_GRPC_SERVER_PORT: u16 = 49314;
@@ -95,7 +99,10 @@ impl From<DengjenGrpcError> for Status {
         match err {
             DengjenGrpcError::DengjenError(e) => {
                 // Causes can carry OS and parser detail; clients get the category message only.
-                log::warn!("request failed: {}{}", e.message(), e.cause_chain());
+                log::warn!(
+                    "request failed: {}",
+                    escaped(format!("{}{}", e.message(), e.cause_chain()))
+                );
                 let msg = e.message().to_owned();
                 match e.kind() {
                     DengjenError::FailedToLoadResource(_) => Status::aborted(msg),
@@ -162,6 +169,7 @@ struct DengjenGrpcService(
     Capacity,
     Option<Arc<dyn Transcriber>>,
     Option<Arc<dyn VoiceStore>>,
+    VoiceRoots,
 );
 
 /// Server-wide caps plus the semaphore that enforces the concurrency cap.
@@ -169,6 +177,7 @@ struct Capacity {
     limits: Limits,
     synthesis: Arc<Semaphore>,
     recognition: Arc<Semaphore>,
+    installs: Arc<Semaphore>,
 }
 
 impl DengjenGrpcService {
@@ -180,16 +189,24 @@ impl DengjenGrpcService {
     fn with_limits(limits: Limits) -> Self {
         let synthesis = Arc::new(Semaphore::new(limits.max_concurrent_synthesis));
         let recognition = Arc::new(Semaphore::new(limits.max_concurrent_recognition));
+        let installs = Arc::new(Semaphore::new(limits.max_concurrent_installs));
         Self(
             RwLock::new(HashMap::new()),
             Capacity {
                 limits,
                 synthesis,
                 recognition,
+                installs,
             },
             None,
             None,
+            VoiceRoots::default(),
         )
+    }
+
+    fn with_voice_roots(mut self, roots: VoiceRoots) -> Self {
+        self.4 = roots;
+        self
     }
 
     fn with_transcriber(mut self, transcriber: Option<Arc<dyn Transcriber>>) -> Self {
@@ -244,6 +261,17 @@ impl DengjenGrpcService {
         Ok(())
     }
 
+    fn acquire_install_permit(&self) -> DengjenGrpcResult<OwnedSemaphorePermit> {
+        Arc::clone(&self.1.installs)
+            .try_acquire_owned()
+            .map_err(|_| {
+                DengjenGrpcError::ResourceExhausted(format!(
+                    "Too many concurrent voice installs; the limit is {}",
+                    self.1.limits.max_concurrent_installs
+                ))
+            })
+    }
+
     fn acquire_synthesis_permit(&self) -> DengjenGrpcResult<OwnedSemaphorePermit> {
         Arc::clone(&self.1.synthesis)
             .try_acquire_owned()
@@ -256,28 +284,36 @@ impl DengjenGrpcService {
     }
 
     /// Derives a stable voice key from a canonicalized config path.
-    fn voice_key_for_path(config_path: &std::path::Path) -> DengjenGrpcResult<String> {
-        let canonical_path = config_path
-            .canonicalize()
-            .map_err(|source| {
-                DengjenGrpcError::VoiceNotFound(format!(
-                    "Could not resolve config path `{}`: {source}",
-                    config_path.display()
-                ))
-            })?
-            .to_string_lossy()
-            .into_owned();
-        Ok(format!("{:016x}", xxh3_64(canonical_path.as_bytes())))
+    fn voice_key_of(canonical_path: &std::path::Path) -> String {
+        format!(
+            "{:016x}",
+            xxh3_64(canonical_path.to_string_lossy().as_bytes())
+        )
     }
 
-    fn resolve_voice_key(config_path: &std::path::Path) -> DengjenGrpcResult<String> {
-        if !config_path.is_file() {
-            return Err(DengjenGrpcError::VoiceNotFound(format!(
-                "Config file does not exists: `{}`",
+    #[cfg(test)]
+    fn voice_key_for_path(config_path: &std::path::Path) -> DengjenGrpcResult<String> {
+        let canonical_path = config_path.canonicalize().map_err(|source| {
+            DengjenGrpcError::VoiceNotFound(format!(
+                "Could not resolve config path `{}`: {source}",
                 config_path.display()
-            )));
-        }
-        Self::voice_key_for_path(config_path)
+            ))
+        })?;
+        Ok(Self::voice_key_of(&canonical_path))
+    }
+
+    /// The voice key and the vetted canonical config path; load that path, not the requested one.
+    fn resolve_voice_key(
+        roots: &VoiceRoots,
+        config_path: &std::path::Path,
+    ) -> DengjenGrpcResult<(String, PathBuf)> {
+        let canonical = vetted_config(config_path, roots).map_err(|reason| {
+            DengjenGrpcError::VoiceNotFound(format!(
+                "Config file `{}` was refused: {reason}",
+                config_path.display()
+            ))
+        })?;
+        Ok((Self::voice_key_of(&canonical), canonical))
     }
 
     fn cached_voice_info(
@@ -312,11 +348,11 @@ impl DengjenGrpcService {
         &self,
         config_path: PathBuf,
     ) -> DengjenGrpcResult<grpc::VoiceDescriptor> {
-        let voice_key = Self::resolve_voice_key(&config_path)?;
+        let (voice_key, vetted_path) = Self::resolve_voice_key(&self.4, &config_path)?;
         if let Some(info) = self.cached_voice_info(&voice_key) {
             return info;
         }
-        let model = load_voice(&config_path)?;
+        let model = load_voice(&vetted_path)?;
         log::info!(
             "Loaded Vits voice from: `{}`. Voice key: {}",
             config_path.display(),
@@ -503,24 +539,22 @@ where
     })?
 }
 
-/// Logs the detailed cause server-side and returns an error that exposes no filesystem or
-/// parser detail to the client.
+fn load_failure_line(config_path: &std::path::Path, err: &DengjenGrpcError) -> String {
+    format!(
+        "LoadVoice failed for `{}`: {}",
+        escaped(config_path.display()),
+        escaped(err)
+    )
+}
+
+/// Logs the detailed cause server-side. A missing, refused, unreadable, invalid or failing config
+/// returns one status and text; other errors, such as `ResourceExhausted`, pass through.
 fn sanitize_load_error(config_path: &std::path::Path, err: DengjenGrpcError) -> DengjenGrpcError {
-    log::warn!("LoadVoice failed for `{}`: {}", config_path.display(), err);
+    log::warn!("{}", load_failure_line(config_path, &err));
     match err {
-        DengjenGrpcError::VoiceNotFound(_) => DengjenGrpcError::VoiceNotFound(
-            "The voice config was not found or is not readable".to_string(),
-        ),
-        DengjenGrpcError::DengjenError(e)
-            if matches!(e.kind(), DengjenError::InvalidConfiguration(_)) =>
-        {
-            DengjenGrpcError::DengjenError(DengjenError::InvalidConfiguration(
-                "The voice config is invalid".to_string(),
-            ))
+        DengjenGrpcError::VoiceNotFound(_) | DengjenGrpcError::DengjenError(_) => {
+            DengjenGrpcError::VoiceNotFound("The voice could not be loaded".to_string())
         }
-        DengjenGrpcError::DengjenError(_) => DengjenGrpcError::DengjenError(
-            DengjenError::FailedToLoadResource("The voice could not be loaded".to_string()),
-        ),
         other => other,
     }
 }
@@ -703,9 +737,9 @@ impl DengjenGrpc for DengjenGrpcService {
         request: Request<grpc::VoiceConfigLocation>,
     ) -> Result<Response<grpc::VoiceDescriptor>, Status> {
         let config_path = PathBuf::from(request.into_inner().path);
-        let voice_key = {
-            let key_path = config_path.clone();
-            run_blocking(move || DengjenGrpcService::resolve_voice_key(&key_path))
+        let (voice_key, vetted_path) = {
+            let (key_path, roots) = (config_path.clone(), self.4.clone());
+            run_blocking(move || DengjenGrpcService::resolve_voice_key(&roots, &key_path))
                 .await
                 .map_err(|e| sanitize_load_error(&config_path, e))?
         };
@@ -713,16 +747,15 @@ impl DengjenGrpc for DengjenGrpcService {
             return Ok(Response::new(info?));
         }
         let permit = self.acquire_synthesis_permit()?;
-        let load_path = config_path.clone();
         let model = run_blocking(move || {
             let _permit = permit;
-            load_voice(&load_path).map_err(DengjenGrpcError::from)
+            load_voice(&vetted_path).map_err(DengjenGrpcError::from)
         })
         .await
         .map_err(|e| sanitize_load_error(&config_path, e))?;
         log::info!(
             "Loaded Vits voice from: `{}`. Voice key: {}",
-            config_path.display(),
+            escaped(config_path.display()),
             voice_key
         );
         Ok(Response::new(self.register_voice(voice_key, model)?))
@@ -873,12 +906,15 @@ impl DengjenGrpc for DengjenGrpcService {
         request: Request<grpc::InstallVoiceRequest>,
     ) -> Result<Response<Self::InstallVoiceStream>, Status> {
         let store = self.voice_store()?;
-        let progress = voices::install_voice(store, request.into_inner().key).map(|update| {
-            update.map(|progress| grpc::InstallProgress {
-                done_bytes: progress.done,
-                total_bytes: progress.total,
-            })
-        });
+        let permit = self.acquire_install_permit()?;
+        let max_bytes = self.1.limits.max_voice_bytes;
+        let progress = voices::install_voice(store, request.into_inner().key, permit, max_bytes)
+            .map(|update| {
+                update.map(|progress| grpc::InstallProgress {
+                    done_bytes: progress.done,
+                    total_bytes: progress.total,
+                })
+            });
         Ok(Response::new(Box::pin(progress)))
     }
 
@@ -1010,6 +1046,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let authenticator = Authenticator::from_env()?;
     log_authentication_mode(&authenticator);
 
+    let voice_roots = VoiceRoots::from_env()?;
+    log::info!("LoadVoice accepts: {}", voice_roots.describe());
+
     let addr = SocketAddr::new(
         IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
         resolve_listen_port(),
@@ -1024,7 +1063,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::info!("Dengjen GRPC limits: {limits:?}");
     let service = DengjenGrpcService::with_limits(limits)
         .with_transcriber(transcriber)
-        .with_voice_store(voice_store);
+        .with_voice_store(voice_store)
+        .with_voice_roots(voice_roots);
     let server = DengjenGrpcServer::new(service)
         .max_decoding_message_size(limits.max_message_bytes)
         .max_encoding_message_size(limits.max_message_bytes);
@@ -1086,11 +1126,48 @@ mod error_mapping_tests {
     }
 
     #[test]
-    fn sanitized_invalid_configuration_stays_invalid_argument() {
-        let err = DengjenGrpcError::from(DengjenError::InvalidConfiguration("/secret/path".into()));
-        let status: Status = sanitize_load_error(std::path::Path::new("/secret/path"), err).into();
-        assert_eq!(status.code(), tonic::Code::InvalidArgument);
-        assert!(!status.message().contains("/secret"));
+    fn sanitized_load_errors_cannot_be_told_apart() {
+        let path = std::path::Path::new("/secret/path");
+        let errors = [
+            DengjenGrpcError::from(DengjenError::InvalidConfiguration("/secret/path".into())),
+            DengjenGrpcError::from(DengjenError::FailedToLoadResource("/secret/path".into())),
+            DengjenGrpcError::VoiceNotFound("/secret/path".into()),
+        ];
+
+        let answers: Vec<_> = errors
+            .into_iter()
+            .map(|err| Status::from(sanitize_load_error(path, err)))
+            .map(|status| (status.code(), status.message().to_owned()))
+            .collect();
+
+        assert!(
+            answers.windows(2).all(|pair| pair[0] == pair[1]),
+            "{answers:?}"
+        );
+        assert!(!answers[0].1.contains("/secret"));
+    }
+
+    #[test]
+    fn a_forged_path_cannot_split_the_load_failure_log_line() {
+        let path = std::path::Path::new("/v/a\n[ERROR] forged line\r\n/b.json");
+        let err = DengjenGrpcError::VoiceNotFound(format!(
+            "Config file `{}` was refused",
+            path.display()
+        ));
+
+        let line = load_failure_line(path, &err);
+
+        assert!(!line.contains(['\n', '\r']), "{line:?}");
+        assert!(line.starts_with("LoadVoice failed for `/v/a\\n[ERROR] forged line"));
+    }
+
+    #[test]
+    fn sanitizing_keeps_a_resource_exhausted_error_distinct() {
+        let err = DengjenGrpcError::ResourceExhausted("full".into());
+
+        let status = Status::from(sanitize_load_error(std::path::Path::new("/x"), err));
+
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
     }
 
     #[test]
@@ -1696,6 +1773,113 @@ mod voice_loading_tests {
         assert_eq!(response.into_inner().voice_key, key);
         assert_eq!(service.0.read().unwrap().len(), 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn fake_voice() -> Voice {
+        Voice::new(Arc::new(FakeModel {
+            speakers: StdHashMap::new(),
+        }))
+        .unwrap()
+    }
+
+    async fn load_status(service: &DengjenGrpcService, path: &std::path::Path) -> Status {
+        DengjenGrpc::load_voice(
+            service,
+            Request::new(grpc::VoiceConfigLocation {
+                path: path.to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn load_voice_rpc_serves_a_config_inside_the_voice_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        std::fs::write(&config, "{}").unwrap();
+        let roots = VoiceRoots::from_lookup(|_| dir.path().to_str().map(str::to_owned)).unwrap();
+        let key = DengjenGrpcService::voice_key_for_path(&config).unwrap();
+        let service = DengjenGrpcService::new().with_voice_roots(roots);
+        service.0.write().unwrap().insert(key.clone(), fake_voice());
+
+        let response = DengjenGrpc::load_voice(
+            &service,
+            Request::new(grpc::VoiceConfigLocation {
+                path: config.to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.into_inner().voice_key, key);
+    }
+
+    #[tokio::test]
+    async fn load_voice_rpc_refuses_a_config_outside_the_voice_roots_even_if_it_is_loaded() {
+        let (voices, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let outside = other.path().join("config.json");
+        std::fs::write(&outside, "{}").unwrap();
+        let roots = VoiceRoots::from_lookup(|_| voices.path().to_str().map(str::to_owned)).unwrap();
+        let key = DengjenGrpcService::voice_key_for_path(&outside).unwrap();
+        let service = DengjenGrpcService::new().with_voice_roots(roots);
+        service.0.write().unwrap().insert(key, fake_voice());
+
+        let status = load_status(&service, &outside).await;
+
+        assert_eq!(status.code(), tonic::Code::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_config_resolves_to_the_vetted_target_that_gets_loaded() {
+        let voices = tempfile::tempdir().unwrap();
+        let real = voices.path().join("real.json");
+        std::fs::write(&real, "{}").unwrap();
+        let link = voices.path().join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let (key, vetted) =
+            DengjenGrpcService::resolve_voice_key(&VoiceRoots::default(), &link).unwrap();
+
+        assert_eq!(vetted, real.canonicalize().unwrap());
+        assert_eq!(key, DengjenGrpcService::voice_key_of(&vetted));
+    }
+
+    #[tokio::test]
+    async fn load_voice_rpc_answers_every_refusal_identically() {
+        let (voices, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let invalid = voices.path().join("invalid.json");
+        std::fs::write(&invalid, "not json").unwrap();
+        let oversized = voices.path().join("big.json");
+        std::fs::write(
+            &oversized,
+            vec![b' '; voice_roots::MAX_CONFIG_BYTES as usize + 1],
+        )
+        .unwrap();
+        let outside = other.path().join("config.json");
+        std::fs::write(&outside, "{}").unwrap();
+        let roots = VoiceRoots::from_lookup(|_| voices.path().to_str().map(str::to_owned)).unwrap();
+        let service = DengjenGrpcService::new().with_voice_roots(roots);
+        let paths = [
+            voices.path().join("missing.json"),
+            voices.path().to_path_buf(),
+            invalid,
+            oversized,
+            outside,
+        ];
+
+        let mut answers = Vec::new();
+        for path in &paths {
+            let status = load_status(&service, path).await;
+            answers.push((status.code(), status.message().to_owned()));
+        }
+
+        assert!(
+            answers.windows(2).all(|pair| pair[0] == pair[1]),
+            "{answers:?}"
+        );
+        assert_eq!(answers[0].1, "The voice could not be loaded");
     }
 
     #[tokio::test]
@@ -2573,6 +2757,82 @@ mod voice_manager_rpc_tests {
             total_bytes: 9,
         };
         assert_eq!(list.voices, [expected]);
+    }
+
+    #[tokio::test]
+    async fn an_install_beyond_the_cap_is_resource_exhausted_and_names_the_limit() {
+        let (service, _dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+        let _running = service.acquire_install_permit().unwrap();
+
+        let status = service
+            .install_voice(install_request())
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+        assert!(status.message().contains('1'), "{}", status.message());
+        assert!(service
+            .list_installed_voices(empty())
+            .await
+            .unwrap()
+            .get_ref()
+            .voices
+            .is_empty());
+    }
+
+    fn capped_at(max_voice_bytes: u64) -> (DengjenGrpcService, tempfile::TempDir) {
+        let (store, dir) = fixture();
+        let limits = Limits {
+            max_voice_bytes,
+            ..Limits::default()
+        };
+        let service = DengjenGrpcService::with_limits(limits).with_voice_store(Some(store));
+        (service, dir)
+    }
+
+    #[tokio::test]
+    async fn a_voice_over_the_size_cap_is_refused_before_any_download() {
+        let (service, _dir) = capped_at(8);
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let updates: Vec<_> = stream.into_inner().collect().await;
+
+        let status = updates.last().unwrap().as_ref().unwrap_err();
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+        assert!(status.message().contains("9 bytes"), "{}", status.message());
+        assert!(service
+            .list_installed_voices(empty())
+            .await
+            .unwrap()
+            .get_ref()
+            .voices
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_voice_exactly_at_the_size_cap_installs() {
+        let (service, _dir) = capped_at(9);
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let updates: Vec<_> = stream.into_inner().collect().await;
+
+        assert!(updates.iter().all(Result::is_ok), "{updates:?}");
+    }
+
+    #[tokio::test]
+    async fn a_finished_install_frees_its_slot_for_the_next_one() {
+        let (service, _dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        for _ in 0..3 {
+            let stream = service.install_voice(install_request()).await.unwrap();
+            let updates: Vec<_> = stream.into_inner().collect().await;
+            assert!(updates.iter().all(Result::is_ok), "{updates:?}");
+        }
     }
 
     #[tokio::test]

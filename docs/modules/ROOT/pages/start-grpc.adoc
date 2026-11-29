@@ -252,7 +252,7 @@ The voice manager RPCs need `DENGJEN_GRPC_VOICES_DIR`, `DENGJEN_GRPC_VOICES_CATA
 `SynthesisRequest.synthesis_mode` picks `MODE_LAZY`, `MODE_PARALLEL` or `MODE_BATCHED`. See
 xref:streaming.adoc[Streaming synthesis and the gRPC frontend] for how the modes differ.
 
-The release archives for Linux, macOS and Windows include the recognizer libraries; see xref:speech-recognition.adoc[Speech recognition]. To enable `Recognize`, set `DENGJEN_GRPC_STT_MODEL_DIR` and `DENGJEN_GRPC_STT_MODEL_SHA256` together. The server exits at startup if the checksum does not match.
+The release archives for Linux, macOS and Windows include the recognizer libraries; see xref:speech-recognition.adoc[Speech recognition]. To enable `Recognize`, set `DENGJEN_GRPC_STT_MODEL_DIR`, `DENGJEN_GRPC_STT_MODEL_SHA256` and `DENGJEN_GRPC_STT_TOKENS_SHA256` together. The server exits at startup if either checksum does not match.
 
 [source,python]
 ----
@@ -261,8 +261,15 @@ include::example$grpc/client.py[tag=recognize]
 
 == Errors
 
-An RPC that names a voice that is not loaded returns `NotFound`, and so does `LoadVoice` with a manifest
-path that does not exist. For the first case, see the example in
+An RPC that names a voice that is not loaded returns `NotFound`. For that case, see the example in
 xref:streaming.adoc[Streaming synthesis and the gRPC frontend].
 
+`LoadVoice` returns `NotFound` with the same message, `The voice could not be loaded`, for every
+failure of the manifest: a path that does not exist, is outside the directories in
+`DENGJEN_GRPC_VOICE_ROOTS`, is not a regular file, is larger than 1 MiB, is invalid, or whose voice
+fails to load. The server log has the cause. While every synthesis slot is busy, a call for an uncached config that passes the path checks returns `ResourceExhausted` and one for a missing file returns `NotFound`, so a caller can still tell them apart under load. Set `DENGJEN_GRPC_VOICE_ROOTS` to a `PATH`-style list of
+directories to confine `LoadVoice` to them; unset allows any path.
+
 `Recognize` returns `InvalidArgument` for empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX`. It returns `FailedPrecondition` when no model is configured, `ResourceExhausted` while all recognition slots (`DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION`) are busy, and `Internal` when decoding fails.
+
+`InstallVoice` returns `ResourceExhausted` while all install slots (`DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS`, default 1) are busy. A slot frees as soon as an install finishes, before the stream ends. It also returns `ResourceExhausted`, before any download, for a voice whose catalogue entry declares more than `DENGJEN_GRPC_MAX_VOICE_BYTES` (default 1 GiB).

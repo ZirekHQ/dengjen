@@ -124,13 +124,20 @@ pub(crate) fn create_hebrew_engine(
         ));
     };
 
-    let resolved_model_path = resolve_hebrew_model_path(config_path, model_path);
+    let resolved_model_path = resolve_hebrew_model_path(config_path, model_path)?;
     dengjen_hebrew_phonemizer::create_nakdimon_engine(&resolved_model_path).map(Some)
 }
 
 #[cfg(feature = "hebrew")]
-fn resolve_hebrew_model_path(config_path: &Path, model_path: &Path) -> std::path::PathBuf {
-    config_path.with_file_name(model_path)
+fn resolve_hebrew_model_path(
+    config_path: &Path,
+    model_path: &Path,
+) -> DengjenResult<std::path::PathBuf> {
+    let relative = model_path.to_str().ok_or_else(|| {
+        DengjenError::InvalidConfiguration("`hebrew_model_path` is not valid UTF-8".to_string())
+    })?;
+    let voice_directory = config_path.parent().unwrap_or_else(|| Path::new(""));
+    dengjen_tts_core::resolve_within(voice_directory, "hebrew_model_path", relative)
 }
 #[cfg(not(feature = "hebrew"))]
 pub(crate) fn create_hebrew_engine(
@@ -203,9 +210,27 @@ mod tests {
         let model_path = Path::new("nakdimon.onnx");
 
         assert_eq!(
-            resolve_hebrew_model_path(config_path, model_path),
+            resolve_hebrew_model_path(config_path, model_path).unwrap(),
             Path::new("voices/he-IL/nakdimon.onnx")
         );
+    }
+
+    #[cfg(feature = "hebrew")]
+    #[test]
+    fn hebrew_model_path_cannot_leave_the_voice_directory() {
+        let config_path = Path::new("voices/he-IL/voice.onnx.json");
+
+        for escaping in [
+            "/etc/nakdimon.onnx",
+            "../other/nakdimon.onnx",
+            "a/../../x.onnx",
+        ] {
+            let error = resolve_hebrew_model_path(config_path, Path::new(escaping)).unwrap_err();
+            assert!(
+                matches!(&error, DengjenError::InvalidConfiguration(msg) if msg.contains("hebrew_model_path")),
+                "{escaping}: {error:?}"
+            );
+        }
     }
 
     #[test]

@@ -29,7 +29,9 @@ NOTE: Since this release `dengjen-tts-grpc.exe` links `sherpa-onnx-c-api.dll`, s
 
 == gRPC
 
-Set `DENGJEN_GRPC_STT_MODEL_DIR` and `DENGJEN_GRPC_STT_MODEL_SHA256` before starting the server; see xref:start-grpc.adoc[gRPC server].
+Set `DENGJEN_GRPC_STT_MODEL_DIR`, `DENGJEN_GRPC_STT_MODEL_SHA256` and `DENGJEN_GRPC_STT_TOKENS_SHA256` before starting the server; see xref:start-grpc.adoc[gRPC server].
+
+NOTE: Setups that set only the model directory and model checksum now fail at startup until they add `DENGJEN_GRPC_STT_TOKENS_SHA256`.
 
 == Java
 

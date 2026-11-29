@@ -47,7 +47,8 @@ libdengjenVoicesClose(v);
 - `catalogue_url` and `files_base_url` are plain settings: point them at a mirror to leave
   Hugging Face.
 - Digests: `sha256_digest` is verified when the catalogue carries it, otherwise `md5_digest`.
-  MD5 only detects corruption, so prefer a catalogue with SHA-256 for untrusted mirrors.
+  MD5 only detects corruption, so prefer a catalogue with SHA-256 for untrusted mirrors. Set
+  `DENGJEN_REQUIRE_SHA256=1` to refuse installing a voice that has a file without `sha256_digest`.
 - `libdengjenVoicesCancel(handle)` stops the installs in flight on that handle at the next chunk
   (`VOICES_ERR_CANCELLED`); installs started afterwards are unaffected, and a cancel issued before
   an install begins is not remembered. A cancelled or interrupted install keeps its partial files;

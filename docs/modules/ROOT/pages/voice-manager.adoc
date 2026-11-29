@@ -31,6 +31,11 @@ with SHA-256 digests for mirrors you do not control. A file that is larger than 
 or fails its digest is discarded and the install fails; nothing is installed. A download that ends
 early is kept and resumed by the next install.
 
+Set `DENGJEN_REQUIRE_SHA256=1` to refuse installing any voice that has a file without a `sha256_digest`.
+The voice manager reads it when it is created. The upstream Piper catalogue publishes only
+`md5_digest`, so with this set its voices fail to install until a mirror adds SHA-256 digests. A
+catalogue entry whose `sha256_digest` is malformed is rejected whole, even beside a valid `md5_digest`.
+
 == Interrupted installs
 
 A cancelled or interrupted install keeps its partial and already verified files under

@@ -204,6 +204,9 @@ fn list_installed(manager: &Manager, lang: Option<&str>, json: bool) -> Result<(
         .into_iter()
         .filter(|voice| matches_language(&voice.language, lang))
         .collect();
+    for key in manager.damaged()? {
+        eprintln!("{key}: damaged (files missing); run `voices install {key}` to repair it");
+    }
     let rows = voices.iter().map(|voice| {
         serde_json::json!({
             "key": voice.key,
