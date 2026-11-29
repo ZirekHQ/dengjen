@@ -14,6 +14,7 @@ use dengjen_tts_core::{
 };
 mod auth;
 mod limits;
+mod log_text;
 mod recognition;
 mod voice_roots;
 mod voices;
@@ -37,6 +38,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use auth::Authenticator;
 use limits::Limits;
+use log_text::escaped;
 use recognition::{pcm_s16le_to_f32, RecognitionError, Transcriber};
 use voice_roots::{vetted_config, VoiceRoots};
 use voices::VoiceStore;
@@ -97,7 +99,10 @@ impl From<DengjenGrpcError> for Status {
         match err {
             DengjenGrpcError::DengjenError(e) => {
                 // Causes can carry OS and parser detail; clients get the category message only.
-                log::warn!("request failed: {}{}", e.message(), e.cause_chain());
+                log::warn!(
+                    "request failed: {}",
+                    escaped(format!("{}{}", e.message(), e.cause_chain()))
+                );
                 let msg = e.message().to_owned();
                 match e.kind() {
                     DengjenError::FailedToLoadResource(_) => Status::aborted(msg),
@@ -519,10 +524,18 @@ where
     })?
 }
 
+fn load_failure_line(config_path: &std::path::Path, err: &DengjenGrpcError) -> String {
+    format!(
+        "LoadVoice failed for `{}`: {}",
+        escaped(config_path.display()),
+        escaped(err)
+    )
+}
+
 /// Logs the detailed cause server-side. Every way a load can fail returns the same status and
 /// text, so a client cannot tell a missing file from an unreadable or invalid one.
 fn sanitize_load_error(config_path: &std::path::Path, err: DengjenGrpcError) -> DengjenGrpcError {
-    log::warn!("LoadVoice failed for `{}`: {}", config_path.display(), err);
+    log::warn!("{}", load_failure_line(config_path, &err));
     match err {
         DengjenGrpcError::VoiceNotFound(_) | DengjenGrpcError::DengjenError(_) => {
             DengjenGrpcError::VoiceNotFound("The voice could not be loaded".to_string())
@@ -728,7 +741,7 @@ impl DengjenGrpc for DengjenGrpcService {
         .map_err(|e| sanitize_load_error(&config_path, e))?;
         log::info!(
             "Loaded Vits voice from: `{}`. Voice key: {}",
-            config_path.display(),
+            escaped(config_path.display()),
             voice_key
         );
         Ok(Response::new(self.register_voice(voice_key, model)?))
@@ -1115,6 +1128,20 @@ mod error_mapping_tests {
             "{answers:?}"
         );
         assert!(!answers[0].1.contains("/secret"));
+    }
+
+    #[test]
+    fn a_forged_path_cannot_split_the_load_failure_log_line() {
+        let path = std::path::Path::new("/v/a\n[ERROR] forged line\r\n/b.json");
+        let err = DengjenGrpcError::VoiceNotFound(format!(
+            "Config file `{}` was refused",
+            path.display()
+        ));
+
+        let line = load_failure_line(path, &err);
+
+        assert!(!line.contains(['\n', '\r']), "{line:?}");
+        assert!(line.starts_with("LoadVoice failed for `/v/a\\n[ERROR] forged line"));
     }
 
     #[test]

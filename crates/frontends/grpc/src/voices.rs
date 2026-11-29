@@ -163,7 +163,7 @@ pub(crate) fn voices_config_from_lookup(
 }
 
 pub(crate) fn voice_status(error: VoiceError) -> Status {
-    log::warn!("voice request failed: {error}");
+    log::warn!("voice request failed: {}", crate::log_text::escaped(&error));
     match error {
         VoiceError::Busy(key) => {
             Status::aborted(format!("Voice {key} is being changed by another request"))
