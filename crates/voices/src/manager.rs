@@ -280,6 +280,12 @@ impl<T: Transport> VoiceManager<T> {
         self.store.installed()
     }
 
+    /// Voices whose `voice.json` is present but whose files are not all there. Installing the
+    /// voice again repairs it.
+    pub fn damaged(&self) -> VoiceResult<Vec<String>> {
+        self.store.damaged()
+    }
+
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
         self.store.remove(key)
     }
