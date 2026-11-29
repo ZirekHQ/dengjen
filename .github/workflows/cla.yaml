@@ -44,19 +44,25 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: cla-signatures
-          # Space-separated logins that never need to agree; any login ending in [bot] is exempt too.
+          # Space-separated logins that never need to agree. A [bot] login is exempt only when that
+          # bot opened the PR, because a commit email can make any author resolve to a bot login.
           ALLOWLIST: austek
           SENTENCE: I have read the Zirek Individual Contributor License Agreement, version 1.0, and I agree to it.
           MARKER: <!-- cla-check -->
         run: |
           set -euo pipefail
 
-          head_sha=$(gh api "repos/${REPO}/pulls/${PR}" --jq .head.sha)
+          pull=$(gh api "repos/${REPO}/pulls/${PR}")
+          head_sha=$(jq -r .head.sha <<<"$pull")
+          pr_author=$(jq -r .user.login <<<"$pull")
+          pr_author_type=$(jq -r .user.type <<<"$pull")
 
-          # One line per commit author: the login, or "email:<address>" when the commit's email is
-          # not linked to a GitHub account.
+          # One line per commit author and per committer login: the login, or "email:<address>"
+          # when an author's email is not linked to a GitHub account. web-flow is GitHub's own
+          # committer for edits made in the web editor.
           mapfile -t authors < <(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
-            | jq -r '.[] | if .author.login then .author.login else "email:" + .commit.author.email end' \
+            | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
+                           (.committer.login // empty | select(. != "web-flow"))' \
             | sort -u)
 
           # All comments on this PR, slurped into one array (pagination prints one array per page).
@@ -107,7 +113,8 @@ jobs:
                 missing+=("$author")
                 list+="- a commit by \`${author#email:}\`, whose email is not linked to a GitHub account"$'\n'
                 continue ;;
-              *'[bot]') continue ;;
+              *'[bot]')
+                [[ "$author" == "$pr_author" && "$pr_author_type" == Bot ]] && continue ;;
             esac
             if [[ " ${ALLOWLIST} " == *" ${author} "* ]] || is_signed "$author"; then
               continue
