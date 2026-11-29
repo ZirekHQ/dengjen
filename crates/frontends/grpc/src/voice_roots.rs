@@ -1,11 +1,12 @@
 //! Optional confinement of `LoadVoice` to configured directories, and cheap checks on the config
-//! file, so a local client cannot make the server read arbitrary files as voice configs.
+//! file. With roots configured, a local client cannot make the server read arbitrary files as
+//! voice configs.
 
 use std::path::{Path, PathBuf};
 
 pub(crate) const VOICE_ROOTS_VAR: &str = "DENGJEN_GRPC_VOICE_ROOTS";
 
-/// Largest voice config `LoadVoice` reads; real configs are a few kilobytes.
+/// Largest voice config `LoadVoice` reads.
 pub(crate) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// Directories voice configs may be loaded from. No roots configured means any path is allowed.

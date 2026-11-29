@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-/// Renders `text` with newlines, carriage returns, escape codes and other control or
+/// Renders `text` with newlines, carriage returns, escape codes, quotes and other control or
 /// non-printable characters escaped, so a client cannot forge or hide log lines.
 pub(crate) fn escaped(text: impl Display) -> String {
     text.to_string().escape_debug().to_string()

@@ -25,6 +25,7 @@ pub(crate) struct Limits {
     pub max_message_bytes: usize,
     pub max_concurrent_installs: usize,
     /// Largest voice, by the size its catalogue entry declares, that `InstallVoice` accepts.
+    /// A key missing from the catalogue is not limited by this.
     pub max_voice_bytes: u64,
 }
 

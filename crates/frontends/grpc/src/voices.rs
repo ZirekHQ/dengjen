@@ -110,8 +110,8 @@ fn oversize_status(store: &dyn VoiceStore, key: &str, max_bytes: u64) -> Option<
 }
 
 /// Runs the install while holding `permit`, which is released before the last message is sent so
-/// a client that sees the stream end can start the next install. A voice larger than `max_bytes`
-/// is refused before any download.
+/// a client that sees the stream end can start the next install. A catalogued voice larger than
+/// `max_bytes` is refused before any download.
 pub(crate) fn install_voice(
     store: Arc<dyn VoiceStore>,
     key: String,

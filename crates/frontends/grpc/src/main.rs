@@ -302,17 +302,18 @@ impl DengjenGrpcService {
         Ok(Self::voice_key_of(&canonical_path))
     }
 
+    /// The voice key and the vetted canonical config path; load that path, not the requested one.
     fn resolve_voice_key(
         roots: &VoiceRoots,
         config_path: &std::path::Path,
-    ) -> DengjenGrpcResult<String> {
+    ) -> DengjenGrpcResult<(String, PathBuf)> {
         let canonical = vetted_config(config_path, roots).map_err(|reason| {
             DengjenGrpcError::VoiceNotFound(format!(
                 "Config file `{}` was refused: {reason}",
                 config_path.display()
             ))
         })?;
-        Ok(Self::voice_key_of(&canonical))
+        Ok((Self::voice_key_of(&canonical), canonical))
     }
 
     fn cached_voice_info(
@@ -347,11 +348,11 @@ impl DengjenGrpcService {
         &self,
         config_path: PathBuf,
     ) -> DengjenGrpcResult<grpc::VoiceDescriptor> {
-        let voice_key = Self::resolve_voice_key(&self.4, &config_path)?;
+        let (voice_key, vetted_path) = Self::resolve_voice_key(&self.4, &config_path)?;
         if let Some(info) = self.cached_voice_info(&voice_key) {
             return info;
         }
-        let model = load_voice(&config_path)?;
+        let model = load_voice(&vetted_path)?;
         log::info!(
             "Loaded Vits voice from: `{}`. Voice key: {}",
             config_path.display(),
@@ -546,8 +547,8 @@ fn load_failure_line(config_path: &std::path::Path, err: &DengjenGrpcError) -> S
     )
 }
 
-/// Logs the detailed cause server-side. Every way a load can fail returns the same status and
-/// text, so a client cannot tell a missing file from an unreadable or invalid one.
+/// Logs the detailed cause server-side. A missing, refused, unreadable, invalid or failing config
+/// returns one status and text; other errors, such as `ResourceExhausted`, pass through.
 fn sanitize_load_error(config_path: &std::path::Path, err: DengjenGrpcError) -> DengjenGrpcError {
     log::warn!("{}", load_failure_line(config_path, &err));
     match err {
@@ -736,7 +737,7 @@ impl DengjenGrpc for DengjenGrpcService {
         request: Request<grpc::VoiceConfigLocation>,
     ) -> Result<Response<grpc::VoiceDescriptor>, Status> {
         let config_path = PathBuf::from(request.into_inner().path);
-        let voice_key = {
+        let (voice_key, vetted_path) = {
             let (key_path, roots) = (config_path.clone(), self.4.clone());
             run_blocking(move || DengjenGrpcService::resolve_voice_key(&roots, &key_path))
                 .await
@@ -746,10 +747,9 @@ impl DengjenGrpc for DengjenGrpcService {
             return Ok(Response::new(info?));
         }
         let permit = self.acquire_synthesis_permit()?;
-        let load_path = config_path.clone();
         let model = run_blocking(move || {
             let _permit = permit;
-            load_voice(&load_path).map_err(DengjenGrpcError::from)
+            load_voice(&vetted_path).map_err(DengjenGrpcError::from)
         })
         .await
         .map_err(|e| sanitize_load_error(&config_path, e))?;
@@ -1828,6 +1828,22 @@ mod voice_loading_tests {
         let status = load_status(&service, &outside).await;
 
         assert_eq!(status.code(), tonic::Code::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_config_resolves_to_the_vetted_target_that_gets_loaded() {
+        let voices = tempfile::tempdir().unwrap();
+        let real = voices.path().join("real.json");
+        std::fs::write(&real, "{}").unwrap();
+        let link = voices.path().join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let (key, vetted) =
+            DengjenGrpcService::resolve_voice_key(&VoiceRoots::default(), &link).unwrap();
+
+        assert_eq!(vetted, real.canonicalize().unwrap());
+        assert_eq!(key, DengjenGrpcService::voice_key_of(&vetted));
     }
 
     #[tokio::test]

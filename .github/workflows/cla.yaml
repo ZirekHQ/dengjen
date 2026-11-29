@@ -58,8 +58,8 @@ jobs:
           pr_author_type=$(jq -r .user.type <<<"$pull")
 
           # One line per commit author and per committer login: the login, or "email:<address>"
-          # when an author's email is not linked to a GitHub account. web-flow is GitHub's own
-          # committer for edits made in the web editor.
+          # when an author's email is not linked to a GitHub account. web-flow is skipped: it
+          # commits edits made in the web editor, and the author line already names that person.
           mapfile -t authors < <(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
             | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
                            (.committer.login // empty | select(. != "web-flow"))' \

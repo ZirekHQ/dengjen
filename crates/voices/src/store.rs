@@ -242,7 +242,8 @@ impl Store {
         Ok(voices)
     }
 
-    /// Keys of voices with a readable `voice.json` but a missing recorded file, sorted.
+    /// Keys of voices with a readable `voice.json` but a recorded file that is missing or has an
+    /// unsafe name, sorted.
     pub fn damaged(&self) -> VoiceResult<Vec<String>> {
         let mut keys: Vec<String> = self
             .installed_keys()?
