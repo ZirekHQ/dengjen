@@ -32,8 +32,9 @@ The server caps its resource use. Each cap reads an environment variable; unset,
 | --- | --- |
 | `DENGJEN_GRPC_STT_MODEL_DIR` | Directory holding `model.int8.onnx` and `tokens.txt`. |
 | `DENGJEN_GRPC_STT_MODEL_SHA256` | Expected SHA-256 of `model.int8.onnx`. |
+| `DENGJEN_GRPC_STT_TOKENS_SHA256` | Expected SHA-256 of `tokens.txt`. |
 
-Set both or neither. The server verifies the checksum and loads the model at startup and exits on failure. With neither set, `Recognize` returns `FAILED_PRECONDITION`. Empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX` returns `INVALID_ARGUMENT`. A failed decode returns `INTERNAL`.
+Set all three or none. A setup that sets only the first two fails at startup until it adds the tokens checksum. The server verifies both checksums and loads the model at startup and exits on failure. With neither set, `Recognize` returns `FAILED_PRECONDITION`. Empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX` returns `INVALID_ARGUMENT`. A failed decode returns `INTERNAL`.
 
 ## Voice manager
 
