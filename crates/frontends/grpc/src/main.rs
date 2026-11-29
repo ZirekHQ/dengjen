@@ -907,8 +907,9 @@ impl DengjenGrpc for DengjenGrpcService {
     ) -> Result<Response<Self::InstallVoiceStream>, Status> {
         let store = self.voice_store()?;
         let permit = self.acquire_install_permit()?;
-        let progress =
-            voices::install_voice(store, request.into_inner().key, permit).map(|update| {
+        let max_bytes = self.1.limits.max_voice_bytes;
+        let progress = voices::install_voice(store, request.into_inner().key, permit, max_bytes)
+            .map(|update| {
                 update.map(|progress| grpc::InstallProgress {
                     done_bytes: progress.done,
                     total_bytes: progress.total,
@@ -2763,6 +2764,47 @@ mod voice_manager_rpc_tests {
             .get_ref()
             .voices
             .is_empty());
+    }
+
+    fn capped_at(max_voice_bytes: u64) -> (DengjenGrpcService, tempfile::TempDir) {
+        let (store, dir) = fixture();
+        let limits = Limits {
+            max_voice_bytes,
+            ..Limits::default()
+        };
+        let service = DengjenGrpcService::with_limits(limits).with_voice_store(Some(store));
+        (service, dir)
+    }
+
+    #[tokio::test]
+    async fn a_voice_over_the_size_cap_is_refused_before_any_download() {
+        let (service, _dir) = capped_at(8);
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let updates: Vec<_> = stream.into_inner().collect().await;
+
+        let status = updates.last().unwrap().as_ref().unwrap_err();
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+        assert!(status.message().contains("9 bytes"), "{}", status.message());
+        assert!(service
+            .list_installed_voices(empty())
+            .await
+            .unwrap()
+            .get_ref()
+            .voices
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_voice_exactly_at_the_size_cap_installs() {
+        let (service, _dir) = capped_at(9);
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let updates: Vec<_> = stream.into_inner().collect().await;
+
+        assert!(updates.iter().all(Result::is_ok), "{updates:?}");
     }
 
     #[tokio::test]

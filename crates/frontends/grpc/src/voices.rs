@@ -96,30 +96,50 @@ pub(crate) async fn remove_voice(store: Arc<dyn VoiceStore>, key: String) -> Res
     blocking(store, move |store| store.remove(&key)).await
 }
 
+/// The refusal for a catalogued voice whose declared size is over `max_bytes`. A key that is not
+/// in the catalogue, or no catalogue, is left for the install itself to report.
+fn oversize_status(store: &dyn VoiceStore, key: &str, max_bytes: u64) -> Option<Status> {
+    let voices = store.list(None).ok()?;
+    let voice = voices.iter().find(|voice| voice.key == key)?;
+    (voice.total_bytes() > max_bytes).then(|| {
+        Status::resource_exhausted(format!(
+            "Voice {key} is {} bytes; the limit is {max_bytes} bytes",
+            voice.total_bytes()
+        ))
+    })
+}
+
 /// Runs the install while holding `permit`, which is released before the last message is sent so
-/// a client that sees the stream end can start the next install.
+/// a client that sees the stream end can start the next install. A voice larger than `max_bytes`
+/// is refused before any download.
 pub(crate) fn install_voice(
     store: Arc<dyn VoiceStore>,
     key: String,
     permit: OwnedSemaphorePermit,
+    max_bytes: u64,
 ) -> ReceiverStream<Result<Progress, Status>> {
     let (sender, receiver) = tokio::sync::mpsc::channel(PROGRESS_BUFFER);
     tokio::task::spawn_blocking(move || {
         let mut dropped = None;
-        let outcome = store.install(
-            &key,
-            &mut |progress| {
-                dropped = match sender.try_send(Ok(progress)) {
-                    Err(TrySendError::Full(_)) => Some(progress),
-                    _ => None,
-                };
-            },
-            &|| sender.is_closed(),
-        );
+        let outcome = match oversize_status(store.as_ref(), &key, max_bytes) {
+            Some(refusal) => Err(refusal),
+            None => store
+                .install(
+                    &key,
+                    &mut |progress| {
+                        dropped = match sender.try_send(Ok(progress)) {
+                            Err(TrySendError::Full(_)) => Some(progress),
+                            _ => None,
+                        };
+                    },
+                    &|| sender.is_closed(),
+                )
+                .map_err(voice_status),
+        };
         drop(permit);
         let last = match outcome {
             Ok(()) => dropped.map(Ok),
-            Err(error) => Some(Err(voice_status(error))),
+            Err(status) => Some(Err(status)),
         };
         if let Some(item) = last {
             let _ = sender.blocking_send(item);
@@ -364,7 +384,7 @@ pub(crate) mod tests {
         use tokio_stream::StreamExt;
         let (store, _dir) = fixture();
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let items: Vec<_> = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit())
+        let items: Vec<_> = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit(), u64::MAX)
             .collect()
             .await;
         assert!(items.iter().all(Result::is_ok), "{items:?}");
@@ -414,7 +434,12 @@ pub(crate) mod tests {
     async fn a_successful_install_always_ends_with_the_final_progress_update() {
         use tokio_stream::StreamExt;
         let (emitted, all_emitted) = std::sync::mpsc::sync_channel(1);
-        let stream = install_voice(Arc::new(BurstStore { emitted }), KEY.to_owned(), a_permit());
+        let stream = install_voice(
+            Arc::new(BurstStore { emitted }),
+            KEY.to_owned(),
+            a_permit(),
+            u64::MAX,
+        );
         tokio::task::spawn_blocking(move || all_emitted.recv())
             .await
             .unwrap()
@@ -429,7 +454,7 @@ pub(crate) mod tests {
         use tokio_stream::StreamExt;
         let (store, _dir) = fixture();
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let items: Vec<_> = install_voice(store, "no-such-voice".to_owned(), a_permit())
+        let items: Vec<_> = install_voice(store, "no-such-voice".to_owned(), a_permit(), u64::MAX)
             .collect()
             .await;
         assert_eq!(items.len(), 1, "{items:?}");
@@ -447,7 +472,7 @@ pub(crate) mod tests {
             gated: std::sync::atomic::AtomicBool::new(false),
         });
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let stream = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit());
+        let stream = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit(), u64::MAX);
         tokio::task::spawn_blocking(move || reached_rx.recv())
             .await
             .unwrap()
