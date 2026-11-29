@@ -17,8 +17,8 @@ signing.
 
 The installer also carries files that this project does not build and does not sign:
 
-- `onnxruntime.dll`, from Microsoft's [ONNX Runtime](https://github.com/microsoft/onnxruntime)
-  NuGet package (MIT);
+- `onnxruntime.dll`, from Microsoft's
+  [ONNX Runtime NuGet package](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime) (MIT);
 - `vc_redist.x64.exe`, Microsoft's Visual C++ runtime installer, signed by Microsoft;
 - the eSpeak-ng data, built from [eSpeak-ng](https://github.com/espeak-ng/espeak-ng)'s source
   (GPL-3.0), and the Kurmanji Piper voice model from
