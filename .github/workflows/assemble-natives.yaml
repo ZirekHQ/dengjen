@@ -48,9 +48,10 @@ jobs:
         run: |
           brew install llvm protobuf
           echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
-      # toolchain input omitted: channel comes from rust-toolchain.toml
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # cargo uses the channel in rust-toolchain.toml, not the one this step installs
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
+          toolchain: stable
           targets: ${{ matrix.platform.target }}
       - name: Build the server and libdengjen-stt
         run: >-
