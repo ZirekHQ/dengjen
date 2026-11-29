@@ -177,6 +177,7 @@ struct Capacity {
     limits: Limits,
     synthesis: Arc<Semaphore>,
     recognition: Arc<Semaphore>,
+    installs: Arc<Semaphore>,
 }
 
 impl DengjenGrpcService {
@@ -188,12 +189,14 @@ impl DengjenGrpcService {
     fn with_limits(limits: Limits) -> Self {
         let synthesis = Arc::new(Semaphore::new(limits.max_concurrent_synthesis));
         let recognition = Arc::new(Semaphore::new(limits.max_concurrent_recognition));
+        let installs = Arc::new(Semaphore::new(limits.max_concurrent_installs));
         Self(
             RwLock::new(HashMap::new()),
             Capacity {
                 limits,
                 synthesis,
                 recognition,
+                installs,
             },
             None,
             None,
@@ -256,6 +259,17 @@ impl DengjenGrpcService {
             )));
         }
         Ok(())
+    }
+
+    fn acquire_install_permit(&self) -> DengjenGrpcResult<OwnedSemaphorePermit> {
+        Arc::clone(&self.1.installs)
+            .try_acquire_owned()
+            .map_err(|_| {
+                DengjenGrpcError::ResourceExhausted(format!(
+                    "Too many concurrent voice installs; the limit is {}",
+                    self.1.limits.max_concurrent_installs
+                ))
+            })
     }
 
     fn acquire_synthesis_permit(&self) -> DengjenGrpcResult<OwnedSemaphorePermit> {
@@ -892,12 +906,14 @@ impl DengjenGrpc for DengjenGrpcService {
         request: Request<grpc::InstallVoiceRequest>,
     ) -> Result<Response<Self::InstallVoiceStream>, Status> {
         let store = self.voice_store()?;
-        let progress = voices::install_voice(store, request.into_inner().key).map(|update| {
-            update.map(|progress| grpc::InstallProgress {
-                done_bytes: progress.done,
-                total_bytes: progress.total,
-            })
-        });
+        let permit = self.acquire_install_permit()?;
+        let progress =
+            voices::install_voice(store, request.into_inner().key, permit).map(|update| {
+                update.map(|progress| grpc::InstallProgress {
+                    done_bytes: progress.done,
+                    total_bytes: progress.total,
+                })
+            });
         Ok(Response::new(Box::pin(progress)))
     }
 
@@ -2724,6 +2740,41 @@ mod voice_manager_rpc_tests {
             total_bytes: 9,
         };
         assert_eq!(list.voices, [expected]);
+    }
+
+    #[tokio::test]
+    async fn an_install_beyond_the_cap_is_resource_exhausted_and_names_the_limit() {
+        let (service, _dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+        let _running = service.acquire_install_permit().unwrap();
+
+        let status = service
+            .install_voice(install_request())
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+        assert!(status.message().contains('1'), "{}", status.message());
+        assert!(service
+            .list_installed_voices(empty())
+            .await
+            .unwrap()
+            .get_ref()
+            .voices
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_finished_install_frees_its_slot_for_the_next_one() {
+        let (service, _dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+
+        for _ in 0..3 {
+            let stream = service.install_voice(install_request()).await.unwrap();
+            let updates: Vec<_> = stream.into_inner().collect().await;
+            assert!(updates.iter().all(Result::is_ok), "{updates:?}");
+        }
     }
 
     #[tokio::test]

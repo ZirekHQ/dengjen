@@ -271,3 +271,5 @@ fails to load. The server log has the cause. Set `DENGJEN_GRPC_VOICE_ROOTS` to a
 directories to confine `LoadVoice` to them; unset allows any path.
 
 `Recognize` returns `InvalidArgument` for empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX`. It returns `FailedPrecondition` when no model is configured, `ResourceExhausted` while all recognition slots (`DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION`) are busy, and `Internal` when decoding fails.
+
+`InstallVoice` returns `ResourceExhausted` while all install slots (`DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS`, default 1) are busy. A slot frees as soon as an install finishes, before the stream ends.

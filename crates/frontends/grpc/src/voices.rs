@@ -7,6 +7,7 @@ use dengjen_voices::{
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 
@@ -95,9 +96,12 @@ pub(crate) async fn remove_voice(store: Arc<dyn VoiceStore>, key: String) -> Res
     blocking(store, move |store| store.remove(&key)).await
 }
 
+/// Runs the install while holding `permit`, which is released before the last message is sent so
+/// a client that sees the stream end can start the next install.
 pub(crate) fn install_voice(
     store: Arc<dyn VoiceStore>,
     key: String,
+    permit: OwnedSemaphorePermit,
 ) -> ReceiverStream<Result<Progress, Status>> {
     let (sender, receiver) = tokio::sync::mpsc::channel(PROGRESS_BUFFER);
     tokio::task::spawn_blocking(move || {
@@ -112,6 +116,7 @@ pub(crate) fn install_voice(
             },
             &|| sender.is_closed(),
         );
+        drop(permit);
         let last = match outcome {
             Ok(()) => dropped.map(Ok),
             Err(error) => Some(Err(voice_status(error))),
@@ -248,6 +253,12 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use tonic::Code;
 
+    fn a_permit() -> OwnedSemaphorePermit {
+        Arc::new(tokio::sync::Semaphore::new(1))
+            .try_acquire_owned()
+            .unwrap()
+    }
+
     pub(crate) const KEY: &str = "ku_TR-test-medium";
     const CATALOGUE_URL: &str = "https://voices.test/voices.json";
     const ABC_MD5: &str = "900150983cd24fb0d6963f7d28e17f72";
@@ -353,7 +364,7 @@ pub(crate) mod tests {
         use tokio_stream::StreamExt;
         let (store, _dir) = fixture();
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let items: Vec<_> = install_voice(Arc::clone(&store), KEY.to_owned())
+        let items: Vec<_> = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit())
             .collect()
             .await;
         assert!(items.iter().all(Result::is_ok), "{items:?}");
@@ -403,7 +414,7 @@ pub(crate) mod tests {
     async fn a_successful_install_always_ends_with_the_final_progress_update() {
         use tokio_stream::StreamExt;
         let (emitted, all_emitted) = std::sync::mpsc::sync_channel(1);
-        let stream = install_voice(Arc::new(BurstStore { emitted }), KEY.to_owned());
+        let stream = install_voice(Arc::new(BurstStore { emitted }), KEY.to_owned(), a_permit());
         tokio::task::spawn_blocking(move || all_emitted.recv())
             .await
             .unwrap()
@@ -418,7 +429,7 @@ pub(crate) mod tests {
         use tokio_stream::StreamExt;
         let (store, _dir) = fixture();
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let items: Vec<_> = install_voice(store, "no-such-voice".to_owned())
+        let items: Vec<_> = install_voice(store, "no-such-voice".to_owned(), a_permit())
             .collect()
             .await;
         assert_eq!(items.len(), 1, "{items:?}");
@@ -436,7 +447,7 @@ pub(crate) mod tests {
             gated: std::sync::atomic::AtomicBool::new(false),
         });
         fetch_catalogue(Arc::clone(&store)).await.unwrap();
-        let stream = install_voice(Arc::clone(&store), KEY.to_owned());
+        let stream = install_voice(Arc::clone(&store), KEY.to_owned(), a_permit());
         tokio::task::spawn_blocking(move || reached_rx.recv())
             .await
             .unwrap()

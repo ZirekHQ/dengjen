@@ -5,12 +5,14 @@ pub(crate) const MAX_TEXT_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_TEXT_BYTES";
 pub(crate) const MAX_CONCURRENT_SYNTHESIS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_SYNTHESIS";
 pub(crate) const MAX_CONCURRENT_RECOGNITION_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION";
 pub(crate) const MAX_MESSAGE_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_MESSAGE_BYTES";
+pub(crate) const MAX_CONCURRENT_INSTALLS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS";
 
 const DEFAULT_MAX_VOICES: usize = 16;
 const DEFAULT_MAX_TEXT_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_CONCURRENT_SYNTHESIS: usize = 4;
 const DEFAULT_MAX_CONCURRENT_RECOGNITION: usize = 1;
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_MAX_CONCURRENT_INSTALLS: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
@@ -19,6 +21,7 @@ pub(crate) struct Limits {
     pub max_concurrent_synthesis: usize,
     pub max_concurrent_recognition: usize,
     pub max_message_bytes: usize,
+    pub max_concurrent_installs: usize,
 }
 
 impl Default for Limits {
@@ -29,6 +32,7 @@ impl Default for Limits {
             max_concurrent_synthesis: DEFAULT_MAX_CONCURRENT_SYNTHESIS,
             max_concurrent_recognition: DEFAULT_MAX_CONCURRENT_RECOGNITION,
             max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
+            max_concurrent_installs: DEFAULT_MAX_CONCURRENT_INSTALLS,
         }
     }
 }
@@ -61,6 +65,11 @@ impl Limits {
                 &lookup,
                 MAX_MESSAGE_BYTES_VAR,
                 defaults.max_message_bytes,
+            ),
+            max_concurrent_installs: positive_or(
+                &lookup,
+                MAX_CONCURRENT_INSTALLS_VAR,
+                defaults.max_concurrent_installs,
             ),
         }
     }
@@ -135,5 +144,23 @@ mod tests {
     fn zero_recognition_cap_falls_back_to_the_default() {
         let limits = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_RECOGNITION_VAR, "0")]));
         assert_eq!(limits.max_concurrent_recognition, 1);
+    }
+
+    #[test]
+    fn install_cap_defaults_to_one() {
+        assert_eq!(Limits::default().max_concurrent_installs, 1);
+    }
+
+    #[test]
+    fn install_cap_reads_its_own_variable_and_ignores_zero() {
+        let set = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_INSTALLS_VAR, "3")]));
+        let zero = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_INSTALLS_VAR, "0")]));
+
+        assert_eq!(set.max_concurrent_installs, 3);
+        assert_eq!(
+            set.max_concurrent_synthesis,
+            Limits::default().max_concurrent_synthesis
+        );
+        assert_eq!(zero.max_concurrent_installs, 1);
     }
 }

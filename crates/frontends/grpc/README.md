@@ -21,6 +21,7 @@ The server caps its resource use. Each cap reads an environment variable; unset,
 | `DENGJEN_GRPC_MAX_CONCURRENT_SYNTHESIS` | `4` | Synthesis and voice loads beyond the cap return `RESOURCE_EXHAUSTED`. |
 | `DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION` | `1` | `Recognize` calls beyond the cap return `RESOURCE_EXHAUSTED`. |
 | `DENGJEN_GRPC_MAX_MESSAGE_BYTES` | `16777216` | Maximum gRPC message size, applied to requests and responses. |
+| `DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS` | `1` | `InstallVoice` calls beyond the cap return `RESOURCE_EXHAUSTED`. |
 
 `LoadVoice` logs the underlying filesystem or parse error server-side. The client always gets the same `NOT_FOUND` answer, `The voice could not be loaded`, whether the config is missing, outside the allowed directories, not a regular file, over 1 MiB, invalid or fails to load, so it cannot probe which files exist.
 
