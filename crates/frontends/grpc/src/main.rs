@@ -1046,7 +1046,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let authenticator = Authenticator::from_env()?;
     log_authentication_mode(&authenticator);
 
-    let voice_roots = VoiceRoots::from_lookup(|name| std::env::var(name).ok())?;
+    let voice_roots = VoiceRoots::from_lookup(VoiceRoots::env_lookup)?;
     log::info!("LoadVoice accepts: {}", voice_roots.describe());
 
     let addr = SocketAddr::new(

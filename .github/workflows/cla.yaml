@@ -57,12 +57,13 @@ jobs:
           pr_author=$(jq -r .user.login <<<"$pull")
           pr_author_type=$(jq -r .user.type <<<"$pull")
 
-          # One line per commit author and per committer login: the login, or "email:<address>"
-          # when an author's email is not linked to a GitHub account. web-flow is skipped: it
+          # One line per commit author and per committer: the login, or "email:<address>" when
+          # that person's email is not linked to a GitHub account. web-flow is skipped: it
           # commits edits made in the web editor, and the author line already names that person.
           mapfile -t authors < <(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
             | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
-                           (.committer.login // empty | select(. != "web-flow"))' \
+                           (if .committer.login then (.committer.login | select(. != "web-flow"))
+                            else "email:" + .commit.committer.email end)' \
             | sort -u)
 
           # All comments on this PR, slurped into one array (pagination prints one array per page).

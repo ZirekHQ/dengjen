@@ -40,6 +40,12 @@ impl VoiceRoots {
         Ok(Self(Some(roots)))
     }
 
+    /// Reads a variable so that a value that is not valid Unicode is kept, with replacement
+    /// characters, instead of reading as unset; `from_lookup` then refuses the entry it names.
+    pub(crate) fn env_lookup(name: &str) -> Option<String> {
+        std::env::var_os(name).map(text_of)
+    }
+
     pub(crate) fn describe(&self) -> String {
         match &self.0 {
             None => "any path".to_owned(),
@@ -81,10 +87,27 @@ pub(crate) fn vetted_config(path: &Path, roots: &VoiceRoots) -> Result<PathBuf, 
     Ok(canonical)
 }
 
+fn text_of(value: std::ffi::OsString) -> String {
+    value.to_string_lossy().into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_roots_value_that_is_not_unicode_is_refused_not_read_as_unset() {
+        use std::os::unix::ffi::OsStringExt;
+        let value = std::ffi::OsString::from_vec(b"/voices/caf\xe9".to_vec());
+
+        let outcome = VoiceRoots::from_lookup(|_| Some(text_of(value.clone())));
+
+        assert!(outcome
+            .unwrap_err()
+            .contains("is not an existing directory"));
+    }
 
     fn roots_of(dirs: &[&Path]) -> VoiceRoots {
         let joined = std::env::join_paths(dirs).unwrap();
