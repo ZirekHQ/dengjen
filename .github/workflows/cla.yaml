@@ -60,11 +60,12 @@ jobs:
           # One line per commit author and per committer: the login, or "email:<address>" when
           # that person's email is not linked to a GitHub account. web-flow is skipped: it
           # commits edits made in the web editor, and the author line already names that person.
-          mapfile -t authors < <(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
+          authors_raw=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
             | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
                            (if .committer.login then (.committer.login | select(. != "web-flow"))
                             else "email:" + .commit.committer.email end)' \
             | sort -u)
+          mapfile -t authors <<<"$authors_raw"
 
           # All comments on this PR, slurped into one array (pagination prints one array per page).
           comments=$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []')
