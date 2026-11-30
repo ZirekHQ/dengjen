@@ -15,12 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs the PR head's scripts with no secret in reach. Only a patch leaves this job.
   refresh:
     if: >-
       github.event.pull_request.user.login == 'renovate[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,8 +43,40 @@ jobs:
           set -euo pipefail
           cargo hakari generate
           scripts/bump-natives-versions.sh "origin/$BASE_REF"
-      # Minted only now, so no write credential exists while the PR head's code runs. GITHUB_TOKEN
-      # pushes do not start workflows; an app token lets CI run on the pushed commit.
+      - name: Capture the refresh as a patch
+        id: patch
+        run: |
+          set -euo pipefail
+          git diff HEAD --binary > "$RUNNER_TEMP/refresh.patch"
+          if [ -s "$RUNNER_TEMP/refresh.patch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing to refresh."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.patch.outputs.changed == 'true'
+        with:
+          name: natives-refresh-patch
+          path: ${{ runner.temp }}/refresh.patch
+          if-no-files-found: error
+
+  # Holds the write token, and never runs PR-head scripts: it applies the patch to a fresh checkout.
+  push:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: natives-refresh-patch
+          path: ${{ runner.temp }}/patch
+      # GITHUB_TOKEN pushes do not start workflows; an app token lets CI run on the pushed commit.
       - name: Create the app token
         id: app-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -54,13 +89,11 @@ jobs:
           TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          PATCH_DIR: ${{ runner.temp }}/patch
         run: |
           set -euo pipefail
-          if git diff --quiet; then
-            echo "Nothing to refresh."
-            exit 0
-          fi
+          git apply --index "$PATCH_DIR/refresh.patch"
           git config user.name "dengjen-natives-bot"
           git config user.email "natives-bot@users.noreply.github.com"
-          git commit -am "chore(deps): refresh the workspace-hack crate and the natives fingerprints NOJIRA"
+          git commit -m "chore(deps): refresh the workspace-hack crate and the natives fingerprints NOJIRA"
           git push "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${BRANCH}"
