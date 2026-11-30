@@ -193,10 +193,15 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      # Both checks below need RUSTUP_TOOLCHAIN: rust-toolchain.toml would override the MSRV toolchain.
       - name: cargo check (MSRV, default features)
         run: cargo check --workspace --locked
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
       - name: cargo check (MSRV, all features)
         run: cargo check --workspace --locked --all-features
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
 
   # Miri can't run this workspace's unsafe code -- every unsafe block calls into real linked C
   # libraries (onnxruntime, espeak-ng), and Miri doesn't support arbitrary FFI.

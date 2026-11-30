@@ -38,10 +38,9 @@ members = [
 
 
 version = "4.0.0"
-# Floor set by the highest dependency-declared rust-version in the tree (ort/ort-sys at
-# 1.88, per `cargo metadata`), then confirmed to actually compile at that version with
-# both default and --all-features.
-rust-version = "1.88.0"
+# Floor is the highest rust-version declared in the dependency tree (see `cargo metadata`),
+# verified by the msrv job in rust-lint.yaml.
+rust-version = "1.92.0"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ZirekHQ/dengjen"
 homepage = "https://github.com/ZirekHQ/dengjen"
