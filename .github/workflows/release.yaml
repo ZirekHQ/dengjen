@@ -8,6 +8,10 @@ on:
     branches:
       - main
   workflow_call:
+    outputs:
+      go_ahead:
+        description: "'true' once the checks before the irreversible publishes passed"
+        value: ${{ jobs.go-ahead.outputs.ready }}
     inputs:
       new_tag:
         required: false
@@ -167,8 +171,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
     steps:
-      - run: echo "Phase 2 passed; publishing to crates.io, PyPI, Go and gRPC."
+      - id: ready
+        run: |
+          echo "Phase 2 passed; publishing to crates.io, PyPI, Go and gRPC."
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
   crates:
     name: crates.io
