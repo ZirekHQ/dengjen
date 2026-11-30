@@ -527,8 +527,8 @@ pub unsafe extern "C" fn libdengjenFreeSynthesisEvent(event: SynthesisEvent) {
 ///
 /// # Safety
 /// `path_ptr` must be null or a NUL-terminated string. `out_error` may be NULL; the call then does
-/// nothing and returns the failure value. Otherwise it must be aligned, initialized, writable and
-/// not accessed by anything else during the call.
+/// nothing. Otherwise it must be aligned, initialized, writable and not accessed by anything else
+/// during the call.
 #[cfg(feature = "ort-dylib")]
 #[no_mangle]
 #[allow(non_snake_case)]
@@ -581,7 +581,7 @@ pub unsafe extern "C" fn libdengjenUnloadDengjenVoice(voice_ptr: *mut DengjenVoi
 /// If non-null, `voice_ptr` and `audio_info_ptr` must each be well-aligned and point to a valid
 /// `DengjenVoice`/`AudioInfo`. Either being null is handled gracefully: a NULL_POINTER error is
 /// written to `out_error` and `audio_info_ptr` is left untouched. `out_error` may be NULL; the
-/// call then does nothing and returns the failure value.
+/// call then does nothing.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenGetAudioInfo(
@@ -658,7 +658,7 @@ pub unsafe extern "C" fn libdengjenGetPiperDefaultSynthConfig(
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error` may be
-/// NULL; the call then does nothing and returns the failure value.
+/// NULL; the call then does nothing.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSetPiperSynthConfig(
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn libdengjenSetPiperSynthConfig(
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. `key_ptr`
 /// must be a valid, NUL-terminated UTF-8 C string for the duration of this call. Passing a null
 /// `voice_ptr` is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error`
-/// may be NULL; the call then does nothing and returns the failure value.
+/// may be NULL; the call then does nothing.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSetSynthesisParameter(
@@ -785,8 +785,7 @@ pub unsafe extern "C" fn libdengjenGetSynthesisParameter(
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error`. A null
 /// `params_ptr`, or a null callback in it, is handled the same way — this call has no other way
 /// to report results. `(*params_ptr).struct_size` must be the caller's
-/// `sizeof(SynthesisParams)`. `out_error` may be NULL; the call then does nothing and returns the
-/// failure value.
+/// `sizeof(SynthesisParams)`. `out_error` may be NULL; the call then does nothing.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSpeak(
@@ -822,7 +821,7 @@ pub unsafe extern "C" fn libdengjenSpeak(
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error` may be
-/// NULL; the call then does nothing and returns the failure value.
+/// NULL; the call then does nothing.
 ///
 /// This is meant to be called from a different thread than the one running `libdengjenSpeak` —
 /// cross-thread cancellation is the entire purpose. Because of that, the caller must guarantee
@@ -2005,7 +2004,13 @@ mod tests {
     fn libdengjen_speak_to_file_with_a_null_error_slot_does_nothing() {
         let mut voice = fake_voice();
         let params = synth_params();
-        let path = std::env::temp_dir().join("dengjen_capi_null_error_slot_out.wav");
+        let dir = std::env::temp_dir().join(format!(
+            "dengjen_capi_null_error_slot_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.wav");
         let file = c_str(path.to_str().unwrap());
         let text = FfiStr::from_cstr(c"Silav");
         // SAFETY: all pointers are live, and a null error slot is part of the contract.
@@ -2020,6 +2025,7 @@ mod tests {
         };
         assert_eq!(written, 0);
         assert!(!path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

@@ -39,11 +39,22 @@ deb_arch() {
   esac
 }
 
+# wget cannot be told to refuse a plain-http redirect outside recursive mode, so its headers are read.
+fetch_wget() {
+  case "$1" in https://*) ;; *) die "refusing to download $1: not an https URL" ;; esac
+  local log
+  log="$(wget -nv -S --max-redirect=5 -O "$2" "$1" 2>&1)" || die "wget could not download $1"
+  if grep -qiE '^ *Location: *http://' <<<"$log"; then
+    rm -f "$2"
+    die "refusing a redirect to plain http while downloading $1"
+  fi
+}
+
 fetch() {
   if command -v curl >/dev/null; then
-    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
   elif command -v wget >/dev/null; then
-    wget -q --https-only -O "$2" "$1"
+    fetch_wget "$1" "$2"
   else
     die "needs curl or wget to download the release"
   fi
@@ -198,4 +209,5 @@ main() {
   esac
 }
 
-main "$@"
+# The tests source this file to call single functions.
+[ -n "${DENGJEN_INSTALL_SOURCE_ONLY:-}" ] || main "$@"

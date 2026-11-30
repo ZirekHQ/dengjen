@@ -377,7 +377,7 @@ pub unsafe extern "C" fn libdengjenVoicesInstalledJson(
 /// # Safety
 /// `handle` must be null or a live handle that is not closed during the call; `key` must be null
 /// or a NUL-terminated string; `user_data` is passed to `progress` untouched.
-/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// `out_error` may be NULL; the call then does nothing. Otherwise
 /// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
@@ -430,7 +430,7 @@ pub unsafe extern "C" fn libdengjenVoicesCancel(handle: *const DengjenVoices) {
 ///
 /// # Safety
 /// `handle` must be null or a live handle; `key` must be null or a NUL-terminated string.
-/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// `out_error` may be NULL; the call then does nothing. Otherwise
 /// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]

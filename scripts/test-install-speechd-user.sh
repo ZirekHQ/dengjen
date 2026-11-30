@@ -143,4 +143,37 @@ else
   check 'grep -q "no checksum for dengjen-speechd_" "$tmp/err"' "names the .deb the checksum file omits"
 fi
 
+# wget has no switch that makes it refuse a plain-http redirect outside recursive mode.
+cat > "$tmp/bin/wget" <<'STUB'
+#!/usr/bin/env bash
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -O) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+  shift
+done
+echo "  Location: $STUB_WGET_LOCATION" >&2
+echo payload > "$out"
+STUB
+chmod 755 "$tmp/bin/wget"
+wget_out="$tmp/wget.out"
+wget_err="$tmp/wget.err"
+stub_path="$tmp/bin:$PATH"
+wget_fetch() (
+  export DENGJEN_INSTALL_SOURCE_ONLY=1 STUB_WGET_LOCATION="$1"
+  PATH="$stub_path"
+  # shellcheck source=install-speechd-user.sh
+  source ./install-speechd-user.sh
+  fetch_wget "${2:-https://example.com/x}" "$wget_out"
+)
+check 'wget_fetch https://objects.example.com/x > /dev/null 2>&1' "wget follows a redirect to https"
+if wget_fetch http://evil.example.com/x > /dev/null 2> "$wget_err"; then
+  echo "FAIL: wget accepts a redirect to plain http" >&2; fail=1
+else
+  check 'grep -q "plain http" "$wget_err"' "wget names the redirect to plain http"
+  check '[ ! -e "$wget_out" ]' "wget leaves no file after a redirect to plain http"
+fi
+if wget_fetch https://objects.example.com/x http://example.com/x > /dev/null 2> "$wget_err"; then
+  echo "FAIL: wget accepts a plain-http URL" >&2; fail=1
+fi
+
 exit "$fail"

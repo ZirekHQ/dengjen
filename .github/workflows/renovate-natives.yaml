@@ -61,7 +61,7 @@ jobs:
           path: ${{ runner.temp }}/refresh.patch
           if-no-files-found: error
 
-  # Holds the write token, and never runs PR-head scripts: it applies the patch to a fresh checkout.
+  # Holds the write token and never runs PR-head scripts: it applies the patch to a clean checkout of the PR head.
   push:
     needs: refresh
     if: needs.refresh.outputs.changed == 'true'
