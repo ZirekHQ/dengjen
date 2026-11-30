@@ -137,8 +137,17 @@ jobs:
             apt-get update
             bash /scripts/speechd-user-install-smoke.sh
           '
+      - name: write the checksums install-speechd-user.sh verifies
+        working-directory: target/debian
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sha256sum ./*.deb | sed 's| \./| |' > "SHA256SUMS-deb-${ARCH}.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-${{ matrix.arch }}
-          path: target/debian/*.deb
+          path: |
+            target/debian/*.deb
+            target/debian/SHA256SUMS-deb-*.txt
           if-no-files-found: error

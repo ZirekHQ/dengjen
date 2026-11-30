@@ -88,4 +88,100 @@ else
   check 'grep -q "needs dengjen-speechd_" "$tmp/err"' "names the missing .deb files"
 fi
 
+# Downloads go through a stand-in curl that serves a fake release directory.
+mkdir -p "$tmp/bin" "$tmp/release"
+cat > "$tmp/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_CURL_LOG"
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+  shift
+done
+src="$STUB_RELEASE/$(basename "$url")"
+[ -f "$src" ] || exit 22
+cp "$src" "$out"
+STUB
+chmod 755 "$tmp/bin/curl"
+export STUB_RELEASE="$tmp/release" STUB_CURL_LOG="$tmp/curl.log"
+download() { PATH="$tmp/bin:$PATH" run --version 9.9.9 --no-voice; }
+stage_release() {
+  rm -f "$tmp"/release/*
+  cp "$tmp"/debs/*.deb "$tmp/release/"
+  (cd "$tmp/release" && sha256sum ./*.deb | sed 's| \./| |' > "SHA256SUMS-deb-$arch.txt")
+}
+
+stage_release
+download > "$tmp/out"
+check '[ -x "$mods/sd_dengjen" ]' "installs from a download whose checksums match"
+check 'grep -q -e "--proto =https" "$tmp/curl.log"' "downloads over https only"
+run --uninstall > /dev/null
+
+stage_release
+printf 'tampered' >> "$tmp/release/dengjen-speechd_9.9.9-1_$arch.deb"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs a .deb whose checksum does not match" >&2; fail=1
+else
+  check 'grep -q "checksum mismatch" "$tmp/err"' "names the .deb whose checksum does not match"
+  check '[ ! -e "$mods/sd_dengjen" ]' "installs nothing after a checksum mismatch"
+fi
+
+stage_release
+rm "$tmp/release/SHA256SUMS-deb-$arch.txt"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs without a checksum file" >&2; fail=1
+else
+  check 'grep -q "checksum" "$tmp/err"' "says the release has no checksum file"
+fi
+
+stage_release
+grep -v "dengjen-speechd_" "$tmp/release/SHA256SUMS-deb-$arch.txt" > "$tmp/sums" || true
+cp "$tmp/sums" "$tmp/release/SHA256SUMS-deb-$arch.txt"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs a .deb the checksum file does not list" >&2; fail=1
+else
+  check 'grep -q "no checksum for dengjen-speechd_" "$tmp/err"' "names the .deb the checksum file omits"
+fi
+
+# wget has no switch that makes it refuse a plain-http redirect outside recursive mode.
+cat > "$tmp/bin/wget" <<'STUB'
+#!/usr/bin/env bash
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in -O) out="$2"; shift ;; esac
+  shift
+done
+[ -z "${STUB_WGET_FAIL:-}" ] || exit 4
+printf '%s\n' "$STUB_WGET_HEADER" >&2
+echo payload > "$out"
+STUB
+chmod 755 "$tmp/bin/wget"
+wget_out="$tmp/wget.out"
+wget_err="$tmp/wget.err"
+stub_path="$tmp/bin:$PATH"
+# Runs fetch_wget in a fresh shell; prints "returned N" on stderr when it comes back with a failure.
+wget_fetch() {
+  rm -f "$wget_out"
+  env DENGJEN_INSTALL_SOURCE_ONLY=1 STUB_WGET_HEADER="$1" STUB_WGET_FAIL="${3:-}" PATH="$stub_path" \
+    bash -c 'source ./install-speechd-user.sh; fetch_wget "$1" "$2" && exit 0; rc=$?; echo "returned $rc" >&2; exit "$rc"' \
+    _ "${2:-https://example.com/x}" "$wget_out"
+}
+check 'wget_fetch "  Location: https://objects.example.com/x" > /dev/null 2>&1' "wget follows a redirect to https"
+check 'wget_fetch "  Location: /releases/x" > /dev/null 2>&1' "wget follows a relative redirect"
+check 'wget_fetch "  HTTP/1.1 200 OK" > /dev/null 2>&1' "wget accepts a response with no redirect"
+for header in "  Location: http://evil.example.com/x" $'  Location:\thttp://evil.example.com/x' \
+  "  LOCATION: HTTP://evil.example.com/x" "  Location: ftp://evil.example.com/x"; do
+  if wget_fetch "$header" > /dev/null 2> "$wget_err"; then
+    echo "FAIL: wget accepts the redirect header: $header" >&2; fail=1
+  else
+    check 'grep -q "refusing a redirect" "$wget_err"' "wget names a redirect it refuses"
+    check '[ ! -e "$wget_out" ]' "wget leaves no file after a refused redirect"
+  fi
+done
+if wget_fetch "  Location: https://objects.example.com/x" http://example.com/x > /dev/null 2> "$wget_err"; then
+  echo "FAIL: wget accepts a plain-http URL" >&2; fail=1
+fi
+wget_fetch "" https://example.com/x 1 > /dev/null 2> "$wget_err" || true
+check 'grep -q "^returned 1" "$wget_err"' "a failed wget download returns to the caller instead of exiting"
+
 exit "$fail"

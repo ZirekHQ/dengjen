@@ -189,6 +189,15 @@ fn json(value: &impl serde::Serialize) -> VoicesFFIResult<String> {
         .map_err(|error| VoicesFFIError::with_code(error_codes::VOICES_ERR_IO, error.to_string()))
 }
 
+/// Borrows the caller's error slot; `None` for NULL, which leaves no way to report an error.
+///
+/// # Safety
+/// If non-null, `out_error` must be valid for writes of an `ExternError` for `'a`.
+unsafe fn error_slot<'a>(out_error: *mut ExternError) -> Option<&'a mut ExternError> {
+    // SAFETY: caller's obligation is this function's own `# Safety` doc.
+    unsafe { out_error.as_mut() }
+}
+
 /// The ABI version this library was built with; bindings compare it with the one they were
 /// generated against before making any other call.
 #[no_mangle]
@@ -203,14 +212,18 @@ pub extern "C" fn libdengjenVoicesAbiVersion() -> u32 {
 /// # Safety
 /// `config` must be null or point to a `VoicesConfig` whose `struct_size` is truthful and whose
 /// string fields are null or NUL-terminated strings that stay valid for the call.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesOpen(
     config: *const VoicesConfig,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut DengjenVoices {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -229,14 +242,19 @@ pub unsafe extern "C" fn libdengjenVoicesOpen(
 ///
 /// # Safety
 /// `handle` must be null or a live handle from [`libdengjenVoicesOpen`].
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value, `0`.
+/// Otherwise it must be aligned, initialized, writable and not accessed by anything else during
+/// the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesFetchCatalogue(
     handle: *const DengjenVoices,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> i32 {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return 0;
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -261,8 +279,12 @@ pub unsafe extern "C" fn libdengjenVoicesFetchCatalogue(
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesLoadCachedCatalogue(
     handle: *const DengjenVoices,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> i32 {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return 0;
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -284,15 +306,19 @@ pub unsafe extern "C" fn libdengjenVoicesLoadCachedCatalogue(
 ///
 /// # Safety
 /// `handle` must be null or a live handle; `language` must be null or a NUL-terminated string.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesListJson(
     handle: *const DengjenVoices,
     language: *const c_char,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut c_char {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -318,8 +344,12 @@ pub unsafe extern "C" fn libdengjenVoicesListJson(
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesInstalledJson(
     handle: *const DengjenVoices,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut c_char {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -347,8 +377,8 @@ pub unsafe extern "C" fn libdengjenVoicesInstalledJson(
 /// # Safety
 /// `handle` must be null or a live handle that is not closed during the call; `key` must be null
 /// or a NUL-terminated string; `user_data` is passed to `progress` untouched.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesInstall(
@@ -356,8 +386,12 @@ pub unsafe extern "C" fn libdengjenVoicesInstall(
     key: *const c_char,
     progress: VoicesProgressFn,
     user_data: *mut c_void,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -396,15 +430,19 @@ pub unsafe extern "C" fn libdengjenVoicesCancel(handle: *const DengjenVoices) {
 ///
 /// # Safety
 /// `handle` must be null or a live handle; `key` must be null or a NUL-terminated string.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenVoicesRemove(
     handle: *const DengjenVoices,
     key: *const c_char,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     call_with_result(
         out_error,
         AssertUnwindSafe(|| {
@@ -802,5 +840,67 @@ mod tests {
         );
         // SAFETY: `handle` is released once and not used afterwards.
         unsafe { libdengjenVoicesClose(handle) };
+    }
+
+    #[test]
+    fn libdengjen_voices_open_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract; the null config is never read.
+        let handle = unsafe { libdengjenVoicesOpen(ptr::null(), ptr::null_mut()) };
+        assert!(handle.is_null());
+    }
+
+    #[test]
+    fn libdengjen_voices_fetch_catalogue_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract.
+        let count = unsafe { libdengjenVoicesFetchCatalogue(ptr::null(), ptr::null_mut()) };
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn libdengjen_voices_load_cached_catalogue_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract.
+        let count = unsafe { libdengjenVoicesLoadCachedCatalogue(ptr::null(), ptr::null_mut()) };
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn libdengjen_voices_list_json_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract.
+        let json = unsafe { libdengjenVoicesListJson(ptr::null(), ptr::null(), ptr::null_mut()) };
+        assert!(json.is_null());
+    }
+
+    #[test]
+    fn libdengjen_voices_installed_json_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract.
+        let json = unsafe { libdengjenVoicesInstalledJson(ptr::null(), ptr::null_mut()) };
+        assert!(json.is_null());
+    }
+
+    #[test]
+    fn libdengjen_voices_install_with_a_null_error_slot_does_nothing() {
+        let called = AtomicU64::new(0);
+        extern "C" fn count(_: u64, _: u64, user_data: *mut c_void) {
+            // SAFETY: `user_data` is the live `AtomicU64` passed below.
+            unsafe { &*user_data.cast::<AtomicU64>() }.fetch_add(1, Ordering::Relaxed);
+        }
+        let user_data = ptr::from_ref(&called).cast_mut().cast::<c_void>();
+        // SAFETY: a null error slot is part of the contract; the null handle is never read.
+        unsafe {
+            libdengjenVoicesInstall(
+                ptr::null(),
+                ptr::null(),
+                Some(count),
+                user_data,
+                ptr::null_mut(),
+            );
+        }
+        assert_eq!(called.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn libdengjen_voices_remove_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract.
+        unsafe { libdengjenVoicesRemove(ptr::null(), ptr::null(), ptr::null_mut()) };
     }
 }

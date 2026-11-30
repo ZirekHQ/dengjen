@@ -476,6 +476,7 @@ jobs:
           subject-path: |
             dengjen-tts-*.cdx.json
             debs/*.deb
+            debs/SHA256SUMS-deb-*.txt
             android/*.aar
             android/SHA256SUMS-android.txt
             apple/*.zip
@@ -537,6 +538,7 @@ jobs:
             "${notes_args[@]}" \
             "dengjen-tts-${VERSION}.cdx.json" \
             debs/*.deb \
+            debs/SHA256SUMS-deb-*.txt \
             android/*.aar \
             android/SHA256SUMS-android.txt \
             apple/*.zip \
