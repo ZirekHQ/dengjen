@@ -88,4 +88,59 @@ else
   check 'grep -q "needs dengjen-speechd_" "$tmp/err"' "names the missing .deb files"
 fi
 
+# Downloads go through a stand-in curl that serves a fake release directory.
+mkdir -p "$tmp/bin" "$tmp/release"
+cat > "$tmp/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_CURL_LOG"
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+  shift
+done
+src="$STUB_RELEASE/$(basename "$url")"
+[ -f "$src" ] || exit 22
+cp "$src" "$out"
+STUB
+chmod 755 "$tmp/bin/curl"
+export STUB_RELEASE="$tmp/release" STUB_CURL_LOG="$tmp/curl.log"
+download() { PATH="$tmp/bin:$PATH" run --version 9.9.9 --no-voice; }
+stage_release() {
+  rm -f "$tmp"/release/*
+  cp "$tmp"/debs/*.deb "$tmp/release/"
+  (cd "$tmp/release" && sha256sum ./*.deb | sed 's| \./| |' > "SHA256SUMS-deb-$arch.txt")
+}
+
+stage_release
+download > "$tmp/out"
+check '[ -x "$mods/sd_dengjen" ]' "installs from a download whose checksums match"
+check 'grep -q -e "--proto =https" "$tmp/curl.log"' "downloads over https only"
+run --uninstall > /dev/null
+
+stage_release
+printf 'tampered' >> "$tmp/release/dengjen-speechd_9.9.9-1_$arch.deb"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs a .deb whose checksum does not match" >&2; fail=1
+else
+  check 'grep -q "checksum mismatch" "$tmp/err"' "names the .deb whose checksum does not match"
+  check '[ ! -e "$mods/sd_dengjen" ]' "installs nothing after a checksum mismatch"
+fi
+
+stage_release
+rm "$tmp/release/SHA256SUMS-deb-$arch.txt"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs without a checksum file" >&2; fail=1
+else
+  check 'grep -q "checksum" "$tmp/err"' "says the release has no checksum file"
+fi
+
+stage_release
+grep -v "dengjen-speechd_" "$tmp/release/SHA256SUMS-deb-$arch.txt" > "$tmp/sums" || true
+cp "$tmp/sums" "$tmp/release/SHA256SUMS-deb-$arch.txt"
+if download > /dev/null 2> "$tmp/err"; then
+  echo "FAIL: installs a .deb the checksum file does not list" >&2; fail=1
+else
+  check 'grep -q "no checksum for dengjen-speechd_" "$tmp/err"' "names the .deb the checksum file omits"
+fi
+
 exit "$fail"

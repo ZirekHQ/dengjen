@@ -30,8 +30,10 @@ then restart Speech Dispatcher and run the checks below.
 === Without root, on any distribution
 
 `scripts/install-speechd-user.sh` installs the module and the `dengjen` voice manager for the current
-user only. It downloads the latest release's `.deb` files and unpacks them into the home directory
-instead of installing them, so it also works on distributions that do not use `.deb` packages:
+user only. It downloads the latest release's `.deb` files over HTTPS, checks them against the
+release's `SHA256SUMS-deb-<arch>.txt`, and unpacks them into the home directory instead of
+installing them, so it also works on distributions that do not use `.deb` packages. Releases before
+this check was added have no checksum file; the script stops and asks for a newer `--version`:
 
 [source,sh]
 ----

@@ -41,12 +41,22 @@ deb_arch() {
 
 fetch() {
   if command -v curl >/dev/null; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
   elif command -v wget >/dev/null; then
-    wget -q -O "$2" "$1"
+    wget -q --https-only -O "$2" "$1"
   else
     die "needs curl or wget to download the release"
   fi
+}
+
+# Dies unless the checksum file lists the .deb by name and the file matches.
+verify_deb() {
+  local sums="$1" deb="$2" name line
+  name="$(basename "$deb")"
+  line="$(awk -v n="$name" '$2 == n' "$sums")"
+  [ -n "$line" ] || die "no checksum for $name in the release's checksum file"
+  (cd "$(dirname "$deb")" && printf '%s\n' "$line" | sha256sum -c --status -) \
+    || die "checksum mismatch for $name; the download is corrupt or was tampered with"
 }
 
 # The repository also publishes java-v* and grpc-release-v* releases, so "latest" is not enough.
@@ -146,10 +156,14 @@ main() {
     [ -n "$version" ] || version="$(latest_version "$tmp")"
     say "Downloading dengjen $version for $arch..."
     local base="https://github.com/$REPO/releases/download/v$version"
-    speechd_deb="$tmp/dengjen-speechd.deb"
-    cli_deb="$tmp/dengjen.deb"
+    speechd_deb="$tmp/dengjen-speechd_${version}-1_$arch.deb"
+    cli_deb="$tmp/dengjen_${version}-1_$arch.deb"
     fetch "$base/dengjen-speechd_${version}-1_$arch.deb" "$speechd_deb"
     fetch "$base/dengjen_${version}-1_$arch.deb" "$cli_deb"
+    fetch "$base/SHA256SUMS-deb-$arch.txt" "$tmp/SHA256SUMS" \
+      || die "release v$version has no SHA256SUMS-deb-$arch.txt checksum file; pick a newer --version"
+    verify_deb "$tmp/SHA256SUMS" "$speechd_deb"
+    verify_deb "$tmp/SHA256SUMS" "$cli_deb"
   fi
 
   unpack_deb "$speechd_deb" "$tmp/speechd"
