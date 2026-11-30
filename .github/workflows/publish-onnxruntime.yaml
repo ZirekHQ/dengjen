@@ -42,14 +42,15 @@ jobs:
           mkdir out
           base="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA}/sherpa-onnx-v${SHERPA}"
           fetch() { # classifier tarball-suffix file
-            local tarball="sherpa-onnx-v${SHERPA}-$2.tar.bz2" expected
+            local classifier="$1" suffix="$2" lib="$3" expected
+            local tarball="sherpa-onnx-v${SHERPA}-${suffix}.tar.bz2"
             expected="$(awk -v n="$tarball" '$2 == n' "$manifest")"
             [ -n "$expected" ] || { echo "::error::$tarball has no hash in .github/sherpa-onnx-tarballs.sha256; add the upstream hash in a reviewed change first"; exit 1; }
-            curl --proto =https --tlsv1.2 -fsSL --retry 3 "${base}-$2.tar.bz2" -o "$tarball"
+            curl --proto =https --tlsv1.2 -fsSL --retry 3 "${base}-${suffix}.tar.bz2" -o "$tarball"
             printf '%s\n' "$expected" | sha256sum -c --status - || { echo "::error::$tarball does not match its pinned hash"; exit 1; }
-            mkdir "x-$1"
-            tar -xjf "$tarball" -C "x-$1" --wildcards "*/lib/$3"
-            cp "x-$1"/*/lib/"$3" "out/onnxruntime-${ORT}-$1-$3"
+            mkdir "x-${classifier}"
+            tar -xjf "$tarball" -C "x-${classifier}" --wildcards "*/lib/${lib}"
+            cp "x-${classifier}"/*/lib/"${lib}" "out/onnxruntime-${ORT}-${classifier}-${lib}"
           }
           fetch linux-x86_64 linux-x64-shared-lib libonnxruntime.so
           fetch linux-aarch64 linux-aarch64-shared-cpu-lib libonnxruntime.so

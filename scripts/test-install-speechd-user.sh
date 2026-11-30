@@ -146,34 +146,42 @@ fi
 # wget has no switch that makes it refuse a plain-http redirect outside recursive mode.
 cat > "$tmp/bin/wget" <<'STUB'
 #!/usr/bin/env bash
-out=""; url=""
+out=""
 while [ $# -gt 0 ]; do
-  case "$1" in -O) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+  case "$1" in -O) out="$2"; shift ;; esac
   shift
 done
-echo "  Location: $STUB_WGET_LOCATION" >&2
+[ -z "${STUB_WGET_FAIL:-}" ] || exit 4
+printf '%s\n' "$STUB_WGET_HEADER" >&2
 echo payload > "$out"
 STUB
 chmod 755 "$tmp/bin/wget"
 wget_out="$tmp/wget.out"
 wget_err="$tmp/wget.err"
 stub_path="$tmp/bin:$PATH"
-wget_fetch() (
-  export DENGJEN_INSTALL_SOURCE_ONLY=1 STUB_WGET_LOCATION="$1"
-  PATH="$stub_path"
-  # shellcheck source=install-speechd-user.sh
-  source ./install-speechd-user.sh
-  fetch_wget "${2:-https://example.com/x}" "$wget_out"
-)
-check 'wget_fetch https://objects.example.com/x > /dev/null 2>&1' "wget follows a redirect to https"
-if wget_fetch http://evil.example.com/x > /dev/null 2> "$wget_err"; then
-  echo "FAIL: wget accepts a redirect to plain http" >&2; fail=1
-else
-  check 'grep -q "plain http" "$wget_err"' "wget names the redirect to plain http"
-  check '[ ! -e "$wget_out" ]' "wget leaves no file after a redirect to plain http"
-fi
-if wget_fetch https://objects.example.com/x http://example.com/x > /dev/null 2> "$wget_err"; then
+# Runs fetch_wget in a fresh shell; prints "returned N" on stderr when it comes back with a failure.
+wget_fetch() {
+  rm -f "$wget_out"
+  env DENGJEN_INSTALL_SOURCE_ONLY=1 STUB_WGET_HEADER="$1" STUB_WGET_FAIL="${3:-}" PATH="$stub_path" \
+    bash -c 'source ./install-speechd-user.sh; fetch_wget "$1" "$2" && exit 0; rc=$?; echo "returned $rc" >&2; exit "$rc"' \
+    _ "${2:-https://example.com/x}" "$wget_out"
+}
+check 'wget_fetch "  Location: https://objects.example.com/x" > /dev/null 2>&1' "wget follows a redirect to https"
+check 'wget_fetch "  Location: /releases/x" > /dev/null 2>&1' "wget follows a relative redirect"
+check 'wget_fetch "  HTTP/1.1 200 OK" > /dev/null 2>&1' "wget accepts a response with no redirect"
+for header in "  Location: http://evil.example.com/x" $'  Location:\thttp://evil.example.com/x' \
+  "  LOCATION: HTTP://evil.example.com/x" "  Location: ftp://evil.example.com/x"; do
+  if wget_fetch "$header" > /dev/null 2> "$wget_err"; then
+    echo "FAIL: wget accepts the redirect header: $header" >&2; fail=1
+  else
+    check 'grep -q "refusing a redirect" "$wget_err"' "wget names a redirect it refuses"
+    check '[ ! -e "$wget_out" ]' "wget leaves no file after a refused redirect"
+  fi
+done
+if wget_fetch "  Location: https://objects.example.com/x" http://example.com/x > /dev/null 2> "$wget_err"; then
   echo "FAIL: wget accepts a plain-http URL" >&2; fail=1
 fi
+wget_fetch "" https://example.com/x 1 > /dev/null 2> "$wget_err" || true
+check 'grep -q "^returned 1" "$wget_err"' "a failed wget download returns to the caller instead of exiting"
 
 exit "$fail"

@@ -42,11 +42,15 @@ deb_arch() {
 # wget cannot be told to refuse a plain-http redirect outside recursive mode, so its headers are read.
 fetch_wget() {
   case "$1" in https://*) ;; *) die "refusing to download $1: not an https URL" ;; esac
-  local log
-  log="$(wget -nv -S --max-redirect=5 -O "$2" "$1" 2>&1)" || die "wget could not download $1"
-  if grep -qiE '^ *Location: *http://' <<<"$log"; then
+  local log insecure
+  log="$(wget -nv -S --max-redirect=5 -O "$2" "$1" 2>&1)" || {
+    printf 'install-speechd-user: wget could not download %s\n' "$1" >&2
+    return 1
+  }
+  insecure="$(awk 'tolower($1) == "location:" && $2 ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ && tolower($2) !~ /^https:/ { print $2 }' <<<"$log")"
+  if [ -n "$insecure" ]; then
     rm -f "$2"
-    die "refusing a redirect to plain http while downloading $1"
+    die "refusing a redirect to $insecure while downloading $1"
   fi
 }
 
