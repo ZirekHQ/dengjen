@@ -24,11 +24,10 @@ fi
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"
 src="$work/onnxruntime"
-if [ ! -d "$src/.git" ]; then
-  git init -q "$src"
-  git -C "$src" remote add origin https://github.com/microsoft/onnxruntime.git
-fi
-git -C "$src" fetch -q --depth 1 origin "$commit"
+[ -d "$src/.git" ] || git init -q "$src"
+# microsoft/onnxruntime left GitHub. No branch or tag in Intel's fork holds the 1.28.2 commit, so
+# GitHub can drop it. Software Heritage archives the same hash; this script does not fall back to it.
+git -C "$src" fetch -q --depth 1 https://github.com/intel/onnxruntime.git "$commit"
 git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || { echo "checkout is not $commit" >&2; exit 1; }
 [ "$(cat "$src/VERSION_NUMBER")" = "$version" ] || { echo "source is $(cat "$src/VERSION_NUMBER"), lock says $version" >&2; exit 1; }
