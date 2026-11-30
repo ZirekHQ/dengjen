@@ -204,6 +204,7 @@ uint32_t libdengjenAppAbiVersion(void);
  *
  * # Safety
  * `text` must be null or a NUL-terminated string; `out_len` must be a valid pointer.
+ * `out_error` may be NULL; the call then does nothing and returns the failure value.
  */
 struct AppSentence *libdengjenAppSentences(const char *text,
                                            size_t *out_len,
@@ -222,6 +223,7 @@ void libdengjenAppFreeSentences(struct AppSentence *sentences, size_t len);
  *
  * # Safety
  * `path` must be null or a NUL-terminated UTF-8 string.
+ * `out_error` may be NULL; the call then does nothing and returns the failure value.
  */
 char *libdengjenAppTextFromFile(const char *path, struct ExternError *out_error);
 

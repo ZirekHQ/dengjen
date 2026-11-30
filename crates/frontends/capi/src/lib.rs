@@ -411,6 +411,15 @@ impl PiperSynthConfig {
     }
 }
 
+/// Borrows the caller's error slot; `None` for NULL, which leaves no way to report an error.
+///
+/// # Safety
+/// If non-null, `out_error` must be valid for writes of an `ExternError` for `'a`.
+unsafe fn error_slot<'a>(out_error: *mut ExternError) -> Option<&'a mut ExternError> {
+    // SAFETY: caller's obligation is this function's own `# Safety` doc.
+    unsafe { out_error.as_mut() }
+}
+
 /// Dereferences `ptr` and hands back a shared reference, treating null the way this C ABI
 /// expects errors to surface: a `NULL_POINTER` `DengjenFFIError` tagged with `param_name` is
 /// written into `out_error` and `None` comes back instead of triggering undefined behavior.
@@ -515,21 +524,38 @@ pub unsafe extern "C" fn libdengjenFreeSynthesisEvent(event: SynthesisEvent) {
 /// guards the declaration with `LIBDENGJEN_ORT_DYLIB`). Must precede the first
 /// `libdengjenLoadVoiceFromConfigPath`; without it the library is found through `ORT_DYLIB_PATH`
 /// and the platform loader search path.
+///
+/// # Safety
+/// `path_ptr` must be null or a NUL-terminated string. `out_error` may be NULL; the call then does
+/// nothing and returns the failure value. Otherwise it must be aligned, initialized, writable and
+/// not accessed by anything else during the call.
 #[cfg(feature = "ort-dylib")]
 #[no_mangle]
 #[allow(non_snake_case)]
-pub extern "C" fn libdengjenSetOrtDylibPath(path_ptr: FfiStr, out_error: &mut ExternError) {
+pub unsafe extern "C" fn libdengjenSetOrtDylibPath(path_ptr: FfiStr, out_error: *mut ExternError) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     call_with_result(out_error, move || {
         set_ort_dylib_path(path_ptr.into_opt_string())
     })
 }
 
+/// # Safety
+/// `config_path_ptr` must be null or a NUL-terminated string. `out_error` may be NULL; the call
+/// then does nothing and returns the failure value. Otherwise it must be aligned, initialized,
+/// writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
-pub extern "C" fn libdengjenLoadVoiceFromConfigPath(
+pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
     config_path_ptr: FfiStr,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut DengjenVoice {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     let load_from_config = move || _load_voice(config_path_ptr);
     call_with_result(out_error, load_from_config)
 }
@@ -554,14 +580,19 @@ pub unsafe extern "C" fn libdengjenUnloadDengjenVoice(voice_ptr: *mut DengjenVoi
 /// # Safety
 /// If non-null, `voice_ptr` and `audio_info_ptr` must each be well-aligned and point to a valid
 /// `DengjenVoice`/`AudioInfo`. Either being null is handled gracefully: a NULL_POINTER error is
-/// written to `out_error` and `audio_info_ptr` is left untouched.
+/// written to `out_error` and `audio_info_ptr` is left untouched. `out_error` may be NULL; the
+/// call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenGetAudioInfo(
     voice_ptr: *mut DengjenVoice,
     audio_info_ptr: *mut AudioInfo,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return;
@@ -587,13 +618,17 @@ pub unsafe extern "C" fn libdengjenGetAudioInfo(
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error` and a null pointer
-/// is returned.
+/// is returned. `out_error` may be NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenGetPiperDefaultSynthConfig(
     voice_ptr: *mut DengjenVoice,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut PiperSynthConfig {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return std::ptr::null_mut();
@@ -622,14 +657,19 @@ pub unsafe extern "C" fn libdengjenGetPiperDefaultSynthConfig(
 
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
-/// null is handled gracefully: a NULL_POINTER error is written to `out_error`.
+/// null is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error` may be
+/// NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSetPiperSynthConfig(
     voice_ptr: *mut DengjenVoice,
     synth_config: PiperSynthConfig,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return;
@@ -652,15 +692,20 @@ pub unsafe extern "C" fn libdengjenSetPiperSynthConfig(
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. `key_ptr`
 /// must be a valid, NUL-terminated UTF-8 C string for the duration of this call. Passing a null
-/// `voice_ptr` is handled gracefully: a NULL_POINTER error is written to `out_error`.
+/// `voice_ptr` is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error`
+/// may be NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSetSynthesisParameter(
     voice_ptr: *mut DengjenVoice,
     key_ptr: FfiStr,
     value: f32,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return;
@@ -691,15 +736,20 @@ pub unsafe extern "C" fn libdengjenSetSynthesisParameter(
 /// `DengjenVoice`/`f32`. `key_ptr` must be a valid, NUL-terminated UTF-8 C string for the
 /// duration of this call. Either `voice_ptr` or `out_value_ptr` being null is handled
 /// gracefully: a NULL_POINTER error is written to `out_error`, `false` is returned, and
-/// `out_value_ptr` (if non-null) is left untouched.
+/// `out_value_ptr` (if non-null) is left untouched. `out_error` may be NULL; the call then does
+/// nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenGetSynthesisParameter(
     voice_ptr: *mut DengjenVoice,
     key_ptr: FfiStr,
     out_value_ptr: *mut f32,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> bool {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return false;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return false;
@@ -735,15 +785,20 @@ pub unsafe extern "C" fn libdengjenGetSynthesisParameter(
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error`. A null
 /// `params_ptr`, or a null callback in it, is handled the same way — this call has no other way
 /// to report results. `(*params_ptr).struct_size` must be the caller's
-/// `sizeof(SynthesisParams)`.
+/// `sizeof(SynthesisParams)`. `out_error` may be NULL; the call then does nothing and returns the
+/// failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSpeak(
     voice_ptr: *mut DengjenVoice,
     text_ptr: FfiStr,
     params_ptr: *const SynthesisParams,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return;
@@ -766,7 +821,8 @@ pub unsafe extern "C" fn libdengjenSpeak(
 
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
-/// null is handled gracefully: a NULL_POINTER error is written to `out_error`.
+/// null is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error` may be
+/// NULL; the call then does nothing and returns the failure value.
 ///
 /// This is meant to be called from a different thread than the one running `libdengjenSpeak` —
 /// cross-thread cancellation is the entire purpose. Because of that, the caller must guarantee
@@ -786,8 +842,12 @@ pub unsafe extern "C" fn libdengjenSpeak(
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenCancel(
     voice_ptr: *mut DengjenVoice,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return;
@@ -799,7 +859,8 @@ pub unsafe extern "C" fn libdengjenCancel(
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. Passing
 /// null is handled gracefully: a NULL_POINTER error is written to `out_error` and `0` is
 /// returned. A null `params_ptr` is handled the same way, and `(*params_ptr).struct_size` must
-/// be the caller's `sizeof(SynthesisParams)`.
+/// be the caller's `sizeof(SynthesisParams)`. `out_error` may be NULL; the call then does nothing
+/// and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSpeakToFile(
@@ -807,8 +868,12 @@ pub unsafe extern "C" fn libdengjenSpeakToFile(
     text_ptr: FfiStr,
     params_ptr: *const SynthesisParams,
     out_filename_ptr: FfiStr,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> u8 {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return 0;
+    };
     // SAFETY: `voice_ptr` carries this function's own non-null-or-valid contract.
     let Some(voice) = (unsafe { require_ref(voice_ptr, "voice_ptr", out_error) }) else {
         return 0;
@@ -1841,6 +1906,120 @@ mod tests {
             let ffi_err: DengjenFFIError = err.into();
             assert_eq!(ffi_err.0, expected_code);
         }
+    }
+
+    #[cfg(feature = "ort-dylib")]
+    #[test]
+    fn libdengjen_set_ort_dylib_path_with_a_null_error_slot_does_nothing() {
+        let path = FfiStr::from_cstr(c"/nonexistent/libonnxruntime.so");
+        // SAFETY: a null error slot is part of the contract.
+        unsafe { libdengjenSetOrtDylibPath(path, std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn libdengjen_load_voice_from_config_path_with_a_null_error_slot_does_nothing() {
+        let path = FfiStr::from_cstr(c"/nonexistent/voice.json");
+        // SAFETY: a null error slot is part of the contract.
+        let voice = unsafe { libdengjenLoadVoiceFromConfigPath(path, std::ptr::null_mut()) };
+        assert!(voice.is_null());
+    }
+
+    #[test]
+    fn libdengjen_get_audio_info_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let mut info = AudioInfo {
+            sample_rate: 7,
+            num_channels: 7,
+            sample_width: 7,
+        };
+        // SAFETY: both pointers are live, and a null error slot is part of the contract.
+        unsafe { libdengjenGetAudioInfo(&mut voice, &mut info, std::ptr::null_mut()) };
+        assert_eq!(
+            (info.sample_rate, info.num_channels, info.sample_width),
+            (7, 7, 7)
+        );
+    }
+
+    #[test]
+    fn libdengjen_get_piper_default_synth_config_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        // SAFETY: `voice` is live, and a null error slot is part of the contract.
+        let config =
+            unsafe { libdengjenGetPiperDefaultSynthConfig(&mut voice, std::ptr::null_mut()) };
+        assert!(config.is_null());
+    }
+
+    #[test]
+    fn libdengjen_set_piper_synth_config_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let config = PiperSynthConfig {
+            speaker: PIPER_SYNTH_CONFIG_NO_SPEAKER,
+            length_scale: 1.0,
+            noise_scale: 1.0,
+            noise_w: 1.0,
+        };
+        // SAFETY: `voice` is live, and a null error slot is part of the contract.
+        unsafe { libdengjenSetPiperSynthConfig(&mut voice, config, std::ptr::null_mut()) };
+        assert!(voice.get_fallback_synthesis_config().unwrap().is_none());
+    }
+
+    #[test]
+    fn libdengjen_set_synthesis_parameter_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let key = FfiStr::from_cstr(c"custom_knob");
+        // SAFETY: `voice` is live, and a null error slot is part of the contract.
+        unsafe { libdengjenSetSynthesisParameter(&mut voice, key, 1.25, std::ptr::null_mut()) };
+        assert!(voice.get_fallback_synthesis_config().unwrap().is_none());
+    }
+
+    #[test]
+    fn libdengjen_get_synthesis_parameter_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let key = FfiStr::from_cstr(c"custom_knob");
+        let mut value: f32 = 7.0;
+        // SAFETY: both pointers are live, and a null error slot is part of the contract.
+        let found = unsafe {
+            libdengjenGetSynthesisParameter(&mut voice, key, &mut value, std::ptr::null_mut())
+        };
+        assert!(!found);
+        assert_eq!(value, 7.0);
+    }
+
+    #[test]
+    fn libdengjen_speak_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let params = synth_params();
+        let text = FfiStr::from_cstr(c"Silav");
+        // SAFETY: all pointers are live, and a null error slot is part of the contract.
+        unsafe { libdengjenSpeak(&mut voice, text, &params, std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn libdengjen_cancel_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        // SAFETY: `voice` is live, and a null error slot is part of the contract.
+        unsafe { libdengjenCancel(&mut voice, std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn libdengjen_speak_to_file_with_a_null_error_slot_does_nothing() {
+        let mut voice = fake_voice();
+        let params = synth_params();
+        let path = std::env::temp_dir().join("dengjen_capi_null_error_slot_out.wav");
+        let file = c_str(path.to_str().unwrap());
+        let text = FfiStr::from_cstr(c"Silav");
+        // SAFETY: all pointers are live, and a null error slot is part of the contract.
+        let written = unsafe {
+            libdengjenSpeakToFile(
+                &mut voice,
+                text,
+                &params,
+                FfiStr::from_cstr(&file),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(written, 0);
+        assert!(!path.exists());
     }
 }
 

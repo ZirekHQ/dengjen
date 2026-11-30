@@ -152,6 +152,15 @@ unsafe fn load(
     Ok(DengjenRecognizer(Recognizer::new(model_dir, config)?))
 }
 
+/// Borrows the caller's error slot; `None` for NULL, which leaves no way to report an error.
+///
+/// # Safety
+/// If non-null, `out_error` must be valid for writes of an `ExternError` for `'a`.
+unsafe fn error_slot<'a>(out_error: *mut ExternError) -> Option<&'a mut ExternError> {
+    // SAFETY: caller's obligation is this function's own `# Safety` doc.
+    unsafe { out_error.as_mut() }
+}
+
 /// The ABI version this library was built with; bindings compare it with the one they were
 /// generated against before making any other call.
 #[no_mangle]
@@ -170,16 +179,20 @@ pub extern "C" fn libdengjenSttAbiVersion() -> u32 {
 /// # Safety
 /// `model_dir` and `expected_sha256` must be null or NUL-terminated strings; `config` must be
 /// null or point to an `SttConfig` whose `struct_size` is truthful.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSttLoad(
     model_dir: *const c_char,
     config: *const SttConfig,
     expected_sha256: *const c_char,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut DengjenRecognizer {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     call_with_result(out_error, || {
         // SAFETY: forwarded from this function's own `# Safety` contract.
         unsafe { load(model_dir, config, expected_sha256) }
@@ -196,8 +209,8 @@ pub unsafe extern "C" fn libdengjenSttLoad(
 /// # Safety
 /// `recognizer` must be null or a live handle from [`libdengjenSttLoad`] that is not unloaded
 /// during the call; `samples` must be null or point to `len` readable floats.
-/// `out_error` must be non-null, aligned, initialized, writable and not accessed by anything else
-/// during the call.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value. Otherwise
+/// it must be aligned, initialized, writable and not accessed by anything else during the call.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenSttRecognize(
@@ -205,8 +218,12 @@ pub unsafe extern "C" fn libdengjenSttRecognize(
     samples: *const f32,
     len: usize,
     sample_rate: i32,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut c_char {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     call_with_result(out_error, || {
         // SAFETY: a non-null `recognizer` is a live handle per this function's `# Safety` doc.
         let recognizer = unsafe { recognizer.as_ref() }
@@ -352,6 +369,25 @@ mod tests {
         assert!(text.is_null());
         assert_eq!(code_of(&error), error_codes::NULL_POINTER);
         release(error);
+    }
+
+    #[test]
+    fn libdengjen_stt_load_with_a_null_error_slot_does_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = c(tmp.path().to_str().unwrap());
+        let sha = c(EMPTY_SHA256);
+        // SAFETY: both strings are live, and a null error slot is part of the contract.
+        let handle =
+            unsafe { libdengjenSttLoad(dir.as_ptr(), ptr::null(), sha.as_ptr(), ptr::null_mut()) };
+        assert!(handle.is_null());
+    }
+
+    #[test]
+    fn libdengjen_stt_recognize_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract; no other pointer is dereferenced.
+        let text =
+            unsafe { libdengjenSttRecognize(ptr::null(), ptr::null(), 0, 16_000, ptr::null_mut()) };
+        assert!(text.is_null());
     }
 
     #[test]

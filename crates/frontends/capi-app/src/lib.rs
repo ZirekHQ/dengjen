@@ -76,6 +76,15 @@ unsafe fn required_str<'a>(ptr: *const c_char, param_name: &str) -> AppResult<&'
     })
 }
 
+/// Borrows the caller's error slot; `None` for NULL, which leaves no way to report an error.
+///
+/// # Safety
+/// If non-null, `out_error` must be valid for writes of an `ExternError` for `'a`.
+unsafe fn error_slot<'a>(out_error: *mut ExternError) -> Option<&'a mut ExternError> {
+    // SAFETY: caller's obligation is this function's own `# Safety` doc.
+    unsafe { out_error.as_mut() }
+}
+
 /// The ABI version this library was built with.
 #[no_mangle]
 #[allow(non_snake_case)]
@@ -88,13 +97,18 @@ pub extern "C" fn libdengjenAppAbiVersion() -> u32 {
 ///
 /// # Safety
 /// `text` must be null or a NUL-terminated string; `out_len` must be a valid pointer.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenAppSentences(
     text: *const c_char,
     out_len: &mut usize,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut AppSentence {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     *out_len = 0;
     report(out_error, std::ptr::null_mut(), || {
         // SAFETY: `text` carries this function's own null-or-valid contract.
@@ -135,12 +149,17 @@ pub unsafe extern "C" fn libdengjenAppFreeSentences(sentences: *mut AppSentence,
 ///
 /// # Safety
 /// `path` must be null or a NUL-terminated UTF-8 string.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenAppTextFromFile(
     path: *const c_char,
-    out_error: &mut ExternError,
+    out_error: *mut ExternError,
 ) -> *mut c_char {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
     report(out_error, std::ptr::null_mut(), || {
         // SAFETY: `path` carries this function's own null-or-valid contract.
         let path = Path::new(unsafe { required_str(path, "path") }?);
@@ -294,6 +313,27 @@ mod tests {
         let binary = dir.path().join("b.txt");
         std::fs::write(&binary, [0xFF, 0x00, 0xFE]).unwrap();
         assert_eq!(read(&binary).unwrap_err().0, error_codes::APP_ERR_NOT_TEXT);
+    }
+
+    #[test]
+    fn libdengjen_app_sentences_with_a_null_error_slot_does_nothing() {
+        let text = CString::new("Silav.").unwrap();
+        let mut len = 7;
+        // SAFETY: `text` is live, and a null error slot is part of the contract.
+        let ptr = unsafe { libdengjenAppSentences(text.as_ptr(), &mut len, std::ptr::null_mut()) };
+        assert!(ptr.is_null());
+        assert_eq!(len, 7);
+    }
+
+    #[test]
+    fn libdengjen_app_text_from_file_with_a_null_error_slot_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "Silav.").unwrap();
+        let path = CString::new(file.to_str().unwrap()).unwrap();
+        // SAFETY: `path` is live, and a null error slot is part of the contract.
+        let text = unsafe { libdengjenAppTextFromFile(path.as_ptr(), std::ptr::null_mut()) };
+        assert!(text.is_null());
     }
 
     #[test]
