@@ -141,7 +141,7 @@ jobs:
   # top-level file. Reads the `wheels-*` artifacts release.yaml's `python` job produced.
   pypi:
     needs: release-now
-    if: "!cancelled() && needs.release-now.result != 'skipped' && inputs.dry_run != true"
+    if: "!cancelled() && needs.release-now.outputs.go_ahead == 'true' && inputs.dry_run != true"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
