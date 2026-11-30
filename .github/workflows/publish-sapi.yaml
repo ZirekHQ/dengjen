@@ -25,8 +25,13 @@ permissions:
 
 env:
   ORT_VERSION: "1.31.0"
+  # Change these hashes together with ORT_VERSION and VOICE_REVISION; the build fails on a mismatch.
+  ORT_NUPKG_SHA256: 7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
   VOICE: ku_TR-berfin_renas-medium
   VOICE_PATH: ku/ku_TR/berfin_renas/medium
+  VOICE_REVISION: a2a2ad2739cb8a08e4fca97d6d08cd635d8333b7
+  VOICE_ONNX_SHA256: bc0b2cf086f9a33ca1d7ca2ca80b6f35f8917d0c89afe4a645c5b9d56ac355c4
+  VOICE_JSON_SHA256: 66d0da87aa8e572c7e6ee67647aa6af6008e85e38819679f17dc9b86e3affca8
   SIGNPATH_PROJECT: dengjen
   SIGNPATH_POLICY: release-signing
 
@@ -133,12 +138,16 @@ jobs:
           Copy-Item (Join-Path $env:RUNNER_TEMP 'dll/dengjen_sapi.dll') $stage
           $package = Join-Path $env:RUNNER_TEMP 'onnxruntime.zip'
           Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$env:ORT_VERSION" -OutFile $package
+          if ((Get-FileHash $package -Algorithm SHA256).Hash -ne $env:ORT_NUPKG_SHA256) { throw 'onnxruntime package hash mismatch' }
           Expand-Archive $package (Join-Path $env:RUNNER_TEMP 'onnxruntime')
           Copy-Item (Join-Path $env:RUNNER_TEMP 'onnxruntime/runtimes/win-x64/native/onnxruntime.dll') $stage
           $voiceDir = Join-Path $stage "voices/piper/$env:VOICE"
           New-Item -ItemType Directory -Force $voiceDir | Out-Null
-          foreach ($file in "$env:VOICE.onnx", "$env:VOICE.onnx.json") {
-            Invoke-WebRequest "https://huggingface.co/rhasspy/piper-voices/resolve/main/$env:VOICE_PATH/$file" -OutFile (Join-Path $voiceDir $file)
+          $voiceHashes = @{ "$env:VOICE.onnx" = $env:VOICE_ONNX_SHA256; "$env:VOICE.onnx.json" = $env:VOICE_JSON_SHA256 }
+          foreach ($file in $voiceHashes.Keys) {
+            $target = Join-Path $voiceDir $file
+            Invoke-WebRequest "https://huggingface.co/rhasspy/piper-voices/resolve/$env:VOICE_REVISION/$env:VOICE_PATH/$file" -OutFile $target
+            if ((Get-FileHash $target -Algorithm SHA256).Hash -ne $voiceHashes[$file]) { throw "voice file hash mismatch: $file" }
           }
           Copy-Item LICENSE $stage
       - name: Speak through SAPI
@@ -155,6 +164,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $redist = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
           Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $redist
+          $signature = Get-AuthenticodeSignature $redist
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "vc_redist.x64.exe is not signed by Microsoft: $($signature.Status)" }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
