@@ -3,8 +3,9 @@ name: Publish ONNX Runtime
 # Hosts the ONNX Runtime files the Java binding downloads on first use
 # (bindings/java/src/main/resources/onnxruntime/). The files come from
 # sherpa-onnx's shared-library tarballs, so TTS and STT run the same build.
-# Run it again only to move to another ONNX Runtime version, then update the
-# pinned .properties files with the digests the job prints.
+# Run it again only to move to another ONNX Runtime version: first add that
+# release's tarball hashes to .github/sherpa-onnx-tarballs.sha256, then update
+# the pinned .properties files with the digests the job prints.
 
 on:
   workflow_dispatch:
@@ -29,16 +30,25 @@ jobs:
       SHERPA: ${{ inputs.sherpa_version }}
       ORT: ${{ inputs.ort_version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/sherpa-onnx-tarballs.sha256
       - name: Fetch and unpack the four platform tarballs
         run: |
           set -euo pipefail
           [[ $SHERPA =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $ORT =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          manifest="$PWD/.github/sherpa-onnx-tarballs.sha256"
           mkdir out
           base="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA}/sherpa-onnx-v${SHERPA}"
           fetch() { # classifier tarball-suffix file
-            curl --proto =https --tlsv1.2 -fsSL --retry 3 "${base}-$2.tar.bz2" -o "$1.tar.bz2"
+            local tarball="sherpa-onnx-v${SHERPA}-$2.tar.bz2" expected
+            expected="$(awk -v n="$tarball" '$2 == n' "$manifest")"
+            [ -n "$expected" ] || { echo "::error::$tarball has no hash in .github/sherpa-onnx-tarballs.sha256; add the upstream hash in a reviewed change first"; exit 1; }
+            curl --proto =https --tlsv1.2 -fsSL --retry 3 "${base}-$2.tar.bz2" -o "$tarball"
+            printf '%s\n' "$expected" | sha256sum -c --status - || { echo "::error::$tarball does not match its pinned hash"; exit 1; }
             mkdir "x-$1"
-            tar -xjf "$1.tar.bz2" -C "x-$1" --wildcards "*/lib/$3"
+            tar -xjf "$tarball" -C "x-$1" --wildcards "*/lib/$3"
             cp "x-$1"/*/lib/"$3" "out/onnxruntime-${ORT}-$1-$3"
           }
           fetch linux-x86_64 linux-x64-shared-lib libonnxruntime.so
