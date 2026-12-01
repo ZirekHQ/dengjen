@@ -23,7 +23,8 @@ case "$*" in
     [ "$id" != "${STUB_FAIL_ANNOTATIONS:-}" ] || { echo "HTTP 502" >&2; exit 1; }
     cat "$STUB_DATA/ann-$id" 2>/dev/null || true ;;
   *"/actions/runs/"*"/jobs"*) cat "$STUB_DATA/jobs" ;;
-  *"/actions/runs/"*) echo "${STUB_CURRENT_ATTEMPT:-$RUN_ATTEMPT}" ;;
+  *"/actions/workflows/"*"/runs"*) echo "${STUB_NEWEST_RUN:-77}" ;;
+  *"/actions/runs/"*) printf '%s\t%s\t%s\t%s\n' "${STUB_CURRENT_ATTEMPT:-$RUN_ATTEMPT}" 5 feat/x pull_request ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 STUB
@@ -87,6 +88,13 @@ echo "$UNACQUIRED" > "$tmp/data/ann-11"
 STUB_CURRENT_ATTEMPT=3 run > "$tmp/out"
 expect_reruns "" "ignores an event whose attempt was overtaken by a manual rerun"
 check 'grep -q "attempt 3" "$tmp/out"' "names the current attempt when it skips a stale event"
+
+reset
+printf '11\n' > "$tmp/data/jobs"
+echo "$UNACQUIRED" > "$tmp/data/ann-11"
+STUB_NEWEST_RUN=78 run > "$tmp/out"
+expect_reruns "" "leaves a run alone when a newer run of the workflow exists on the branch"
+check 'grep -q "superseded by run 78" "$tmp/out"' "names the newer run when it skips a superseded one"
 
 reset
 printf '11\n13\n14\n' > "$tmp/data/jobs"

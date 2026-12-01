@@ -13,10 +13,20 @@ marker='not acquired by Runner'
 [[ $run_id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ && $max_attempts =~ ^[0-9]+$ ]] \
   || { echo "::error::RUN_ID, RUN_ATTEMPT and MAX_ATTEMPTS must be numbers" >&2; exit 1; }
 
+info="$(gh api "repos/$repo/actions/runs/$run_id" --jq '[.run_attempt, .workflow_id, .head_branch, .event] | @tsv')"
+IFS=$'\t' read -r current workflow branch event <<<"$info"
+
 # The event's attempt is stale when a person reran the run while the event waited in the queue.
-current="$(gh api "repos/$repo/actions/runs/$run_id" --jq '.run_attempt')"
 if [ "$current" != "$attempt" ] || [ "$current" -ge "$max_attempts" ]; then
   echo "Run $run_id is on attempt $current (event said $attempt) of $max_attempts; not rerunning."
+  exit 0
+fi
+
+# Rerunning an older run joins its concurrency group and would cancel the newer push's run.
+newest="$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" \
+  -f branch="$branch" -f event="$event" -f per_page=1 --jq '.workflow_runs[0].id')"
+if [ "$newest" != "$run_id" ]; then
+  echo "Run $run_id was superseded by run $newest; not rerunning."
   exit 0
 fi
 
