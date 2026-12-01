@@ -13,13 +13,18 @@ marker='not acquired by Runner'
 [[ $run_id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ && $max_attempts =~ ^[0-9]+$ ]] \
   || { echo "::error::RUN_ID, RUN_ATTEMPT and MAX_ATTEMPTS must be numbers" >&2; exit 1; }
 
-if [ "$attempt" -ge "$max_attempts" ]; then
-  echo "Run $run_id is on attempt $attempt of $max_attempts; not rerunning again."
+# The event's attempt is stale when a person reran the run while the event waited in the queue.
+current="$(gh api "repos/$repo/actions/runs/$run_id" --jq '.run_attempt')"
+if [ "$current" != "$attempt" ] || [ "$current" -ge "$max_attempts" ]; then
+  echo "Run $run_id is on attempt $current (event said $attempt) of $max_attempts; not rerunning."
   exit 0
 fi
 
+# Returns 0 for a match, 1 for no match, 2 when the annotations could not be read.
 unacquired() {
-  gh api "repos/$repo/check-runs/$1/annotations" --jq '.[].message' | grep -q "$marker"
+  local messages
+  messages="$(gh api "repos/$repo/check-runs/$1/annotations" --jq '.[].message')" || return 2
+  grep -q "$marker" <<<"$messages"
 }
 
 rerun() {
@@ -33,8 +38,13 @@ rerun() {
 jobs="$(gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" --paginate \
   --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')"
 
+unread=0
 for id in $jobs; do
-  if unacquired "$id"; then
-    rerun "$id"
-  fi
+  status=0
+  unacquired "$id" || status=$?
+  case "$status" in
+    0) rerun "$id" ;;
+    2) echo "::error::Could not read the annotations of job $id"; unread=1 ;;
+  esac
 done
+exit "$unread"

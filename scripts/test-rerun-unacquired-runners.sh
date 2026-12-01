@@ -18,8 +18,10 @@ case "$*" in
     echo "$id" >> "$STUB_DATA/reruns" ;;
   *"/check-runs/"*"/annotations"*)
     id="$(sed -E 's|.*/check-runs/([0-9]+)/annotations.*|\1|' <<<"$*")"
+    [ "$id" != "${STUB_FAIL_ANNOTATIONS:-}" ] || { echo "HTTP 502" >&2; exit 1; }
     cat "$STUB_DATA/ann-$id" 2>/dev/null || true ;;
   *"/actions/runs/"*"/jobs"*) cat "$STUB_DATA/jobs" ;;
+  *"/actions/runs/"*) echo "${STUB_CURRENT_ATTEMPT:-$RUN_ATTEMPT}" ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 STUB
@@ -62,6 +64,22 @@ for id in 11 13 14; do echo "$UNACQUIRED" > "$tmp/data/ann-$id"; done
 STUB_FAIL_RERUN=13 run > "$tmp/out" 2>&1
 expect_reruns "11 14 " "keeps going when one rerun request is refused"
 check 'grep -q "13" "$tmp/out"' "reports the job whose rerun was refused"
+
+reset
+printf '11\n' > "$tmp/data/jobs"
+echo "$UNACQUIRED" > "$tmp/data/ann-11"
+STUB_CURRENT_ATTEMPT=3 run > "$tmp/out"
+expect_reruns "" "ignores an event whose attempt was overtaken by a manual rerun"
+check 'grep -q "attempt 3" "$tmp/out"' "names the current attempt when it skips a stale event"
+
+reset
+printf '11\n13\n14\n' > "$tmp/data/jobs"
+for id in 11 13 14; do echo "$UNACQUIRED" > "$tmp/data/ann-$id"; done
+if STUB_FAIL_ANNOTATIONS=13 run > "$tmp/out" 2>&1; then
+  echo "FAIL: exits 0 although an annotation lookup failed" >&2; fail=1
+fi
+expect_reruns "11 14 " "checks the other jobs when one annotation lookup fails"
+check 'grep -q "13" "$tmp/out"' "reports the job whose annotations could not be read"
 
 if run RUN_ID=abc > /dev/null 2> "$tmp/err"; then
   echo "FAIL: accepts a run id that is not a number" >&2; fail=1
