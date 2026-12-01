@@ -13,20 +13,16 @@ marker='not acquired by Runner'
 [[ $run_id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ && $max_attempts =~ ^[0-9]+$ ]] \
   || { echo "::error::RUN_ID, RUN_ATTEMPT and MAX_ATTEMPTS must be numbers" >&2; exit 1; }
 
-info="$(gh api "repos/$repo/actions/runs/$run_id" --jq '[.run_attempt, .workflow_id, .head_branch, .event] | @tsv')"
-IFS=$'\t' read -r current workflow branch event <<<"$info"
+# CI's concurrency group is its workflow plus github.ref: refs/pull/N/merge for a pull request event,
+# refs/heads/<branch> for push, dispatch and the rest. runkey names that group for one run.
+runkey='def runkey: if (.event | startswith("pull_request")) then "pr:\(.pull_requests[0].number // "\(.head_repository.full_name):\(.head_branch)")" else "ref:\(.head_branch)" end;'
+
+info="$(gh api "repos/$repo/actions/runs/$run_id" --jq "$runkey [.run_attempt, .workflow_id, .head_branch, runkey, .created_at] | @tsv")"
+IFS=$'\t' read -r current workflow branch key created <<<"$info"
 
 # The event's attempt is stale when a person reran the run while the event waited in the queue.
 if [ "$current" != "$attempt" ] || [ "$current" -ge "$max_attempts" ]; then
   echo "Run $run_id is on attempt $current (event said $attempt) of $max_attempts; not rerunning."
-  exit 0
-fi
-
-# Rerunning an older run joins its concurrency group and would cancel the newer push's run.
-newest="$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" \
-  -f branch="$branch" -f event="$event" -f per_page=1 --jq '.workflow_runs[0].id')"
-if [ "$newest" != "$run_id" ]; then
-  echo "Run $run_id was superseded by run $newest; not rerunning."
   exit 0
 fi
 
@@ -61,5 +57,17 @@ for id in $jobs; do
     2) echo "::error::Could not read the annotations of job $id"; unread=1 ;;
   esac
 done
-[ "$stuck" -eq 0 ] || rerun_failed_jobs "$stuck" || unread=1
+[ "$stuck" -eq 0 ] && exit "$unread"
+
+# Rerunning an older run joins its concurrency group and would cancel the newer push's run. The lookup
+# comes last, to shrink the gap before the POST, and reads every run created since this one so other
+# pull requests on the branch cannot push the match off a page.
+newest="$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" --paginate \
+  -f branch="$branch" -f created=">=$created" -f per_page=100 \
+  | jq -rs --arg key "$key" "$runkey"' [.[].workflow_runs[] | select(runkey == $key)] | first | .id // "none"')"
+if [ "$newest" != "$run_id" ]; then
+  echo "Run $run_id was superseded; the newest run is $newest. Not rerunning."
+  exit "$unread"
+fi
+rerun_failed_jobs "$stuck" || unread=1
 exit "$unread"
