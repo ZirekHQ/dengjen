@@ -11,11 +11,13 @@ mkdir -p "$tmp/bin" "$tmp/data"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 # Serves what the script's --jq filters would print: job ids, then annotation messages.
+# A per-job rerun is refused the way GitHub refuses a second one: it starts a new attempt.
 case "$*" in
   *"-X POST"*"/actions/jobs/"*"/rerun"*)
-    id="$(sed -E 's|.*/actions/jobs/([0-9]+)/rerun.*|\1|' <<<"$*")"
-    [ "$id" != "${STUB_FAIL_RERUN:-}" ] || { echo "HTTP 403" >&2; exit 1; }
-    echo "$id" >> "$STUB_DATA/reruns" ;;
+    echo "HTTP 403: Only jobs from the current attempt can be re-run" >&2; exit 1 ;;
+  *"-X POST"*"/actions/runs/"*"/rerun-failed-jobs"*)
+    [ -z "${STUB_FAIL_RERUN:-}" ] || { echo "HTTP 403" >&2; exit 1; }
+    echo run >> "$STUB_DATA/reruns" ;;
   *"/check-runs/"*"/annotations"*)
     id="$(sed -E 's|.*/check-runs/([0-9]+)/annotations.*|\1|' <<<"$*")"
     [ "$id" != "${STUB_FAIL_ANNOTATIONS:-}" ] || { echo "HTTP 502" >&2; exit 1; }
@@ -44,7 +46,13 @@ printf '11\n12\n13\n' > "$tmp/data/jobs"
 echo "$UNACQUIRED" > "$tmp/data/ann-11"
 echo "Process completed with exit code 1." > "$tmp/data/ann-12"
 run > /dev/null
-expect_reruns "11 " "reruns only the job that never got a runner, not a real failure or an unannotated cancel"
+expect_reruns "run " "reruns the run when one failed job never got a runner, even beside a real failure"
+
+reset
+printf '12\n13\n' > "$tmp/data/jobs"
+echo "Process completed with exit code 1." > "$tmp/data/ann-12"
+run > /dev/null
+expect_reruns "" "leaves a run alone when no failed job was left without a runner"
 
 reset
 printf '11\n' > "$tmp/data/jobs"
@@ -61,9 +69,17 @@ expect_reruns "" "does nothing when no job failed or was cancelled"
 reset
 printf '11\n13\n14\n' > "$tmp/data/jobs"
 for id in 11 13 14; do echo "$UNACQUIRED" > "$tmp/data/ann-$id"; done
-STUB_FAIL_RERUN=13 run > "$tmp/out" 2>&1
-expect_reruns "11 14 " "keeps going when one rerun request is refused"
-check 'grep -q "13" "$tmp/out"' "reports the job whose rerun was refused"
+run > "$tmp/out" 2>&1
+expect_reruns "run " "sends one rerun request however many failed jobs never got a runner"
+check 'grep -q "3 of them" "$tmp/out"' "reports how many jobs never got a runner"
+
+reset
+printf '11\n' > "$tmp/data/jobs"
+echo "$UNACQUIRED" > "$tmp/data/ann-11"
+if STUB_FAIL_RERUN=1 run > "$tmp/out" 2>&1; then
+  echo "FAIL: exits 0 although the rerun request was refused" >&2; fail=1
+fi
+check 'grep -q "Could not rerun" "$tmp/out"' "reports a refused rerun request"
 
 reset
 printf '11\n' > "$tmp/data/jobs"
@@ -78,7 +94,7 @@ for id in 11 13 14; do echo "$UNACQUIRED" > "$tmp/data/ann-$id"; done
 if STUB_FAIL_ANNOTATIONS=13 run > "$tmp/out" 2>&1; then
   echo "FAIL: exits 0 although an annotation lookup failed" >&2; fail=1
 fi
-expect_reruns "11 14 " "checks the other jobs when one annotation lookup fails"
+expect_reruns "run " "still reruns for the jobs it could read when one annotation lookup fails"
 check 'grep -q "13" "$tmp/out"' "reports the job whose annotations could not be read"
 
 if run RUN_ID=abc > /dev/null 2> "$tmp/err"; then

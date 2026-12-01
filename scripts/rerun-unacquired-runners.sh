@@ -27,11 +27,14 @@ unacquired() {
   grep -q "$marker" <<<"$messages"
 }
 
-rerun() {
-  if gh api -X POST "repos/$repo/actions/jobs/$1/rerun" >/dev/null; then
-    echo "Reran job $1: GitHub never gave it a runner."
+# A per-job rerun starts a new attempt, and GitHub refuses a second per-job rerun from the old one,
+# so the whole run's failed jobs go back in one request.
+rerun_failed_jobs() {
+  if gh api -X POST "repos/$repo/actions/runs/$run_id/rerun-failed-jobs" >/dev/null; then
+    echo "Reran the failed jobs of run $run_id: GitHub never gave $1 of them a runner."
   else
-    echo "::warning::Could not rerun job $1"
+    echo "::error::Could not rerun the failed jobs of run $run_id"
+    return 1
   fi
 }
 
@@ -39,12 +42,14 @@ jobs="$(gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" --paginate \
   --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')"
 
 unread=0
+stuck=0
 for id in $jobs; do
   status=0
   unacquired "$id" || status=$?
   case "$status" in
-    0) rerun "$id" ;;
+    0) stuck=$((stuck + 1)) ;;
     2) echo "::error::Could not read the annotations of job $id"; unread=1 ;;
   esac
 done
+[ "$stuck" -eq 0 ] || rerun_failed_jobs "$stuck" || unread=1
 exit "$unread"
