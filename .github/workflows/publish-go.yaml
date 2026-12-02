@@ -168,7 +168,7 @@ jobs:
   build-windows:
     needs: check
     if: needs.check.outputs.skip != 'true' || inputs.dry_run == true
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 20
     permissions:
       contents: read

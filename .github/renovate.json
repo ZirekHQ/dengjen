@@ -51,6 +51,16 @@
       "allowedVersions": "<3.15"
     },
     {
+      "description": "the windows-2025 image's MSVC 14.52 rejects espeak-ng's compat headers (__has_include_next), so Windows jobs stay on windows-2022",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchDepNames": [
+        "windows"
+      ],
+      "allowedVersions": "<2025"
+    },
+    {
       "description": "jgit is pinned to the 5.x line for the Gradle buildscript classpath",
       "matchPackageNames": [
         "org.eclipse.jgit:org.eclipse.jgit"
