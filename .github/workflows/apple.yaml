@@ -8,10 +8,10 @@ on:
 permissions:
   contents: read
 
-# Called from another workflow, github.workflow is the caller's name, so a group built from it
-# would match the caller's own group, and GitHub cancels the run as a deadlock.
+# Called from another workflow, github.workflow is the caller's name. The prefix keeps this group
+# apart from the caller's own, which GitHub would cancel as a deadlock, and each caller keeps its own.
 concurrency:
-  group: apple-${{ github.ref }}
+  group: apple-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
