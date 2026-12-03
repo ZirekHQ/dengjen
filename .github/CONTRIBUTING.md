@@ -107,9 +107,13 @@ the ones whose fixture a job already downloads:
 | `DENGJEN_JA_DICT_DIR` | Japanese G2P tests in `synthetic_inference.rs` | Not set. Needs the jpreprocess `naist-jdic-jpreprocess.tar.gz` (see the phonemizers docs page), which no job downloads. |
 | `DENGJEN_MELOTTS_TEST_VOICE_CONFIG` | `e2e_real_voice.rs` in `dengjen-tts-melotts` | Not set. No MeloTTS fixture archive exists. Point it at a downloaded voice's `config.json` locally. |
 
-The Python wheel tests (`crates/frontends/python/tests`) run on every PR in the `linux` and
-`macos` jobs of `CI.yaml`; the Go and Java binding suites run in the `bindings-go` and
-`bindings-java` jobs of `rust-lint.yaml`.
+The Python wheel tests (`crates/frontends/python/tests`) run on every PR in the `linux` job of
+`CI.yaml`, and nightly on macOS in `macos-nightly.yaml`; the Go and Java binding suites run in the
+`bindings-go` and `bindings-java` jobs of `rust-lint.yaml`.
+
+Hosted macOS arm64 runners often never pick up a job (actions/runner#4833), so pull requests run no
+macOS jobs until #647 is resolved. `macos-nightly.yaml` runs them every night on `main`; run it by
+hand to check a change before merging it.
 
 ## Workspace dependencies
 

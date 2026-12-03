@@ -5,7 +5,17 @@ name: Assemble natives
 # artifact (gRPC archives, Java and Go natives, Python wheels) copies from these directories.
 on:
   workflow_call:
+    inputs:
+      macos:
+        description: Build the macos-arm64 leg
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Build the macos-arm64 leg
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -18,11 +28,14 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      # A job-level if cannot read the matrix, and include re-adds what exclude drops, so the
+      # macOS leg is appended to the list only when the macos input is true.
       matrix:
-        platform:
-          - { name: linux-x64, os: linux, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { name: windows-x64, os: windows, runner: windows-2022, target: x86_64-pc-windows-msvc }
-          - { name: macos-arm64, os: macos, runner: macos-latest, target: aarch64-apple-darwin }
+        platform: >-
+          ${{ fromJSON(format('[{0}{1}]',
+          '{"name":"linux-x64","os":"linux","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
+          {"name":"windows-x64","os":"windows","runner":"windows-2022","target":"x86_64-pc-windows-msvc"}',
+          inputs.macos && ',{"name":"macos-arm64","os":"macos","runner":"macos-latest","target":"aarch64-apple-darwin"}' || '')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

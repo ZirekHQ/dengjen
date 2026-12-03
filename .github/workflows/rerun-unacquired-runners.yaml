@@ -8,7 +8,7 @@ name: Rerun jobs that never got a runner
 
 on:  # zizmor: ignore[dangerous-triggers]
   workflow_run:
-    workflows: [CI, Apple]
+    workflows: [CI, Apple, macOS nightly]
     types: [completed]
 
 permissions: {}

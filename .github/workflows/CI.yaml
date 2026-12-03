@@ -164,53 +164,6 @@ jobs:
           name: wheels-windows-${{ matrix.platform.target }}
           path: crates/frontends/python/dist
 
-  macos:
-    runs-on: ${{ matrix.platform.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        platform:
-          - runner: macos-latest
-            target: aarch64
-    steps:
-      - name: install libclang
-        run: |
-          brew install llvm
-          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: 3.x
-      - name: Stage the eSpeak-ng data built from source
-        run: bash scripts/stage-espeak-data.sh crates/frontends/python/python/pydengjen --release
-      - name: Build wheels
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          target: ${{ matrix.platform.target }}
-          args: --release --out dist
-          working-directory: ./crates/frontends/python
-          sccache: false
-          # Pinned so Renovate (see renovate.json) can bump it deliberately,
-          # rather than the action re-resolving "latest" over the network
-          # on every retry.
-          maturin-version: v1.16.0
-      - name: Test the wheel
-        run: |
-          wheels=(crates/frontends/python/dist/*.whl)
-          [ "${#wheels[@]}" -eq 1 ] && [ -f "${wheels[0]}" ] || { echo "expected exactly one wheel, found: ${wheels[*]}" >&2; exit 1; }
-          python -m zipfile -e "${wheels[0]}" "$RUNNER_TEMP/wheel-test"
-          PYTHONPATH="$RUNNER_TEMP/wheel-test" python -m unittest discover -s crates/frontends/python/tests -v
-      - name: Upload wheels
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-macos-${{ matrix.platform.target }}
-          path: crates/frontends/python/dist
-
   sdist:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -296,7 +249,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2022, macos-latest]
+        # macOS runs in macos-nightly.yaml until #647 is resolved.
+        runner: [windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -361,3 +315,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/assemble-natives.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+    with:
+      # macOS runs in macos-nightly.yaml until #647 is resolved.
+      macos: false
