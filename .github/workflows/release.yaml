@@ -587,7 +587,7 @@ jobs:
     needs: [tag-and-release, github-release]
     if: ${{ !cancelled() && inputs.dry_run != true && needs.github-release.result == 'success' }}
     permissions: {}
-    uses: ZirekHQ/.github/.github/workflows/announce-release.yaml@7e97d72ebefdc9844075d46bdfe69dbd212a84cc # v1.2.0
+    uses: ZirekHQ/.github/.github/workflows/announce-release.yaml@074a59129f2d5d41aae835fdf7dab99fb34e8aa0 # v1.2.2
     with:
       tag: v${{ needs.tag-and-release.outputs.version }}
     secrets:
