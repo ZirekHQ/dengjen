@@ -22,7 +22,12 @@ runs:
           fi
           echo "::warning::apt-get install attempt ${attempt} failed, switching mirror and retrying" >&2
           # The Azure mirror can serve large packages at a trickle, which no apt timeout detects.
-          sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#' /etc/apt/sources.list.d/ubuntu.sources
+          # 24.04 runners list sources in ubuntu.sources, 22.04 runners in sources.list.
+          for src in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+            if [ -f "$src" ]; then
+              sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#' "$src"
+            fi
+          done
           sleep 10
         done
         echo "::error::apt-get install failed after 3 attempts" >&2
