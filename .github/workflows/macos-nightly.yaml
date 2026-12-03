@@ -1,0 +1,80 @@
+name: macOS nightly
+
+# Hosted macOS arm64 runners often never pick up a job (actions/runner#4833), so these jobs stay
+# off pull requests until #647 is resolved. Release builds keep their own macOS jobs.
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-wheel:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: install libclang
+        run: |
+          brew install llvm
+          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.x
+      - name: Stage the eSpeak-ng data built from source
+        run: bash scripts/stage-espeak-data.sh crates/frontends/python/python/pydengjen --release
+      - name: Build wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: aarch64
+          args: --release --out dist
+          working-directory: ./crates/frontends/python
+          sccache: false
+          # Pinned so Renovate (see renovate.json) can bump it deliberately,
+          # rather than the action re-resolving "latest" over the network
+          # on every retry.
+          maturin-version: v1.16.0
+      - name: Test the wheel
+        run: |
+          wheels=(crates/frontends/python/dist/*.whl)
+          [ "${#wheels[@]}" -eq 1 ] && [ -f "${wheels[0]}" ] || { echo "expected exactly one wheel, found: ${wheels[*]}" >&2; exit 1; }
+          python -m zipfile -e "${wheels[0]}" "$RUNNER_TEMP/wheel-test"
+          PYTHONPATH="$RUNNER_TEMP/wheel-test" python -m unittest discover -s crates/frontends/python/tests -v
+      - name: Upload wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-macos-aarch64
+          path: crates/frontends/python/dist
+
+  voices:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: cargo test (voice manager and its C API)
+        run: cargo test -p dengjen-voices -p libdengjen-voices --no-fail-fast
+
+  natives:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/assemble-natives.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+
+  apple:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/apple.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support

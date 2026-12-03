@@ -1,23 +1,17 @@
 name: Apple
 
+# Called by macos-nightly.yaml; pull requests run no macOS jobs until #647 is resolved.
 on:
-  pull_request:
-    paths:
-      - "bindings/apple/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/actions/setup-native-build-deps/**"
-      - ".github/actions/build-apple-xcframework/**"
-      - ".github/workflows/apple.yaml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Called from another workflow, github.workflow is the caller's name, so a group built from it
+# would match the caller's own group, and GitHub cancels the run as a deadlock.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: apple-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
