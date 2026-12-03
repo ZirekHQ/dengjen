@@ -7,8 +7,6 @@ on:
       - 'docs/**'
       - 'examples/python/**'
       - 'examples/grpc/**'
-  # Fires only for releases created by a person or a PAT. release.yaml creates its releases with
-  # GITHUB_TOKEN, which does not trigger workflows, so it calls this file via workflow_call.
   release:
     types: [published]
   workflow_call:
@@ -34,8 +32,12 @@ permissions:
 
 jobs:
   dispatch:
-    # Non-version releases (e.g. bench-fixtures-v1) must not ping the docs site.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    # Non-version releases (e.g. bench-fixtures-v1) must not ping the docs site. Releases the
+    # automation App creates fire this event too, but release.yaml already calls this workflow.
+    if: >-
+      github.event_name != 'release' ||
+      (startsWith(github.event.release.tag_name, 'v') &&
+        github.event.release.author.login != 'zirekhq-automation[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

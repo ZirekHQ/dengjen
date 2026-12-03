@@ -39,6 +39,10 @@ on:
         required: false
       DEPLOY_APP_PRIVATE_KEY:
         required: false
+      AUTOMATION_APP_CLIENT_ID:
+        required: false
+      AUTOMATION_APP_PRIVATE_KEY:
+        required: false
       MASTODON_INSTANCE_URL:
         required: false
       MASTODON_ACCESS_TOKEN:
@@ -239,13 +243,16 @@ jobs:
     needs: [tag-and-release, go-ahead]
     if: "!cancelled() && needs.go-ahead.result == 'success'"
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     uses: ./.github/workflows/publish-grpc.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
     with:
       tag: grpc-release-v${{ needs.tag-and-release.outputs.version }}
       dry_run: ${{ inputs.dry_run == true }}
+    secrets:
+      AUTOMATION_APP_CLIENT_ID: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+      AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
 
   deb:
     name: Debian packages
@@ -343,7 +350,7 @@ jobs:
       (needs.pypi.result == 'success' ||
         (inputs.new_tag != '' && needs.pypi.result == 'skipped'))
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/promote-java.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
     with:
       deployment_id: ${{ needs.java.outputs.deployment_id }}
@@ -355,10 +362,10 @@ jobs:
       JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
       JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
       JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+      AUTOMATION_APP_CLIENT_ID: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+      AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
 
   # Something irreversible failed (or never ran), so the staged Java bindings must not go out.
-  # Inline rather than through promote-java.yaml: that workflow needs contents: write for the
-  # java-v* release, and a reusable workflow cannot get more than its caller grants.
   java-drop:
     name: Maven Central (drop)
     needs: [java, crates, go, grpc, pypi]
@@ -427,7 +434,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -485,9 +492,21 @@ jobs:
             espeak/SHA256SUMS-espeak-ng-data.txt
             sapi/*-setup.exe
             sapi/SHA256SUMS-sapi.txt
+      # Once main changes a workflow file after the tagged commit, GitHub requires workflows: write to
+      # release that commit, a permission GITHUB_TOKEN can never hold.
+      - name: Create the release App token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          owner: ZirekHQ
+          repositories: dengjen
+          permission-contents: write
+          permission-workflows: write
       - name: Create release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           VERSION: ${{ needs.tag-and-release.outputs.version }}
           SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
@@ -548,8 +567,8 @@ jobs:
             sapi/*-setup.exe \
             sapi/SHA256SUMS-sapi.txt
 
-  # A release created with GITHUB_TOKEN does not fire notify-docs.yaml's `release: published`
-  # trigger, so the docs site is pinged by calling that workflow directly.
+  # notify-docs.yaml ignores `release: published` from releases this workflow's App token creates
+  # (matched by the zirekhq-automation[bot] login), so the docs site is pinged here instead.
   docs:
     name: Notify the docs site
     needs: [tag-and-release, github-release]
