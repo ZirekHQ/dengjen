@@ -14,6 +14,7 @@ echo "$*" >> "$STUB_DIR/calls"
 case "$*" in
   *"/status?id="*)
     state="$(head -n1 "$STUB_DIR/states")"; sed -i 1d "$STUB_DIR/states"
+    [ "$state" = UNREACHABLE ] && exit 22
     printf '{"deploymentState":"%s","errors":{}}\n' "$state" ;;
 esac
 STUB
@@ -32,9 +33,17 @@ printf 'VALIDATING\nFAILED\n' > "$work/states"
 if run wait abc-123 >/dev/null 2>&1; then fail "FAILED must fail"; fi
 grep -q DELETE "$work/calls" && fail "a failed deployment stays in the portal"
 
-printf 'PUBLISHING\n' > "$work/states"
+printf 'VALIDATED\nPUBLISHING\n' > "$work/states"
 run publish abc-123 >/dev/null || fail "publish must pass once PUBLISHING"
 grep -q -- '-X POST .*/deployment/abc-123' "$work/calls" || fail "publish must POST the deployment"
+
+printf 'PUBLISHED\nPUBLISHED\n' > "$work/states"
+run publish abc-123 >/dev/null || fail "publish must pass when already PUBLISHED"
+grep -q -- '-X POST .*/deployment/abc-123' "$work/calls" && fail "an already published deployment must not be POSTed again"
+
+printf 'UNREACHABLE\n' > "$work/states"
+if run publish abc-123 >/dev/null 2>&1; then fail "a failed status read must fail publish"; fi
+grep -q -- '-X POST .*/deployment/abc-123' "$work/calls" && fail "a failed status read must not POST the deployment"
 
 printf 'VALIDATING\nVALIDATING\nVALIDATING\nVALIDATING\nVALIDATING\n' > "$work/states"
 if run wait abc-123 >/dev/null 2>&1; then fail "a deployment stuck in VALIDATING must time out"; fi

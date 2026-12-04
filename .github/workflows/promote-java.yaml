@@ -102,4 +102,5 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew publish --no-daemon --stacktrace -PskipNativesPublish=true -PskipSttNativesPublish=true
-          ./gradlew jreleaserRelease --no-daemon --stacktrace -PskipNativesPublish=true -PskipSttNativesPublish=true
+          # jreleaserRelease also deploys; excluding the deployer stops a second upload that Central rejects.
+          ./gradlew jreleaserRelease --exclude-deployer-name=sonatype --no-daemon --stacktrace -PskipNativesPublish=true -PskipSttNativesPublish=true
