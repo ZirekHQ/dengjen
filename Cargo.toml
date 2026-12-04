@@ -37,7 +37,7 @@ members = [
 
 
 
-version = "4.0.2"
+version = "4.0.3"
 # Floor is the highest rust-version declared in the dependency tree (see `cargo metadata`),
 # verified by the msrv job in rust-lint.yaml.
 rust-version = "1.92.0"
@@ -49,21 +49,21 @@ homepage = "https://github.com/ZirekHQ/dengjen"
 
 
 [workspace.dependencies]
-dengjen-core = { path = "crates/core", version = "4.0.2" }
-dengjen-tts-core = { path = "crates/dengjen/core", version = "4.0.2" }
-dengjen-tts = { path = "crates/dengjen/synth", version = "4.0.2" }
-dengjen-tts-piper = { path = "crates/dengjen/models/piper", version = "4.0.2", default-features = false, features = ["tashkeel"] }
-dengjen-tts-kokoro = { path = "crates/dengjen/models/kokoro", version = "4.0.2", default-features = false }
-dengjen-tts-melotts = { path = "crates/dengjen/models/melotts", version = "4.0.2", default-features = false }
-dengjen-espeak-phonemizer = { path = "crates/text/espeak-phonemizer", version = "4.0.2" }
-dengjen-espeak-rs-sys = { path = "crates/text/espeak-rs-sys", version = "4.0.2" }
-dengjen-hebrew-phonemizer = { path = "crates/text/hebrew-phonemizer", version = "4.0.2" }
-dengjen-kurmanji-phonemizer = { path = "crates/text/kurmanji-phonemizer", version = "4.0.2" }
-dengjen-pinyin-phonemizer = { path = "crates/text/pinyin-phonemizer", version = "4.0.2" }
-dengjen-stt = { path = "crates/stt", version = "4.0.2" }
-dengjen-voices = { path = "crates/voices", version = "4.0.2" }
-dengjen-audio-ops = { path = "crates/audio/ops", version = "4.0.2" }
-dengjen-app = { path = "crates/app", version = "4.0.2" }
+dengjen-core = { path = "crates/core", version = "4.0.3" }
+dengjen-tts-core = { path = "crates/dengjen/core", version = "4.0.3" }
+dengjen-tts = { path = "crates/dengjen/synth", version = "4.0.3" }
+dengjen-tts-piper = { path = "crates/dengjen/models/piper", version = "4.0.3", default-features = false, features = ["tashkeel"] }
+dengjen-tts-kokoro = { path = "crates/dengjen/models/kokoro", version = "4.0.3", default-features = false }
+dengjen-tts-melotts = { path = "crates/dengjen/models/melotts", version = "4.0.3", default-features = false }
+dengjen-espeak-phonemizer = { path = "crates/text/espeak-phonemizer", version = "4.0.3" }
+dengjen-espeak-rs-sys = { path = "crates/text/espeak-rs-sys", version = "4.0.3" }
+dengjen-hebrew-phonemizer = { path = "crates/text/hebrew-phonemizer", version = "4.0.3" }
+dengjen-kurmanji-phonemizer = { path = "crates/text/kurmanji-phonemizer", version = "4.0.3" }
+dengjen-pinyin-phonemizer = { path = "crates/text/pinyin-phonemizer", version = "4.0.3" }
+dengjen-stt = { path = "crates/stt", version = "4.0.3" }
+dengjen-voices = { path = "crates/voices", version = "4.0.3" }
+dengjen-audio-ops = { path = "crates/audio/ops", version = "4.0.3" }
+dengjen-app = { path = "crates/app", version = "4.0.3" }
 tracing = "0.1"
 tracing-test = { version = "0.2", features = ["no-env-filter"] }
 
