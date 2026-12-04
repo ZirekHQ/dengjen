@@ -83,6 +83,11 @@ after it binds its port, and writes its log to stderr. Three environment variabl
 For example, `$env:DENGJEN_GRPC_SERVER_PORT = 0` before the command above picks a free port. The examples
 below connect to `127.0.0.1:49314`. `call_sequence.sh` and `client.py` read `DENGJEN_GRPC_ADDRESS` (another `host:port`) to change that.
 
+IMPORTANT: From version 5.0.0 the server refuses to start unless `DENGJEN_GRPC_AUTH_TOKEN` holds a token,
+and every call must send `authorization: Bearer <token>`. `call_sequence.sh` and `client.py` send the token
+from `DENGJEN_GRPC_AUTH_TOKEN` when it is set. With the token unset or blank,
+`DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1` starts the server without authentication; a set token still applies.
+
 == Check that it works
 
 The client steps below (the `curl` download, `bash call_sequence.sh`, `VAR=value command`, `ffmpeg`)
@@ -178,11 +183,14 @@ python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. dengjen_grpc.
 python client.py /path/to/en_US-lessac-low.onnx.json
 ----
 
-The script imports the generated modules, loads the voice and collects the chunks:
+The script imports the generated modules, opens a channel that sends `DENGJEN_GRPC_AUTH_TOKEN` when it is
+set, loads the voice and collects the chunks:
 
 [source,python]
 ----
 include::example$grpc/client.py[tag=stubs]
+
+include::example$grpc/client.py[tag=channel]
 
 include::example$grpc/client.py[tag=load]
 
