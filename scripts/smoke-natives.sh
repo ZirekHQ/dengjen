@@ -25,7 +25,7 @@ PY
 server="$dir/dengjen-tts-grpc"
 if [ -e "$server.exe" ]; then server="$server.exe"; fi
 log="$(mktemp)"
-env -i PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=50999 "$server" > "$log" 2>&1 &
+env -i PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=50999 DENGJEN_GRPC_AUTH_TOKEN=smoke-token "$server" > "$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
 for _ in $(seq 1 30); do

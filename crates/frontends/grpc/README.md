@@ -6,9 +6,9 @@ Serves the `DengjenGrpc` service defined in `proto/dengjen_grpc.proto` over `ton
 
 ## Authentication
 
-The server listens on `127.0.0.1` only, but any local process can reach that port. Set `DENGJEN_GRPC_AUTH_TOKEN` to require `authorization: Bearer <token>` metadata on every call; a missing or wrong token returns `UNAUTHENTICATED` with one fixed message. A client that spawns the server should generate a random token per launch, pass it in the server's environment and send it on every call. The check does not cover the `DENGJEN_GRPC_LISTENING` announcement line on stdout, which carries only the port.
+The server listens on `127.0.0.1` only, but any local process can reach that port, so it requires `authorization: Bearer <token>` metadata on every call, where the token is the value of `DENGJEN_GRPC_AUTH_TOKEN`. A missing or wrong token returns `UNAUTHENTICATED` with one fixed message. A client that spawns the server should generate a random token per launch, pass it in the server's environment and send it on every call. The check does not cover the `DENGJEN_GRPC_LISTENING` announcement line on stdout, which carries only the port.
 
-With the variable unset or blank the server stays open and logs a warning at startup.
+With `DENGJEN_GRPC_AUTH_TOKEN` unset or blank the server refuses to start. Set `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1` to run it without authentication; it then logs a warning at startup. Any other non-blank value of that variable is a startup error, and a set token always wins over it.
 
 ## Limits
 

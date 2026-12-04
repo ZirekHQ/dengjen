@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # Usage: DENGJEN_EXAMPLE_VOICE=/path/voice.onnx.json call_sequence.sh [output.pcm]
 # Writes raw 16-bit little-endian PCM (no WAV header) to the output file. The sample rate is not written; read audio.sampleRate from the LoadVoice reply.
-# Needs grpcurl and jq on PATH and a running dengjen-tts-grpc. Optional: DENGJEN_GRPC_ADDRESS (default 127.0.0.1:49314), DENGJEN_PROTO_DIR (directory holding dengjen_grpc.proto, default .).
+# Needs grpcurl and jq on PATH and a running dengjen-tts-grpc. Optional: DENGJEN_GRPC_ADDRESS (default 127.0.0.1:49314), DENGJEN_PROTO_DIR (directory holding dengjen_grpc.proto, default .), DENGJEN_GRPC_AUTH_TOKEN (the server's token, sent as a bearer header).
 set -euo pipefail
 
 ADDRESS="${DENGJEN_GRPC_ADDRESS:-127.0.0.1:49314}"
 PROTO_DIR="${DENGJEN_PROTO_DIR:-.}"
 VOICE="${DENGJEN_EXAMPLE_VOICE:?set DENGJEN_EXAMPLE_VOICE to a voice manifest (.onnx.json)}"
 OUT="${1:-output.pcm}"
+# The server trims the token; tr reads it from stdin, so it stays out of the process list.
+DENGJEN_GRPC_AUTH_TOKEN="$(printf '%s' "${DENGJEN_GRPC_AUTH_TOKEN:-}" | tr -d '[:space:]')"
+export DENGJEN_GRPC_AUTH_TOKEN
 
 call() {
     local method="$1"
     shift
+    if [[ -n "$DENGJEN_GRPC_AUTH_TOKEN" ]]; then
+        # grpcurl expands the variable itself, so the token stays out of the process list.
+        set -- -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' "$@"
+    fi
     grpcurl -plaintext -import-path "$PROTO_DIR" -proto dengjen_grpc.proto "$@" "$ADDRESS" "$method"
 }
 
