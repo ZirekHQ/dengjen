@@ -1001,8 +1001,8 @@ fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenMod
 }
 
 fn _load_voice(config_path_ptr: FfiStr) -> DengjenFFIResult<DengjenVoice> {
-    init_ort_environment()?;
     let config_path = required_utf8(config_path_ptr)?;
+    init_ort_environment()?;
     let model = load_voice(&PathBuf::from(config_path))?;
     let synth = DengjenSpeechSynthesizer::new(model)?;
     Ok(synth.into())
@@ -1605,7 +1605,7 @@ mod tests {
 
     const NOT_UTF8: &std::ffi::CStr = c"\xff\xfe";
 
-    fn code_of(mut out_error: ExternError) -> i32 {
+    fn code_of(out_error: ExternError) -> i32 {
         let code = out_error.get_code().code();
         // SAFETY: any message was allocated by `call_with_result` and is released once.
         unsafe { out_error.manually_release() };
