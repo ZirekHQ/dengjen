@@ -2,7 +2,7 @@
 # Drives a USER_MANAGED deployment on the Maven Central Publisher API.
 #
 #   central-deployment.sh wait <deployment-id>     until VALIDATED; fails on FAILED
-#   central-deployment.sh publish <deployment-id>  promotes it, then waits until PUBLISHING/PUBLISHED
+#   central-deployment.sh publish <deployment-id>  promotes it unless already promoted, then waits until PUBLISHING/PUBLISHED
 #   central-deployment.sh drop <deployment-id>     deletes it; nothing reaches Maven Central
 #
 # Reads CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal user token). A staged deployment
@@ -48,7 +48,11 @@ case "$action" in
   # it to be kept when support has to look. It never reaches Maven Central either way.
   wait) wait_for VALIDATED ;;
   publish)
-    curl -fsS -X POST -H "$auth" "${api}/deployment/${id}" > /dev/null
+    # Central rejects publishing a deployment already in PUBLISHING or PUBLISHED, which a re-run hits.
+    case "$(state)" in
+      PUBLISHING | PUBLISHED) ;;
+      *) curl -fsS -X POST -H "$auth" "${api}/deployment/${id}" > /dev/null ;;
+    esac
     wait_for PUBLISHING PUBLISHED
     ;;
   drop)
