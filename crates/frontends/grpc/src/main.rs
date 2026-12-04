@@ -1830,6 +1830,21 @@ mod voice_loading_tests {
         assert_eq!(status.code(), tonic::Code::NotFound);
     }
 
+    #[test]
+    fn a_dot_dot_path_to_the_same_config_gets_the_same_voice_key() {
+        let voices = tempfile::tempdir().unwrap();
+        let direct = voices.path().join("voice.json");
+        std::fs::write(&direct, "{}").unwrap();
+        std::fs::create_dir(voices.path().join("sub")).unwrap();
+        let indirect = voices.path().join("sub").join("..").join("voice.json");
+
+        let roots = VoiceRoots::default();
+        let (direct_key, _) = DengjenGrpcService::resolve_voice_key(&roots, &direct).unwrap();
+        let (indirect_key, _) = DengjenGrpcService::resolve_voice_key(&roots, &indirect).unwrap();
+
+        assert_eq!(indirect_key, direct_key);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_config_resolves_to_the_vetted_target_that_gets_loaded() {

@@ -1,3 +1,13 @@
+/*
+ * Contract for callers:
+ * - Set SynthesisParams.struct_size to sizeof(SynthesisParams). It is the compatibility
+ *   mechanism for appended fields. DENGJEN_ABI_VERSION is informational: the library never
+ *   checks it against the caller.
+ * - libdengjenUnloadDengjenVoice does not wait for blocking calls (libdengjenSpeak with
+ *   nonblocking == 0, and libdengjenSpeakToFile). Do not unload a voice while one runs on it,
+ *   including from its own callback.
+ */
+
 /* Generated with cbindgen:0.29.4 */
 
 #include <stdarg.h>

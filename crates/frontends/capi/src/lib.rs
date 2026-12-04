@@ -319,7 +319,9 @@ pub struct SynthesisParams {
 // same as every other raw-pointer FFI parameter this crate accepts.
 unsafe impl Send for SynthesisParams {}
 
-/// Bumped on any incompatible change to the exported functions or structs.
+/// Bumped on any incompatible change to the exported functions or structs. The library never
+/// checks it against the caller; a binding that wants the check makes it. Fields appended to
+/// [`SynthesisParams`] are covered by `struct_size` instead.
 pub const DENGJEN_ABI_VERSION: u32 = 1;
 
 /// The `struct_size` of the first `SynthesisParams` layout, ending at its last field. Fields
@@ -574,11 +576,16 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
     call_with_result(out_error, load_from_config)
 }
 
-/// Cancels any running synthesis, waits for nonblocking workers to stop, then frees the voice.
-/// No callback fires after this returns, so `user_data` may be released immediately afterwards.
-/// The exception is a call from inside a callback of the same voice: it frees the voice without
-/// waiting, and that worker still delivers a final FINISHED event, so keep `user_data` alive
-/// until it arrives.
+/// Stops running nonblocking synthesis, waits for its workers to finish, then frees the voice.
+/// No nonblocking worker fires a callback after this returns, so its `user_data` may be released
+/// immediately afterwards. The exception is a call from inside a nonblocking callback of the same
+/// voice: it frees the voice without waiting. The synthesis running that callback sends no
+/// FINISHED event, but other nonblocking syntheses on the voice can still call back, so keep
+/// each one's `user_data` alive until its last event: FINISHED, an error event, or the event for
+/// which the callback returns non-zero.
+///
+/// Blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`) are
+/// not waited for. Do not unload a voice while one runs on it, including from its own callback.
 ///
 /// # Safety
 /// `voice_ptr` must be non-null and well-aligned, and no other call may use the voice
@@ -1865,6 +1872,50 @@ mod tests {
 
         // SAFETY: the message was allocated by `call_with_result` and is released once.
         unsafe { out_error.manually_release() };
+    }
+
+    #[repr(C)]
+    struct NewerSynthesisParams {
+        known: SynthesisParams,
+        appended: [u8; 64],
+    }
+
+    extern "C" fn flag_finished_callback(event: SynthesisEvent, user_data: *mut c_void) -> u8 {
+        if event.event_type == synth_event::SYNTH_EVENT_FINISHED {
+            // SAFETY: `user_data` is the `AtomicBool` of the test that passed this callback.
+            unsafe { &*user_data.cast::<AtomicBool>() }.store(true, Ordering::SeqCst);
+        }
+        // SAFETY: the event came from the synthesis call and is freed once.
+        unsafe { libdengjenFreeSynthesisEvent(event) };
+        0
+    }
+
+    #[test]
+    fn speak_accepts_a_params_struct_larger_than_the_current_layout() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let text = std::ffi::CString::new("hello").unwrap();
+        let finished = AtomicBool::new(false);
+        let mut newer = NewerSynthesisParams {
+            known: synth_params(),
+            appended: [0xff; 64],
+        };
+        newer.known.struct_size = std::mem::size_of::<NewerSynthesisParams>() as u32;
+        newer.known.callback = Some(flag_finished_callback);
+        newer.known.user_data = std::ptr::addr_of!(finished).cast_mut().cast();
+
+        // SAFETY: `voice` is a valid handle, and `newer` is readable for the `struct_size` it
+        // declares; `finished` outlives this blocking call.
+        unsafe {
+            libdengjenSpeak(
+                &mut voice,
+                FfiStr::from_cstr(&text),
+                std::ptr::addr_of!(newer).cast(),
+                &mut out_error,
+            );
+        }
+        assert!(out_error.get_code().is_success());
+        assert!(finished.load(Ordering::SeqCst));
     }
 
     #[test]
