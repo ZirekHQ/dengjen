@@ -420,6 +420,20 @@ unsafe fn error_slot<'a>(out_error: *mut ExternError) -> Option<&'a mut ExternEr
     unsafe { out_error.as_mut() }
 }
 
+/// `None` for a null pointer, an error for invalid UTF-8. `FfiStr::into_opt_string` alone would
+/// replace invalid bytes instead of reporting them.
+fn utf8_or_null(arg: FfiStr<'_>) -> DengjenFFIResult<Option<String>> {
+    match arg.as_opt_str().map(str::to_owned) {
+        Some(valid) => Ok(Some(valid)),
+        None if arg.into_opt_string().is_none() => Ok(None),
+        None => Err(DengjenFFIError::invalid_utf8()),
+    }
+}
+
+fn required_utf8(arg: FfiStr<'_>) -> DengjenFFIResult<String> {
+    utf8_or_null(arg)?.ok_or_else(DengjenFFIError::invalid_utf8)
+}
+
 /// Dereferences `ptr` and hands back a shared reference, treating null the way this C ABI
 /// expects errors to surface: a `NULL_POINTER` `DengjenFFIError` tagged with `param_name` is
 /// written into `out_error` and `None` comes back instead of triggering undefined behavior.
@@ -538,7 +552,7 @@ pub unsafe extern "C" fn libdengjenSetOrtDylibPath(path_ptr: FfiStr, out_error: 
         return;
     };
     call_with_result(out_error, move || {
-        set_ort_dylib_path(path_ptr.into_opt_string())
+        set_ort_dylib_path(utf8_or_null(path_ptr)?)
     })
 }
 
@@ -691,7 +705,8 @@ pub unsafe extern "C" fn libdengjenSetPiperSynthConfig(
 ///
 /// # Safety
 /// If non-null, `voice_ptr` must be well-aligned and point to a valid `DengjenVoice`. `key_ptr`
-/// must be a valid, NUL-terminated UTF-8 C string for the duration of this call. Passing a null
+/// must be null or a NUL-terminated C string for the duration of this call; null or invalid UTF-8
+/// is reported as INVALID_UTF8_SEQUENCE. Passing a null
 /// `voice_ptr` is handled gracefully: a NULL_POINTER error is written to `out_error`. `out_error`
 /// may be NULL; the call then does nothing.
 #[no_mangle]
@@ -711,9 +726,7 @@ pub unsafe extern "C" fn libdengjenSetSynthesisParameter(
         return;
     };
     call_with_result(out_error, move || {
-        let Some(key) = key_ptr.into_opt_string() else {
-            return Err(DengjenFFIError::invalid_utf8());
-        };
+        let key = required_utf8(key_ptr)?;
         let mut config = voice
             .get_fallback_synthesis_config()
             .map_err(DengjenFFIError::from)?
@@ -733,11 +746,11 @@ pub unsafe extern "C" fn libdengjenSetSynthesisParameter(
 ///
 /// # Safety
 /// If non-null, `voice_ptr` and `out_value_ptr` must each be well-aligned and point to a valid
-/// `DengjenVoice`/`f32`. `key_ptr` must be a valid, NUL-terminated UTF-8 C string for the
-/// duration of this call. Either `voice_ptr` or `out_value_ptr` being null is handled
-/// gracefully: a NULL_POINTER error is written to `out_error`, `false` is returned, and
-/// `out_value_ptr` (if non-null) is left untouched. `out_error` may be NULL; the call then does
-/// nothing and returns the failure value.
+/// `DengjenVoice`/`f32`. `key_ptr` must be null or a NUL-terminated C string for the duration of
+/// this call; null or invalid UTF-8 is reported as INVALID_UTF8_SEQUENCE. Either `voice_ptr` or
+/// `out_value_ptr` being null is handled gracefully: a NULL_POINTER error is written to
+/// `out_error`, `false` is returned, and `out_value_ptr` (if non-null) is left untouched.
+/// `out_error` may be NULL; the call then does nothing and returns the failure value.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn libdengjenGetSynthesisParameter(
@@ -762,9 +775,7 @@ pub unsafe extern "C" fn libdengjenGetSynthesisParameter(
     };
     let mut out_value = AssertUnwindSafe(out_value);
     (call_with_result(out_error, move || {
-        let Some(key) = key_ptr.into_opt_string() else {
-            return Err(DengjenFFIError::invalid_utf8());
-        };
+        let key = required_utf8(key_ptr)?;
         let config = voice
             .get_fallback_synthesis_config()
             .map_err(DengjenFFIError::from)?
@@ -991,9 +1002,7 @@ fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenMod
 
 fn _load_voice(config_path_ptr: FfiStr) -> DengjenFFIResult<DengjenVoice> {
     init_ort_environment()?;
-    let Some(config_path) = config_path_ptr.into_opt_string() else {
-        return Err(DengjenFFIError::invalid_utf8());
-    };
+    let config_path = required_utf8(config_path_ptr)?;
     let model = load_voice(&PathBuf::from(config_path))?;
     let synth = DengjenSpeechSynthesizer::new(model)?;
     Ok(synth.into())
@@ -1036,9 +1045,7 @@ fn _synthesize(
     text_ptr: FfiStr,
     params: SynthesisParams,
 ) -> DengjenFFIResult<()> {
-    let Some(text) = text_ptr.into_opt_string() else {
-        return Err(DengjenFFIError::invalid_utf8());
-    };
+    let text = required_utf8(text_ptr)?;
     let Some(callback) = params.callback else {
         return Err(DengjenFFIError::null_pointer("params.callback"));
     };
@@ -1165,12 +1172,8 @@ fn _synthesize_to_file(
     params: SynthesisParams,
     out_filename_ptr: FfiStr,
 ) -> DengjenFFIResult<()> {
-    let (Some(text), Some(out_filename)) = (
-        text_ptr.into_opt_string(),
-        out_filename_ptr.into_opt_string(),
-    ) else {
-        return Err(DengjenFFIError::invalid_utf8());
-    };
+    let text = required_utf8(text_ptr)?;
+    let out_filename = required_utf8(out_filename_ptr)?;
     synth
         .synthesize_to_file(
             &PathBuf::from(out_filename),
@@ -1598,6 +1601,142 @@ mod tests {
 
         // SAFETY: see `get_audio_info_null_voice_returns_null_pointer_error_without_panicking`.
         unsafe { out_error.manually_release() };
+    }
+
+    const NOT_UTF8: &std::ffi::CStr = c"\xff\xfe";
+
+    fn code_of(mut out_error: ExternError) -> i32 {
+        let code = out_error.get_code().code();
+        // SAFETY: any message was allocated by `call_with_result` and is released once.
+        unsafe { out_error.manually_release() };
+        code
+    }
+
+    fn empty_temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dengjen_capi_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn speak_rejects_text_that_is_not_utf8() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let text = FfiStr::from_cstr(NOT_UTF8);
+
+        // SAFETY: `voice` and the NUL-terminated `text` are valid for the whole call.
+        unsafe { libdengjenSpeak(&mut voice, text, &synth_params(), &mut out_error) };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+    }
+
+    #[test]
+    fn speak_to_file_rejects_text_that_is_not_utf8() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let dir = empty_temp_dir("utf8_text");
+        let file = c_str(dir.join("out.wav").to_str().unwrap());
+
+        // SAFETY: `voice` and both NUL-terminated strings are valid for the whole call.
+        unsafe {
+            libdengjenSpeakToFile(
+                &mut voice,
+                FfiStr::from_cstr(NOT_UTF8),
+                &synth_params(),
+                FfiStr::from_cstr(&file),
+                &mut out_error,
+            )
+        };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn speak_to_file_rejects_a_file_name_that_is_not_utf8() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let dir = empty_temp_dir("utf8_name");
+        let mut name = format!("{}/", dir.to_str().unwrap()).into_bytes();
+        name.extend_from_slice(NOT_UTF8.to_bytes());
+        let file = std::ffi::CString::new(name).unwrap();
+
+        // SAFETY: `voice` and both NUL-terminated strings are valid for the whole call.
+        unsafe {
+            libdengjenSpeakToFile(
+                &mut voice,
+                FfiStr::from_cstr(c"hello"),
+                &synth_params(),
+                FfiStr::from_cstr(&file),
+                &mut out_error,
+            )
+        };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn set_synthesis_parameter_rejects_a_key_that_is_not_utf8() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let key = FfiStr::from_cstr(NOT_UTF8);
+
+        // SAFETY: `voice` and the NUL-terminated `key` are valid for the whole call.
+        unsafe { libdengjenSetSynthesisParameter(&mut voice, key, 0.5, &mut out_error) };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+    }
+
+    #[test]
+    fn get_synthesis_parameter_rejects_a_key_that_is_not_utf8() {
+        let mut voice = fake_voice();
+        let mut out_error = ExternError::default();
+        let mut value = 0.0_f32;
+        let key = FfiStr::from_cstr(NOT_UTF8);
+
+        // SAFETY: `voice`, `value` and the NUL-terminated `key` are valid for the whole call.
+        unsafe { libdengjenGetSynthesisParameter(&mut voice, key, &mut value, &mut out_error) };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+    }
+
+    #[test]
+    fn load_voice_rejects_a_config_path_that_is_not_utf8() {
+        let mut out_error = ExternError::default();
+        let path = FfiStr::from_cstr(NOT_UTF8);
+
+        // SAFETY: the NUL-terminated `path` and `out_error` are valid for the whole call.
+        let voice = unsafe { libdengjenLoadVoiceFromConfigPath(path, &mut out_error) };
+
+        assert!(voice.is_null());
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+    }
+
+    #[cfg(feature = "ort-dylib")]
+    #[test]
+    fn set_ort_dylib_path_rejects_a_path_that_is_not_utf8() {
+        let mut out_error = ExternError::default();
+        let path = FfiStr::from_cstr(NOT_UTF8);
+
+        // SAFETY: the NUL-terminated `path` and `out_error` are valid for the whole call.
+        unsafe { libdengjenSetOrtDylibPath(path, &mut out_error) };
+
+        assert_eq!(code_of(out_error), error_codes::INVALID_UTF8_SEQUENCE);
+    }
+
+    #[cfg(feature = "ort-dylib")]
+    #[test]
+    fn set_ort_dylib_path_reports_a_null_path_as_a_null_pointer() {
+        let mut out_error = ExternError::default();
+        // SAFETY: a null path is the case under test.
+        let path = unsafe { FfiStr::from_raw(std::ptr::null()) };
+
+        // SAFETY: `out_error` is valid; the null `path` is rejected, not dereferenced.
+        unsafe { libdengjenSetOrtDylibPath(path, &mut out_error) };
+
+        assert_eq!(code_of(out_error), error_codes::NULL_POINTER);
     }
 
     #[test]
