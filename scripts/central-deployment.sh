@@ -18,7 +18,7 @@ interval="${CENTRAL_POLL_SECONDS:-20}"
 auth="Authorization: Bearer $(printf '%s:%s' "${CENTRAL_USERNAME:?}" "${CENTRAL_PASSWORD:?}" | base64 | tr -d '\n')"
 
 state() {
-  curl -fsS -X POST -H "$auth" "${api}/status?id=${id}" > "${RUNNER_TEMP:-/tmp}/central-status.json"
+  curl -fsS -X POST -H "$auth" "${api}/status?id=${id}" > "${RUNNER_TEMP:-/tmp}/central-status.json" || return 1
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("deploymentState", ""))' \
     "${RUNNER_TEMP:-/tmp}/central-status.json"
 }
@@ -49,7 +49,8 @@ case "$action" in
   wait) wait_for VALIDATED ;;
   publish)
     # Central rejects publishing a deployment already in PUBLISHING or PUBLISHED, which a re-run hits.
-    case "$(state)" in
+    current="$(state)"
+    case "$current" in
       PUBLISHING | PUBLISHED) ;;
       *) curl -fsS -X POST -H "$auth" "${api}/deployment/${id}" > /dev/null ;;
     esac
