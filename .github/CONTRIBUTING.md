@@ -196,7 +196,7 @@ step is idempotent (skips an artifact already published):
 
 ## Getting started
 
-See [README.md](../README.md) for build instructions and [CLAUDE.md](../CLAUDE.md) for the lint
+See [README.md](../README.md) for build instructions and [AGENTS.md](../AGENTS.md) for the lint
 and CI conventions enforced on this repo.
 
 ## Verifying release artifacts
