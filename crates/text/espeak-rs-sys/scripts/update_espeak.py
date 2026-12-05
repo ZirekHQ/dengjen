@@ -19,7 +19,7 @@ HEADER = "# espeak-ng source that build.rs downloads and verifies. Re-pin with s
 def download(url: str) -> bytes:
     headers = {"User-Agent": "update_espeak.py"}
     token = os.environ.get("GITHUB_TOKEN")
-    if token and "api.github.com" in url:
+    if token and url.startswith("https://api.github.com/"):
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as response:
         return response.read()

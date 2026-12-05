@@ -1,0 +1,25 @@
+name: eSpeak Script Tests
+
+on:
+  pull_request:
+    paths:
+      - "crates/text/espeak-rs-sys/scripts/**"
+      - ".github/workflows/espeak-script-test.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: unit-test update script
+        run: python3 -B -m unittest discover -s crates/text/espeak-rs-sys/scripts -p 'test_update_espeak.py'
