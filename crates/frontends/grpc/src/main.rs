@@ -697,7 +697,7 @@ impl DengjenGrpc for DengjenGrpcService {
         let batch_size = req.batch_size;
         // Validate eagerly for `ModeBatched` so a `batch_size: Some(0)` request fails before a
         // `Response`/blocking-pool thread is ever handed out; other modes ignore `batch_size`
-        // and stay unvalidated, matching `build_synthesis_stream`'s dispatch below.
+        // and stay unvalidated, matching `build_synthesis_stream`'s dispatch above.
         if mode == grpc::SynthesisMode::ModeBatched {
             resolve_batch_size(batch_size)?;
         }
