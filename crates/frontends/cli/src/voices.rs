@@ -184,12 +184,13 @@ fn print_rows(json: bool, json_text: String, table_text: String) {
 }
 
 fn list_installed(manager: &Manager, lang: Option<&str>, json: bool) -> Result<(), VoiceError> {
-    let voices: Vec<InstalledVoice> = manager
-        .installed()?
+    let inventory = manager.inventory()?;
+    let voices: Vec<InstalledVoice> = inventory
+        .installed
         .into_iter()
         .filter(|voice| lang.is_none_or(|lang| language_matches(&voice.language, lang)))
         .collect();
-    for key in manager.damaged()? {
+    for key in inventory.damaged {
         eprintln!("{key}: damaged (files missing); run `voices install {key}` to repair it");
     }
     let rows = voices.iter().map(|voice| {

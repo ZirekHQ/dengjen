@@ -884,10 +884,14 @@ impl DengjenGrpc for DengjenGrpcService {
         _request: Request<grpc::Empty>,
     ) -> Result<Response<grpc::InstalledVoiceList>, Status> {
         let store = self.voice_store()?;
-        let installed = voices::list_installed(Arc::clone(&store)).await?;
+        let inventory = voices::inventory(store).await?;
         Ok(Response::new(grpc::InstalledVoiceList {
-            voices: installed.into_iter().map(installed_voice_info).collect(),
-            damaged: voices::list_damaged(store).await?,
+            voices: inventory
+                .installed
+                .into_iter()
+                .map(installed_voice_info)
+                .collect(),
+            damaged: inventory.damaged,
         }))
     }
 

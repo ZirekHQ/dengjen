@@ -1,7 +1,7 @@
 //! Voice catalogue, install and removal behind the voice-manager RPCs: env config, error mapping and the manager seam.
 
 use dengjen_voices::{
-    Config, InstalledVoice, Progress, Transport, UreqTransport, Voice, VoiceError, VoiceManager,
+    Config, Inventory, Progress, Transport, UreqTransport, Voice, VoiceError, VoiceManager,
     VoiceResult,
 };
 use std::path::PathBuf;
@@ -16,8 +16,7 @@ const PROGRESS_BUFFER: usize = 16;
 pub(crate) trait VoiceStore: Send + Sync {
     fn fetch_catalogue(&self) -> VoiceResult<usize>;
     fn list(&self, language: Option<&str>) -> VoiceResult<Vec<Voice>>;
-    fn installed(&self) -> VoiceResult<Vec<InstalledVoice>>;
-    fn damaged(&self) -> VoiceResult<Vec<String>>;
+    fn inventory(&self) -> VoiceResult<Inventory>;
     fn remove(&self, key: &str) -> VoiceResult<()>;
     fn install(
         &self,
@@ -36,12 +35,8 @@ impl<T: Transport> VoiceStore for VoiceManager<T> {
         VoiceManager::list(self, language)
     }
 
-    fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
-        VoiceManager::installed(self)
-    }
-
-    fn damaged(&self) -> VoiceResult<Vec<String>> {
-        VoiceManager::damaged(self)
+    fn inventory(&self) -> VoiceResult<Inventory> {
+        VoiceManager::inventory(self)
     }
 
     fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -91,14 +86,8 @@ pub(crate) async fn list_voices(
     blocking(store, move |store| store.list(language.as_deref())).await
 }
 
-pub(crate) async fn list_installed(
-    store: Arc<dyn VoiceStore>,
-) -> Result<Vec<InstalledVoice>, Status> {
-    blocking(store, |store| store.installed()).await
-}
-
-pub(crate) async fn list_damaged(store: Arc<dyn VoiceStore>) -> Result<Vec<String>, Status> {
-    blocking(store, |store| store.damaged()).await
+pub(crate) async fn inventory(store: Arc<dyn VoiceStore>) -> Result<Inventory, Status> {
+    blocking(store, |store| store.inventory()).await
 }
 
 pub(crate) async fn remove_voice(store: Arc<dyn VoiceStore>, key: String) -> Result<(), Status> {
@@ -399,7 +388,7 @@ pub(crate) mod tests {
         assert!(items.iter().all(Result::is_ok), "{items:?}");
         let last = items.last().expect("a progress update").as_ref().unwrap();
         assert_eq!((last.done, last.total), (9, 9));
-        let installed = list_installed(store).await.unwrap();
+        let installed = inventory(store).await.unwrap().installed;
         let keys: Vec<&str> = installed.iter().map(|voice| voice.key.as_str()).collect();
         assert_eq!(keys, [KEY]);
     }
@@ -417,11 +406,7 @@ pub(crate) mod tests {
             Err(VoiceError::NoCatalogue)
         }
 
-        fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
-            Err(VoiceError::NoCatalogue)
-        }
-
-        fn damaged(&self) -> VoiceResult<Vec<String>> {
+        fn inventory(&self) -> VoiceResult<Inventory> {
             Err(VoiceError::NoCatalogue)
         }
 
@@ -538,7 +523,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn nothing_is_installed_at_first() {
         let (store, _dir) = fixture();
-        assert!(list_installed(store).await.unwrap().is_empty());
+        assert!(inventory(store).await.unwrap().installed.is_empty());
     }
 
     #[tokio::test]

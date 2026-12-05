@@ -22,5 +22,5 @@ pub use layout::{
     PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL, PIPER_MODEL_TYPE, VOICES_DIR_ENV,
 };
 pub use manager::{Config, Progress, VoiceManager};
-pub use store::InstalledVoice;
+pub use store::{InstalledVoice, Inventory};
 pub use transport::{Response, Transport, UreqTransport};

@@ -35,6 +35,25 @@ pub struct InstalledVoice {
     pub description: String,
 }
 
+impl Sidecar {
+    fn into_installed(self, key: String) -> InstalledVoice {
+        InstalledVoice {
+            key,
+            model_type: self.model_type,
+            name: self.name,
+            language: self.language,
+            description: self.description,
+        }
+    }
+}
+
+/// One scan of the installed voices, keyed so that no voice appears in both lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inventory {
+    pub installed: Vec<InstalledVoice>,
+    pub damaged: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
@@ -209,19 +228,6 @@ impl Store {
             .all(|name| file_name(name) == Ok(name.as_str()) && dir.join(name).is_file())
     }
 
-    fn read_installed(&self, key: &str) -> Option<InstalledVoice> {
-        let sidecar = self
-            .read_sidecar(key)
-            .filter(|sidecar| self.has_all_expected_files(key, sidecar))?;
-        Some(InstalledVoice {
-            key: key.to_owned(),
-            model_type: sidecar.model_type,
-            name: sidecar.name,
-            language: sidecar.language,
-            description: sidecar.description,
-        })
-    }
-
     fn installed_keys(&self) -> VoiceResult<Vec<String>> {
         let dir = model_type_dir(&self.root, &self.model_type);
         read_dir_if_exists(&dir)?
@@ -235,29 +241,33 @@ impl Store {
             .collect()
     }
 
-    pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
-        let mut voices: Vec<InstalledVoice> = self
-            .installed_keys()?
-            .iter()
-            .filter_map(|key| self.read_installed(key))
-            .collect();
-        voices.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(voices)
+    /// Classifies every voice with a readable `voice.json` as installed or damaged, never both.
+    /// A damaged voice has an expected file that is missing or has an unsafe name. Both lists are
+    /// sorted by key.
+    pub fn inventory(&self) -> VoiceResult<Inventory> {
+        let mut keys = self.installed_keys()?;
+        keys.sort();
+        let mut inventory = Inventory::default();
+        for key in keys {
+            let Some(sidecar) = self.read_sidecar(&key) else {
+                continue;
+            };
+            if self.has_all_expected_files(&key, &sidecar) {
+                inventory.installed.push(sidecar.into_installed(key));
+            } else {
+                inventory.damaged.push(key);
+            }
+        }
+        Ok(inventory)
     }
 
-    /// Keys of voices with a readable `voice.json` but a recorded file that is missing or has an
-    /// unsafe name, sorted.
+    pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
+        Ok(self.inventory()?.installed)
+    }
+
+    /// The `damaged` half of [`Store::inventory`].
     pub fn damaged(&self) -> VoiceResult<Vec<String>> {
-        let mut keys: Vec<String> = self
-            .installed_keys()?
-            .into_iter()
-            .filter(|key| {
-                self.read_sidecar(key)
-                    .is_some_and(|sidecar| !self.has_all_expected_files(key, &sidecar))
-            })
-            .collect();
-        keys.sort();
-        Ok(keys)
+        Ok(self.inventory()?.damaged)
     }
 
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -578,6 +588,21 @@ mod tests {
             store.damaged(),
             Ok(vec!["no_config".to_owned(), "no_model".to_owned()])
         );
+    }
+
+    #[test]
+    fn one_inventory_puts_each_voice_in_exactly_one_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        install_without_file_list(&store, "ok", &["ok.onnx", "ok.onnx.json"]);
+        install_without_file_list(&store, "broken", &["broken.onnx.json"]);
+        fs::create_dir_all(store.install_dir("no_sidecar")).unwrap();
+
+        let inventory = store.inventory().unwrap();
+
+        let installed: Vec<_> = inventory.installed.iter().map(|v| v.key.as_str()).collect();
+        assert_eq!(installed, ["ok"]);
+        assert_eq!(inventory.damaged, ["broken"]);
     }
 
     #[test]

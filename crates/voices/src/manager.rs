@@ -1,7 +1,7 @@
 use crate::catalogue::{Catalogue, Voice, VoiceFile, MAX_CATALOGUE_BYTES};
 use crate::digest::Digest;
 use crate::error::{io_at, VoiceError, VoiceResult};
-use crate::store::{InstalledVoice, Store};
+use crate::store::{InstalledVoice, Inventory, Store};
 use crate::transport::{Response, Transport};
 use crate::validate::{file_name, validate_key};
 use std::cmp::Ordering;
@@ -304,6 +304,11 @@ impl<T: Transport> VoiceManager<T> {
             .into_iter()
             .cloned()
             .collect())
+    }
+
+    /// Installed and damaged voices from one scan; use it when both lists are shown together.
+    pub fn inventory(&self) -> VoiceResult<Inventory> {
+        self.store.inventory()
     }
 
     pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
