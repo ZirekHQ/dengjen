@@ -7,11 +7,11 @@ from unittest import mock
 import update_espeak
 
 
-def authorization_sent_to(url: str):
+def request_for(url: str):
     sent = []
 
     def fake_urlopen(request, timeout):
-        sent.append(request.get_header("Authorization"))
+        sent.append(request)
         return contextlib.closing(io.BytesIO(b""))
 
     with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
@@ -20,7 +20,22 @@ def authorization_sent_to(url: str):
     return sent[0]
 
 
+def authorization_sent_to(url: str):
+    return request_for(url).get_header("Authorization")
+
+
 class DownloadAuthorization(unittest.TestCase):
+    def test_redirected_request_carries_no_token(self):
+        redirected = update_espeak.urllib.request.HTTPRedirectHandler().redirect_request(
+            request_for("https://api.github.com/repos/a/b"),
+            None,
+            302,
+            "Found",
+            {},
+            "https://example.test/",
+        )
+        self.assertIsNone(redirected.get_header("Authorization"))
+
     def test_github_api_receives_the_token(self):
         self.assertEqual(
             authorization_sent_to("https://api.github.com/repos/a/b/commits/c"),
