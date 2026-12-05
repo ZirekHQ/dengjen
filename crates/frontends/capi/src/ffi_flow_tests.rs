@@ -104,12 +104,14 @@ impl DengjenModel for ScriptedModel {
 
 struct EventLog {
     entries: Mutex<Vec<(i32, i32, ThreadId)>>,
+    audible_events: AtomicUsize,
 }
 
 impl EventLog {
     const fn new() -> Self {
         Self {
             entries: Mutex::new(Vec::new()),
+            audible_events: AtomicUsize::new(0),
         }
     }
 
@@ -140,6 +142,9 @@ extern "C" fn record_event(event: SynthesisEvent, user_data: *mut c_void) -> u8 
         // and stays valid until `libdengjenFreeSynthesisEvent` below.
         unsafe { &*event.error_ptr }.get_code().code()
     };
+    if event.event_type == synth_event::SYNTH_EVENT_SPEECH && event.len > 0 {
+        log.audible_events.fetch_add(1, Ordering::SeqCst);
+    }
     log.entries
         .lock()
         .unwrap()
@@ -376,6 +381,7 @@ fn more_concurrent_nonblocking_realtime_requests_than_threads_all_finish() {
 
     assert!(log.wait_for(synth_event::SYNTH_EVENT_FINISHED, requests));
     assert!(log.count(synth_event::SYNTH_EVENT_SPEECH) >= requests);
+    assert!(log.audible_events.load(Ordering::SeqCst) >= requests);
     assert_eq!(log.count(synth_event::SYNTH_EVENT_ERROR), 0);
     // SAFETY: `voice` is live and not used again.
     unsafe { libdengjenUnloadDengjenVoice(voice) };
@@ -416,6 +422,7 @@ extern "C" fn unload_the_other_voice(event: SynthesisEvent, user_data: *mut c_vo
 fn unloading_another_voice_from_a_callback_still_drains_it() {
     static OWNER_LOG: EventLog = EventLog::new();
     static OTHER_LOG: EventLog = EventLog::new();
+    let _all_threads_free = exclusive_use_of_delivery_threads();
     let other = voice_with(Script::SlowStream);
     let out_error = speak(other, params(synth_mode::SYNTH_MODE_LAZY, 1, &OTHER_LOG));
     assert!(out_error.get_code().is_success());

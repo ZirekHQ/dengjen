@@ -73,7 +73,7 @@ pub(super) fn _synthesize(
     let report_to_caller = callback;
     let report_user_data = UserDataPtr(params.user_data);
     let worker_guard = in_flight.enter();
-    // An unwinding job would abort the host process; report it as an error event.
+    // A panic in synthesis is reported as an error event, so the request still ends with one.
     delivery.run(move || {
         let _worker_guard = worker_guard;
         let voice_id = Arc::as_ptr(&_worker_guard.0) as usize;
