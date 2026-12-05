@@ -1,4 +1,5 @@
 use super::*;
+use delivery::delivery_threads;
 
 pub(super) fn _load_voice(config_path_ptr: FfiStr) -> DengjenFFIResult<DengjenVoice> {
     let config_path = required_utf8(config_path_ptr)?;
@@ -21,6 +22,17 @@ pub(super) fn _cancel(cancel_slot: &Arc<Mutex<Option<CancellationToken>>>) -> De
 pub(super) struct CancelSlotGuard {
     pub(super) slot: Arc<Mutex<Option<CancellationToken>>>,
     pub(super) token: CancellationToken,
+}
+
+impl CancelSlotGuard {
+    /// Creates a request's token and, for realtime mode, makes it the one a cancel reaches.
+    fn for_request(slot: Arc<Mutex<Option<CancellationToken>>>, mode: i32) -> Self {
+        let token = CancellationToken::new();
+        if mode == synth_mode::SYNTH_MODE_REALTIME {
+            *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token.clone());
+        }
+        Self { slot, token }
+    }
 }
 
 impl Drop for CancelSlotGuard {
@@ -49,21 +61,33 @@ pub(super) fn _synthesize(
     let Some(callback) = params.callback else {
         return Err(DengjenFFIError::null_pointer("params.callback"));
     };
-    if params.nonblocking == 0 {
-        return _do_synthesize(synth, cancel_slot, &in_flight, text, callback, params);
-    }
+    // Started before the request takes the cancel slot, so a failure leaves the slot alone.
+    let delivery = (params.nonblocking != 0)
+        .then(delivery_threads)
+        .transpose()?;
+    let cancellation = CancelSlotGuard::for_request(cancel_slot, params.mode);
+    let Some(delivery) = delivery else {
+        return _do_synthesize(synth, cancellation, &in_flight, text, callback, params);
+    };
 
     let report_to_caller = callback;
     let report_user_data = UserDataPtr(params.user_data);
     let worker_guard = in_flight.enter();
     // An unwinding job would abort the host process; report it as an error event.
-    synthesis_thread_pool()?.spawn(move || {
+    delivery.run(move || {
         let _worker_guard = worker_guard;
         let voice_id = Arc::as_ptr(&_worker_guard.0) as usize;
         let previous_voice = ACTIVE_WORKER_VOICE.with(|id| id.replace(voice_id));
         VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
         let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            _do_synthesize(synth, cancel_slot, &_worker_guard.0, text, callback, params)
+            _do_synthesize(
+                synth,
+                cancellation,
+                &_worker_guard.0,
+                text,
+                callback,
+                params,
+            )
         }))
         .unwrap_or_else(|payload| {
             Err(DengjenError::InferenceError(format!(
@@ -81,13 +105,13 @@ pub(super) fn _synthesize(
         }
         ACTIVE_WORKER_VOICE.with(|id| id.set(previous_voice));
         VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
-    });
+    })?;
     Ok(())
 }
 
 fn _do_synthesize(
     synth: AssertUnwindSafe<Arc<DengjenSpeechSynthesizer>>,
-    cancel_slot: Arc<Mutex<Option<CancellationToken>>>,
+    cancellation: CancelSlotGuard,
     in_flight: &InFlight,
     text: String,
     callback: SpeechSynthesisCallback,
@@ -99,28 +123,17 @@ fn _do_synthesize(
     let output_config = Some(params.as_synth_output_config());
     let user_data = params.user_data;
 
-    let mut _release_slot_on_drop = None;
     let mode = match params.mode {
         synth_mode::SYNTH_MODE_LAZY => StreamMode::Lazy,
         synth_mode::SYNTH_MODE_PARALLEL => StreamMode::Parallel,
         synth_mode::SYNTH_MODE_BATCHED => StreamMode::Batched {
             batch_size: default_batch_size(),
         },
-        synth_mode::SYNTH_MODE_REALTIME => {
-            let cancel_token = CancellationToken::new();
-            *cancel_slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cancel_token.clone());
-            _release_slot_on_drop = Some(CancelSlotGuard {
-                slot: cancel_slot,
-                token: cancel_token.clone(),
-            });
-            StreamMode::Realtime {
-                chunk_size: REALTIME_CHUNK_SIZE,
-                chunk_padding: REALTIME_CHUNK_PADDING,
-                cancel_token,
-            }
-        }
+        synth_mode::SYNTH_MODE_REALTIME => StreamMode::Realtime {
+            chunk_size: REALTIME_CHUNK_SIZE,
+            chunk_padding: REALTIME_CHUNK_PADDING,
+            cancel_token: cancellation.token.clone(),
+        },
         _ => return Err(DengjenFFIError::invalid_synthesis_mode()),
     };
 

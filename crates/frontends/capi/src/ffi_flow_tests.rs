@@ -1,5 +1,6 @@
 use super::*;
 use dengjen_tts_core::{Audio, AudioInfo, AudioStreamIterator, Phonemes, SynthesisConfig};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -8,6 +9,32 @@ enum Script {
     Speak,
     PanicOnSpeak,
     SlowStream,
+    /// Holds the first requests in phonemization until one per synthesis thread has arrived,
+    /// or a timeout passes.
+    CrowdedStream,
+    /// Holds synthesis until `RELEASE_STUCK_SYNTHESIS` is set or a timeout passes.
+    StuckSpeak,
+}
+
+static STUCK_SYNTHESIS_STARTED: AtomicBool = AtomicBool::new(false);
+static RELEASE_STUCK_SYNTHESIS: AtomicBool = AtomicBool::new(false);
+
+fn stay_stuck_until_released() {
+    STUCK_SYNTHESIS_STARTED.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !RELEASE_STUCK_SYNTHESIS.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Waits until `expected` calls have been made in total, giving up after a timeout.
+fn wait_for_a_crowd(expected: usize) {
+    static ARRIVED: AtomicUsize = AtomicUsize::new(0);
+    ARRIVED.fetch_add(1, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ARRIVED.load(Ordering::SeqCst) < expected && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 struct ScriptedModel {
@@ -25,6 +52,9 @@ impl DengjenModel for ScriptedModel {
         })
     }
     fn phonemize_text(&self, _text: &str) -> DengjenResult<Phonemes> {
+        if matches!(self.script, Script::CrowdedStream) {
+            wait_for_a_crowd(synthesis_thread_pool()?.current_num_threads());
+        }
         Ok(Phonemes::from(vec!["a".to_string()]))
     }
     fn speak_batch(&self, batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
@@ -36,6 +66,9 @@ impl DengjenModel for ScriptedModel {
     fn speak_one_sentence(&self, _phonemes: String) -> dengjen_tts_core::DengjenAudioResult {
         if matches!(self.script, Script::PanicOnSpeak) {
             panic!("scripted model panic");
+        }
+        if matches!(self.script, Script::StuckSpeak) {
+            stay_stuck_until_released();
         }
         Ok(Audio::new(AudioSamples::from(vec![0.1; 160]), 16000, None))
     }
@@ -49,7 +82,7 @@ impl DengjenModel for ScriptedModel {
         Ok(())
     }
     fn supports_streaming_output(&self) -> bool {
-        matches!(self.script, Script::SlowStream)
+        matches!(self.script, Script::SlowStream | Script::CrowdedStream)
     }
     fn stream_synthesis(
         &self,
@@ -58,7 +91,11 @@ impl DengjenModel for ScriptedModel {
         _chunk_padding: usize,
         _cancel_token: CancellationToken,
     ) -> DengjenResult<AudioStreamIterator<'_>> {
-        Ok(Box::new((0..SLOW_STREAM_CHUNKS).map(|_| {
+        let chunks = match self.script {
+            Script::CrowdedStream => 1,
+            _ => SLOW_STREAM_CHUNKS,
+        };
+        Ok(Box::new((0..chunks).map(|_| {
             std::thread::sleep(Duration::from_millis(5));
             Ok(AudioSamples::from(vec![0.1; 160]))
         })))
@@ -212,6 +249,134 @@ fn cancelling_a_realtime_synthesis_stops_the_stream_and_still_finishes() {
 
     assert!(log.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
     assert!(log.count(synth_event::SYNTH_EVENT_SPEECH) < SLOW_STREAM_CHUNKS);
+    // SAFETY: `voice` is live and not used again.
+    unsafe { libdengjenUnloadDengjenVoice(voice) };
+}
+
+/// Holds delivery threads until dropped; only one test at a time may do so.
+struct OccupiedDeliveryThreads {
+    _release: Vec<std::sync::mpsc::Sender<()>>,
+    _exclusive: std::sync::MutexGuard<'static, ()>,
+}
+
+/// Serialises the tests that need a known number of free delivery threads.
+fn exclusive_use_of_delivery_threads() -> std::sync::MutexGuard<'static, ()> {
+    static EXCLUSIVE: Mutex<()> = Mutex::new(());
+    EXCLUSIVE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Blocks all delivery threads except `spare` of them.
+fn occupy_delivery_threads(spare: usize) -> OccupiedDeliveryThreads {
+    let exclusive = exclusive_use_of_delivery_threads();
+    let threads = delivery::delivery_threads().unwrap();
+    let count = synthesis_thread_pool().unwrap().current_num_threads();
+    let (arrived, arrivals) = std::sync::mpsc::channel();
+    let release = (spare..count)
+        .map(|_| {
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let arrived = arrived.clone();
+            let occupy = move || {
+                arrived.send(()).unwrap();
+                let _ = released.recv();
+            };
+            threads.run(occupy).unwrap();
+            release
+        })
+        .collect::<Vec<_>>();
+    for _ in &release {
+        arrivals.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    OccupiedDeliveryThreads {
+        _release: release,
+        _exclusive: exclusive,
+    }
+}
+
+#[test]
+fn a_panicking_job_does_not_cost_a_delivery_thread() {
+    let one_thread = delivery::DeliveryThreads::start(1).unwrap();
+    let (ran, runs) = std::sync::mpsc::channel();
+    one_thread.run(|| panic!("scripted job panic")).unwrap();
+    one_thread.run(move || ran.send(()).unwrap()).unwrap();
+
+    assert_eq!(runs.recv_timeout(Duration::from_secs(10)), Ok(()));
+}
+
+#[test]
+fn a_waiting_nonblocking_request_never_runs_another_one_on_its_thread() {
+    static STUCK_LOG: EventLog = EventLog::new();
+    static QUEUED_LOG: EventLog = EventLog::new();
+    let stuck = voice_with(Script::StuckSpeak);
+    let queued = voice_with(Script::Speak);
+    let one_free_thread = occupy_delivery_threads(1);
+    let accepted = speak(
+        stuck,
+        params(synth_mode::SYNTH_MODE_PARALLEL, 1, &STUCK_LOG),
+    );
+    assert!(accepted.get_code().is_success());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !STUCK_SYNTHESIS_STARTED.load(Ordering::SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first request never started"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let accepted = speak(queued, params(synth_mode::SYNTH_MODE_LAZY, 1, &QUEUED_LOG));
+    assert!(accepted.get_code().is_success());
+
+    std::thread::sleep(Duration::from_millis(300));
+    let ran_while_the_thread_was_waiting = QUEUED_LOG.count(synth_event::SYNTH_EVENT_FINISHED);
+    RELEASE_STUCK_SYNTHESIS.store(true, Ordering::SeqCst);
+
+    assert_eq!(ran_while_the_thread_was_waiting, 0);
+    assert!(STUCK_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
+    assert!(QUEUED_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
+    drop(one_free_thread);
+    for voice in [stuck, queued] {
+        // SAFETY: `voice` is live and not used again.
+        unsafe { libdengjenUnloadDengjenVoice(voice) };
+    }
+}
+
+#[test]
+fn cancelling_before_a_nonblocking_realtime_worker_starts_delivers_no_speech() {
+    static LOG: EventLog = EventLog::new();
+    let log = &LOG;
+    let voice = voice_with(Script::SlowStream);
+    let busy_pool = occupy_delivery_threads(0);
+    let out_error = speak(voice, params(synth_mode::SYNTH_MODE_REALTIME, 1, log));
+    assert!(out_error.get_code().is_success());
+
+    let mut cancel_error = ExternError::default();
+    // SAFETY: `voice` is live and is not unloaded during this call.
+    unsafe { libdengjenCancel(voice, &mut cancel_error) };
+    assert!(cancel_error.get_code().is_success());
+    drop(busy_pool);
+
+    let finished = log.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1);
+    assert_eq!(log.count(synth_event::SYNTH_EVENT_SPEECH), 0);
+    assert!(finished);
+    assert_eq!(log.count(synth_event::SYNTH_EVENT_ERROR), 0);
+    // SAFETY: `voice` is live and not used again.
+    unsafe { libdengjenUnloadDengjenVoice(voice) };
+}
+
+#[test]
+fn more_concurrent_nonblocking_realtime_requests_than_threads_all_finish() {
+    static LOG: EventLog = EventLog::new();
+    let log = &LOG;
+    let _all_threads_free = exclusive_use_of_delivery_threads();
+    let voice = voice_with(Script::CrowdedStream);
+    let requests = synthesis_thread_pool().unwrap().current_num_threads() + 1;
+    for _ in 0..requests {
+        let out_error = speak(voice, params(synth_mode::SYNTH_MODE_REALTIME, 1, log));
+        assert!(out_error.get_code().is_success());
+    }
+
+    assert!(log.wait_for(synth_event::SYNTH_EVENT_FINISHED, requests));
+    assert!(log.count(synth_event::SYNTH_EVENT_SPEECH) >= requests);
+    assert_eq!(log.count(synth_event::SYNTH_EVENT_ERROR), 0);
     // SAFETY: `voice` is live and not used again.
     unsafe { libdengjenUnloadDengjenVoice(voice) };
 }
