@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn libdengjen_voices_damaged_json_with_a_null_error_slot_does_nothing() {
-        // SAFETY: a null error slot is part of the contract.
+        // SAFETY: a null error slot is part of the contract; the null handle is never read.
         let json = unsafe { libdengjenVoicesDamagedJson(ptr::null(), ptr::null_mut()) };
         assert!(json.is_null());
     }

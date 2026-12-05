@@ -11,11 +11,15 @@ on:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/voices/**"
+      - "crates/dengjen/loader/**"
       - ".github/workflows/sapi.yaml"
   pull_request:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/voices/**"
+      - "crates/dengjen/loader/**"
       - ".github/workflows/sapi.yaml"
   workflow_dispatch:
 

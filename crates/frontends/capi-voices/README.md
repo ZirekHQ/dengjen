@@ -58,7 +58,8 @@ libdengjenVoicesClose(v);
   `libdengjenVoicesClose` while another call on the same handle is in flight.
 - `libdengjenVoicesInstalledJson` lists only voices whose files are all present.
   `libdengjenVoicesDamagedJson` returns the keys of voices that have lost one; installing such a
-  voice again repairs it.
+  voice again repairs it. A voice installed before 4.0.0 records no file list, so it is always
+  listed as installed and never as damaged.
 - `libdengjenVoicesLoadCachedCatalogue` reads the catalogue cached by the last fetch for offline
   use. A failed fetch never falls back to the cache by itself.
 - Error codes are the `VOICES_ERR_*` constants in `libdengjen_voices.h`; `VOICES_ERR_BUSY` means

@@ -1,6 +1,7 @@
 use crate::catalogue::Voice;
 use crate::digest::sha256_hex;
 use crate::error::{io_at, VoiceError, VoiceResult};
+use crate::layout::{model_type_dir, voice_dir};
 use crate::validate::{file_name, validate_key};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -102,7 +103,7 @@ impl Store {
     }
 
     pub fn install_dir(&self, key: &str) -> PathBuf {
-        self.root.join(&self.model_type).join(key)
+        voice_dir(&self.root, &self.model_type, key)
     }
 
     fn work_dir(&self, area: &str) -> PathBuf {
@@ -220,7 +221,7 @@ impl Store {
     }
 
     fn installed_keys(&self) -> VoiceResult<Vec<String>> {
-        let dir = self.root.join(&self.model_type);
+        let dir = model_type_dir(&self.root, &self.model_type);
         read_dir_if_exists(&dir)?
             .into_iter()
             .flatten()

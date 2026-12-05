@@ -23,11 +23,16 @@ pub fn resolve_voices_dir(
         .or_else(|| data_dir.map(|dir| dir.join("dengjen").join("voices")))
 }
 
+pub(crate) fn model_type_dir(voices_dir: &Path, model_type: &str) -> PathBuf {
+    voices_dir.join(model_type)
+}
+
+pub(crate) fn voice_dir(voices_dir: &Path, model_type: &str, key: &str) -> PathBuf {
+    model_type_dir(voices_dir, model_type).join(key)
+}
+
 fn voice_file(voices_dir: &Path, model_type: &str, key: &str, extension: &str) -> PathBuf {
-    voices_dir
-        .join(model_type)
-        .join(key)
-        .join(format!("{key}.{extension}"))
+    voice_dir(voices_dir, model_type, key).join(format!("{key}.{extension}"))
 }
 
 /// The path of the voice's `<key>.onnx.json`.
