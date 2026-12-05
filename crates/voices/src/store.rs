@@ -1,6 +1,7 @@
 use crate::catalogue::Voice;
 use crate::digest::sha256_hex;
 use crate::error::{io_at, VoiceError, VoiceResult};
+use crate::layout::{installed_config_path, model_type_dir, voice_dir};
 use crate::validate::{file_name, validate_key};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -22,7 +23,7 @@ struct Sidecar {
     #[serde(default)]
     description: String,
     #[serde(default)]
-    files: Vec<String>,
+    files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,6 +33,25 @@ pub struct InstalledVoice {
     pub name: String,
     pub language: String,
     pub description: String,
+}
+
+impl Sidecar {
+    fn into_installed(self, key: String) -> InstalledVoice {
+        InstalledVoice {
+            key,
+            model_type: self.model_type,
+            name: self.name,
+            language: self.language,
+            description: self.description,
+        }
+    }
+}
+
+/// One scan of the installed voices, keyed so that no voice appears in both lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inventory {
+    pub installed: Vec<InstalledVoice>,
+    pub damaged: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,7 +122,7 @@ impl Store {
     }
 
     pub fn install_dir(&self, key: &str) -> PathBuf {
-        self.root.join(&self.model_type).join(key)
+        voice_dir(&self.root, &self.model_type, key)
     }
 
     fn work_dir(&self, area: &str) -> PathBuf {
@@ -172,7 +192,7 @@ impl Store {
             name: voice.name.clone(),
             language: voice.language.code.clone(),
             description: String::new(),
-            files,
+            files: Some(files),
         };
         let bytes = serde_json::to_vec_pretty(&sidecar)
             .map_err(|_| VoiceError::Io(path.clone(), io::ErrorKind::InvalidData))?;
@@ -197,30 +217,19 @@ impl Store {
         serde_json::from_slice(&bytes).ok()
     }
 
-    // Sidecars written before the file list existed record no names, so they stay complete.
-    fn has_all_recorded_files(&self, key: &str, sidecar: &Sidecar) -> bool {
+    // A sidecar without a file list predates it, so the layout's config and model are required.
+    fn has_all_expected_files(&self, key: &str, sidecar: &Sidecar) -> bool {
+        let Some(files) = &sidecar.files else {
+            return installed_config_path(&self.root, &self.model_type, key).is_some();
+        };
         let dir = self.install_dir(key);
-        sidecar
-            .files
+        files
             .iter()
             .all(|name| file_name(name) == Ok(name.as_str()) && dir.join(name).is_file())
     }
 
-    fn read_installed(&self, key: &str) -> Option<InstalledVoice> {
-        let sidecar = self
-            .read_sidecar(key)
-            .filter(|sidecar| self.has_all_recorded_files(key, sidecar))?;
-        Some(InstalledVoice {
-            key: key.to_owned(),
-            model_type: sidecar.model_type,
-            name: sidecar.name,
-            language: sidecar.language,
-            description: sidecar.description,
-        })
-    }
-
     fn installed_keys(&self) -> VoiceResult<Vec<String>> {
-        let dir = self.root.join(&self.model_type);
+        let dir = model_type_dir(&self.root, &self.model_type);
         read_dir_if_exists(&dir)?
             .into_iter()
             .flatten()
@@ -232,29 +241,33 @@ impl Store {
             .collect()
     }
 
-    pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
-        let mut voices: Vec<InstalledVoice> = self
-            .installed_keys()?
-            .iter()
-            .filter_map(|key| self.read_installed(key))
-            .collect();
-        voices.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(voices)
+    /// Classifies every voice with a readable `voice.json` as installed or damaged, never both.
+    /// A damaged voice has an expected file that is missing or has an unsafe name. Both lists are
+    /// sorted by key.
+    pub fn inventory(&self) -> VoiceResult<Inventory> {
+        let mut keys = self.installed_keys()?;
+        keys.sort();
+        let mut inventory = Inventory::default();
+        for key in keys {
+            let Some(sidecar) = self.read_sidecar(&key) else {
+                continue;
+            };
+            if self.has_all_expected_files(&key, &sidecar) {
+                inventory.installed.push(sidecar.into_installed(key));
+            } else {
+                inventory.damaged.push(key);
+            }
+        }
+        Ok(inventory)
     }
 
-    /// Keys of voices with a readable `voice.json` but a recorded file that is missing or has an
-    /// unsafe name, sorted.
+    pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
+        Ok(self.inventory()?.installed)
+    }
+
+    /// The `damaged` half of [`Store::inventory`].
     pub fn damaged(&self) -> VoiceResult<Vec<String>> {
-        let mut keys: Vec<String> = self
-            .installed_keys()?
-            .into_iter()
-            .filter(|key| {
-                self.read_sidecar(key)
-                    .is_some_and(|sidecar| !self.has_all_recorded_files(key, &sidecar))
-            })
-            .collect();
-        keys.sort();
-        Ok(keys)
+        Ok(self.inventory()?.damaged)
     }
 
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -543,17 +556,53 @@ mod tests {
         assert_eq!(store.damaged(), Ok(vec!["ku".to_owned()]));
     }
 
+    fn install_without_file_list(store: &Store, key: &str, names: &[&str]) {
+        let install = store.install_dir(key);
+        fs::create_dir_all(&install).unwrap();
+        for name in names {
+            fs::write(install.join(name), "x").unwrap();
+        }
+        let old_format = r#"{"model_type":"piper","name":"berfin","language":"ku_TR"}"#;
+        fs::write(install.join("voice.json"), old_format).unwrap();
+    }
+
     #[test]
     fn a_sidecar_without_a_file_list_is_still_installed() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);
-        let install = store.install_dir("ku");
-        fs::create_dir_all(&install).unwrap();
-        let old_format = r#"{"model_type":"piper","name":"berfin","language":"ku_TR"}"#;
-        fs::write(install.join("voice.json"), old_format).unwrap();
+        install_without_file_list(&store, "ku", &["ku.onnx", "ku.onnx.json"]);
 
         assert_eq!(store.installed().unwrap().len(), 1);
         assert_eq!(store.damaged(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_voice_without_a_file_list_needs_its_model_and_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        install_without_file_list(&store, "no_model", &["no_model.onnx.json"]);
+        install_without_file_list(&store, "no_config", &["no_config.onnx"]);
+
+        assert_eq!(store.installed().unwrap(), Vec::new());
+        assert_eq!(
+            store.damaged(),
+            Ok(vec!["no_config".to_owned(), "no_model".to_owned()])
+        );
+    }
+
+    #[test]
+    fn one_inventory_puts_each_voice_in_exactly_one_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        install_without_file_list(&store, "ok", &["ok.onnx", "ok.onnx.json"]);
+        install_without_file_list(&store, "broken", &["broken.onnx.json"]);
+        fs::create_dir_all(store.install_dir("no_sidecar")).unwrap();
+
+        let inventory = store.inventory().unwrap();
+
+        let installed: Vec<_> = inventory.installed.iter().map(|v| v.key.as_str()).collect();
+        assert_eq!(installed, ["ok"]);
+        assert_eq!(inventory.damaged, ["broken"]);
     }
 
     #[test]

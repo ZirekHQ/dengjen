@@ -359,6 +359,30 @@ pub unsafe extern "C" fn libdengjenVoicesInstalledJson(
     )
 }
 
+/// Returns, as a JSON array to be freed with [`libdengjenVoicesFreeString`], the keys of voices
+/// that were installed but have lost a file. Installing such a voice again repairs it.
+///
+/// # Safety
+/// Same contract as [`libdengjenVoicesFetchCatalogue`].
+#[no_mangle]
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn libdengjenVoicesDamagedJson(
+    handle: *const DengjenVoices,
+    out_error: *mut ExternError,
+) -> *mut c_char {
+    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
+    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
+        return std::ptr::null_mut();
+    };
+    call_with_result(
+        out_error,
+        AssertUnwindSafe(|| {
+            // SAFETY: forwarded from this function's own `# Safety` contract.
+            json(&unsafe { voices(handle)? }.manager.damaged()?)
+        }),
+    )
+}
+
 /// Downloads, verifies and installs the voice `key`, resuming a partial download left by an
 /// earlier call. Blocks until done; call it from a worker thread.
 ///
@@ -785,6 +809,34 @@ mod tests {
         release(error);
         // SAFETY: `handle` is released once and not used afterwards.
         unsafe { libdengjenVoicesClose(handle) };
+    }
+
+    #[test]
+    fn a_voice_whose_model_was_deleted_is_reported_as_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = fetched(&dir);
+        let (key, mut error) = (c(KEY), ExternError::success());
+        // SAFETY: `handle` is live and `key` is a NUL-terminated string.
+        unsafe {
+            libdengjenVoicesInstall(handle, key.as_ptr(), None, ptr::null_mut(), &mut error);
+        }
+        assert_eq!(code_of(&error), 0, "install failed");
+        std::fs::remove_file(dir.path().join("piper").join(KEY).join("a.onnx")).unwrap();
+        // SAFETY: `handle` is live.
+        let installed = json_of(unsafe { libdengjenVoicesInstalledJson(handle, &mut error) });
+        // SAFETY: `handle` is live.
+        let damaged = json_of(unsafe { libdengjenVoicesDamagedJson(handle, &mut error) });
+        assert_eq!(installed, serde_json::json!([]));
+        assert_eq!(damaged, serde_json::json!([KEY]));
+        // SAFETY: `handle` is released once and not used afterwards.
+        unsafe { libdengjenVoicesClose(handle) };
+    }
+
+    #[test]
+    fn libdengjen_voices_damaged_json_with_a_null_error_slot_does_nothing() {
+        // SAFETY: a null error slot is part of the contract; the null handle is never read.
+        let json = unsafe { libdengjenVoicesDamagedJson(ptr::null(), ptr::null_mut()) };
+        assert!(json.is_null());
     }
 
     extern "C" fn cancel_from_progress(_done: u64, _total: u64, user_data: *mut c_void) {

@@ -1,17 +1,14 @@
 use clap::{Args, Subcommand};
 use dengjen_voices::{
-    Config, InstalledVoice, Progress, UreqTransport, Voice, VoiceError, VoiceManager,
+    language_matches, resolve_voices_dir, Config, InstalledVoice, Progress, UreqTransport, Voice,
+    VoiceError, VoiceManager, PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL, PIPER_MODEL_TYPE,
+    VOICES_DIR_ENV,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-
-const MODEL_TYPE: &str = "piper";
-const CATALOGUE_URL: &str = "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json";
-const FILES_BASE_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
-const VOICES_DIR_ENV: &str = "DENGJEN_VOICES_DIR";
 
 type Manager = VoiceManager<UreqTransport>;
 
@@ -21,10 +18,10 @@ pub struct Location {
     #[arg(long, env = VOICES_DIR_ENV, global = true)]
     voices_dir: Option<PathBuf>,
     /// Catalogue URL
-    #[arg(long, env = "DENGJEN_CATALOGUE_URL", default_value = CATALOGUE_URL, global = true)]
+    #[arg(long, env = "DENGJEN_CATALOGUE_URL", default_value = PIPER_CATALOGUE_URL, global = true)]
     catalogue_url: String,
     /// Base URL the catalogue's file paths resolve against
-    #[arg(long, env = "DENGJEN_FILES_BASE_URL", default_value = FILES_BASE_URL, global = true)]
+    #[arg(long, env = "DENGJEN_FILES_BASE_URL", default_value = PIPER_FILES_BASE_URL, global = true)]
     files_base_url: String,
 }
 
@@ -54,9 +51,7 @@ fn voices_dir_from(
     env: Option<PathBuf>,
     data_dir: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    explicit
-        .or(env)
-        .or_else(|| data_dir.map(|dir| dir.join("dengjen").join("voices")))
+    resolve_voices_dir(explicit, env, data_dir)
         .ok_or_else(|| "cannot locate a data directory; pass --voices-dir".to_owned())
 }
 
@@ -69,9 +64,7 @@ pub fn voices_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
 }
 
 pub fn installed_config_path(voices_dir: &Path, key: &str) -> Option<PathBuf> {
-    let dir = voices_dir.join(MODEL_TYPE).join(key);
-    let config = dir.join(format!("{key}.onnx.json"));
-    (config.is_file() && dir.join(format!("{key}.onnx")).is_file()).then_some(config)
+    dengjen_voices::installed_config_path(voices_dir, PIPER_MODEL_TYPE, key)
 }
 
 pub fn exit_code(error: &VoiceError) -> u8 {
@@ -87,7 +80,7 @@ fn manager(location: &Location) -> Result<Manager, String> {
         .map_err(|error| format!("cannot create {}: {error}", voices_dir.display()))?;
     let config = Config {
         voices_dir,
-        model_type: MODEL_TYPE.to_owned(),
+        model_type: PIPER_MODEL_TYPE.to_owned(),
         catalogue_url: location.catalogue_url.clone(),
         files_base_url: location.files_base_url.clone(),
     };
@@ -190,21 +183,14 @@ fn print_rows(json: bool, json_text: String, table_text: String) {
     }
 }
 
-fn matches_language(code: &str, lang: Option<&str>) -> bool {
-    lang.is_none_or(|lang| {
-        let lang = lang.replace('-', "_").to_lowercase();
-        let code = code.to_lowercase();
-        code == lang || code.starts_with(&format!("{lang}_"))
-    })
-}
-
 fn list_installed(manager: &Manager, lang: Option<&str>, json: bool) -> Result<(), VoiceError> {
-    let voices: Vec<InstalledVoice> = manager
-        .installed()?
+    let inventory = manager.inventory()?;
+    let voices: Vec<InstalledVoice> = inventory
+        .installed
         .into_iter()
-        .filter(|voice| matches_language(&voice.language, lang))
+        .filter(|voice| lang.is_none_or(|lang| language_matches(&voice.language, lang)))
         .collect();
-    for key in manager.damaged()? {
+    for key in inventory.damaged {
         eprintln!("{key}: damaged (files missing); run `voices install {key}` to repair it");
     }
     let rows = voices.iter().map(|voice| {

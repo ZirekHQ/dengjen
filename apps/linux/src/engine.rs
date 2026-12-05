@@ -2,26 +2,20 @@
 
 use std::path::{Path, PathBuf};
 
-use dengjen_tts::{
-    AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, ModelType, StreamMode,
-};
+use dengjen_tts::{AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, StreamMode};
+use dengjen_voice_loader::load_piper_voice;
+use dengjen_voices::{resolve_voices_dir, PIPER_MODEL_TYPE as MODEL_TYPE, VOICES_DIR_ENV};
 
-const MODEL_TYPE: &str = "piper";
-const VOICES_DIR_ENV: &str = "DENGJEN_VOICES_DIR";
 pub const SUGGESTED_VOICE: &str = "ku_TR-berfin_renas-medium";
 
 /// The voices directory `dengjen voices install` writes to.
 pub fn voices_dir() -> Option<PathBuf> {
-    std::env::var_os(VOICES_DIR_ENV)
-        .map(PathBuf::from)
-        .or_else(|| dirs::data_dir().map(|dir| dir.join("dengjen").join("voices")))
+    let env = std::env::var_os(VOICES_DIR_ENV).map(PathBuf::from);
+    resolve_voices_dir(None, env, dirs::data_dir())
 }
 
 fn config_path(voices_dir: &Path, key: &str) -> PathBuf {
-    voices_dir
-        .join(MODEL_TYPE)
-        .join(key)
-        .join(format!("{key}.onnx.json"))
+    dengjen_voices::config_path(voices_dir, MODEL_TYPE, key)
 }
 
 /// Installed voice keys, sorted, with Kurmanji voices first.
@@ -90,15 +84,7 @@ impl Engine {
         }
         if self.loaded.as_ref().is_none_or(|(loaded, _)| loaded != key) {
             self.loaded = None;
-            let model =
-                dengjen_tts::load_voice_with(&config_path(&self.voices_dir, key), |kind, path| {
-                    match kind {
-                        ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-                        other => Err(dengjen_tts::DengjenError::InvalidConfiguration(format!(
-                            "unsupported model type `{other}`"
-                        ))),
-                    }
-                })
+            let model = load_piper_voice(&config_path(&self.voices_dir, key))
                 .map_err(|error| error.to_string())?;
             let synth = DengjenSpeechSynthesizer::new(model).map_err(|error| error.to_string())?;
             self.loaded = Some((key.to_owned(), synth));

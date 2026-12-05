@@ -3,6 +3,10 @@
 Voice catalogue, resumable verified download, install and removal for dengjen. Blocking and
 synchronous; HTTP sits behind the `Transport` trait, with a `ureq` + rustls default.
 
+`config_path`, `installed_config_path`, `resolve_voices_dir` and `language_matches` give frontends
+one definition of the installed-voice layout, the default voices directory and the installed-voice
+language filter.
+
 ```rust
 use dengjen_voices::{Config, UreqTransport, VoiceManager};
 

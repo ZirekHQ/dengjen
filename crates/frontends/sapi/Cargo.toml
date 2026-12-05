@@ -19,7 +19,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["engine", "espeak", "kurmanji"]
 # The real synthesizer. Without it the crate builds only the SAPI plumbing, which is how the
 # Windows layer is type-checked from Linux without cross-compiling eSpeak-ng and ONNX Runtime.
-engine = ["dep:dengjen-tts", "dep:dengjen-tts-core", "dep:dengjen-tts-piper", "dep:ort"]
+engine = ["dep:dengjen-tts", "dep:dengjen-tts-core", "dep:dengjen-tts-piper", "dep:dengjen-voice-loader", "dep:ort"]
 espeak = ["engine", "dep:dengjen-espeak-phonemizer", "dengjen-tts-piper/espeak"]
 kurmanji = ["engine", "dengjen-tts-piper/kurmanji"]
 # Loads onnxruntime.dll from beside the DLL at runtime. The shipped voice needs it: it runs inside
@@ -32,7 +32,9 @@ ort-dylib = ["engine", "ort/load-dynamic"]
 dengjen-tts = { workspace = true, optional = true }
 dengjen-tts-core = { workspace = true, optional = true, features = ["ort-providers"] }
 dengjen-tts-piper = { workspace = true, optional = true }
+dengjen-voice-loader = { workspace = true, optional = true, features = ["piper"] }
 dengjen-espeak-phonemizer = { workspace = true, optional = true }
+dengjen-voices.workspace = true
 serde_json = "1"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

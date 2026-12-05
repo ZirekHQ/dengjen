@@ -12,6 +12,7 @@ use dengjen_tts_core::{
     read_ignoring_poison, write_ignoring_poison, CancellationToken, DengjenAudioResult,
     DengjenError, DengjenModel, DengjenResult, SynthesisConfig,
 };
+use dengjen_voice_loader::load_voice;
 mod auth;
 mod limits;
 mod log_text;
@@ -559,17 +560,6 @@ fn sanitize_load_error(config_path: &std::path::Path, err: DengjenGrpcError) -> 
     }
 }
 
-fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    dengjen_tts::load_voice_with(config_path, |model_type, path| match model_type {
-        dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-        dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-        dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-        other => Err(DengjenError::InvalidConfiguration(format!(
-            "unsupported model type `{other}`"
-        ))),
-    })
-}
-
 fn narrow_prosody_value(name: &str, value: u32) -> Result<u8, String> {
     u8::try_from(value)
         .ok()
@@ -893,9 +883,15 @@ impl DengjenGrpc for DengjenGrpcService {
         &self,
         _request: Request<grpc::Empty>,
     ) -> Result<Response<grpc::InstalledVoiceList>, Status> {
-        let installed = voices::list_installed(self.voice_store()?).await?;
+        let store = self.voice_store()?;
+        let inventory = voices::inventory(store).await?;
         Ok(Response::new(grpc::InstalledVoiceList {
-            voices: installed.into_iter().map(installed_voice_info).collect(),
+            voices: inventory
+                .installed
+                .into_iter()
+                .map(installed_voice_info)
+                .collect(),
+            damaged: inventory.damaged,
         }))
     }
 
@@ -2869,5 +2865,19 @@ mod voice_manager_rpc_tests {
         service.remove_voice(remove_request()).await.unwrap();
         let after = service.list_installed_voices(empty()).await.unwrap();
         assert!(after.get_ref().voices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_voice_whose_model_was_deleted_is_listed_as_damaged() {
+        let (service, dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let _: Vec<_> = stream.into_inner().collect().await;
+        std::fs::remove_file(dir.path().join("piper").join(KEY).join("a.onnx")).unwrap();
+
+        let listed = service.list_installed_voices(empty()).await.unwrap();
+
+        assert!(listed.get_ref().voices.is_empty());
+        assert_eq!(listed.get_ref().damaged, [KEY]);
     }
 }

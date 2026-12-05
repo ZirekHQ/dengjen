@@ -28,6 +28,8 @@ ort-dylib = ["ort/load-dynamic"]
 dengjen-tts.workspace = true
 dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts-piper.workspace = true
+dengjen-voice-loader = { workspace = true, features = ["piper"] }
+dengjen-voices.workspace = true
 dirs = "7"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

@@ -3,7 +3,7 @@
 Cross-platform Rust engine for neural speech models: text to speech (Piper, Kokoro, MeloTTS ONNX voices) and speech recognition. Human contributors: see [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md).
 
 # Layout
-- `crates/dengjen/{core,models,synth}`: the engine. `crates/text/*`: phonemizers. `crates/audio/ops`, `crates/stt`, `crates/voices`: audio ops, recognition, voice catalogue.
+- `crates/dengjen/{core,models,synth}`: the engine. `crates/dengjen/loader`: picks the model backend for a voice config. `crates/text/*`: phonemizers. `crates/audio/ops`, `crates/stt`, `crates/voices`: audio ops, recognition, voice catalogue.
 - `crates/frontends/*`: C API, JNI, CLI, gRPC, Python, SAPI and speechd frontends. `bindings/{android,apple,go,java}`: platform bindings.
 - `crates/workspace-hack` (cargo-hakari): after adding, removing or changing the features of a dependency, run `cargo hakari generate` and commit the result.
 - Docs site: `docs/modules/ROOT/pages` (Antora).

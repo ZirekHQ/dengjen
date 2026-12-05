@@ -52,6 +52,8 @@ rm -f Cargo.toml.bak
 
 sed -i.bak "s/version = \"${escaped_old}\", default-features = false }\$/version = \"${new_version}\", default-features = false }/" crates/frontends/python/Cargo.toml
 rm -f crates/frontends/python/Cargo.toml.bak
+sed -i.bak "/path = \"..\/models\/piper\"/s/version = \"${escaped_old}\"/version = \"${new_version}\"/" crates/dengjen/loader/Cargo.toml
+rm -f crates/dengjen/loader/Cargo.toml.bak
 
 
 
@@ -66,4 +68,4 @@ cargo check --workspace --quiet
 cargo metadata --manifest-path apps/linux/Cargo.toml --format-version 1 >/dev/null
 
 echo "Bumped ${old_version} -> ${new_version}:"
-git diff --stat -- Cargo.toml Cargo.lock crates/frontends/python/Cargo.toml apps/linux/Cargo.lock
+git diff --stat -- Cargo.toml Cargo.lock crates/frontends/python/Cargo.toml crates/dengjen/loader/Cargo.toml apps/linux/Cargo.lock

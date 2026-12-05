@@ -98,6 +98,9 @@ char *libdengjenVoicesListJson(const struct DengjenVoices *handle,
 char *libdengjenVoicesInstalledJson(const struct DengjenVoices *handle,
                                     struct ExternError *out_error);
 
+char *libdengjenVoicesDamagedJson(const struct DengjenVoices *handle,
+                                  struct ExternError *out_error);
+
 void libdengjenVoicesInstall(const struct DengjenVoices *handle,
                              const char *key,
                              VoicesProgressFn progress,

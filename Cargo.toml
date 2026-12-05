@@ -8,6 +8,7 @@ members = [
     "crates/voices",
     "crates/dengjen/core",
     "crates/dengjen/synth",
+    "crates/dengjen/loader",
     "crates/dengjen/models/piper",
     "crates/dengjen/models/kokoro",
     "crates/dengjen/models/melotts",
@@ -55,6 +56,7 @@ dengjen-tts = { path = "crates/dengjen/synth", version = "4.0.3" }
 dengjen-tts-piper = { path = "crates/dengjen/models/piper", version = "4.0.3", default-features = false, features = ["tashkeel"] }
 dengjen-tts-kokoro = { path = "crates/dengjen/models/kokoro", version = "4.0.3", default-features = false }
 dengjen-tts-melotts = { path = "crates/dengjen/models/melotts", version = "4.0.3", default-features = false }
+dengjen-voice-loader = { path = "crates/dengjen/loader", version = "4.0.3", default-features = false }
 dengjen-espeak-phonemizer = { path = "crates/text/espeak-phonemizer", version = "4.0.3" }
 dengjen-espeak-rs-sys = { path = "crates/text/espeak-rs-sys", version = "4.0.3" }
 dengjen-hebrew-phonemizer = { path = "crates/text/hebrew-phonemizer", version = "4.0.3" }

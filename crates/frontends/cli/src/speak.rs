@@ -4,6 +4,8 @@ use dengjen_tts::{
 };
 #[cfg(test)]
 use dengjen_tts_piper::PiperSynthesisConfig;
+use dengjen_voice_loader::load_voice;
+use dengjen_voices::{PIPER_MODEL_TYPE, VOICES_DIR_ENV};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::{self, prelude::*};
@@ -48,7 +50,7 @@ pub struct SpeakArgs {
     /// Model config path or installed voice key
     config: PathBuf,
     /// Voices directory searched for an installed voice key (default: the platform data dir, `dengjen/voices`)
-    #[arg(long, env = "DENGJEN_VOICES_DIR")]
+    #[arg(long, env = VOICES_DIR_ENV)]
     voices_dir: Option<PathBuf>,
     /// Input text file (default `stdin`)
     #[arg(short = 'f', long, value_name = "INPUT_FILE")]
@@ -617,14 +619,20 @@ fn not_installed(key: &str) -> String {
 }
 
 fn missing_voice_error(voices_dir: &std::path::Path, key: &str) -> String {
-    let voice = voices_dir.join("piper").join(key);
-    [format!("{key}.onnx.json"), format!("{key}.onnx")]
-        .into_iter()
-        .find(|name| voice.is_dir() && !voice.join(name).is_file())
-        .map_or_else(
-            || not_installed(key),
-            |name| format!("Voice '{key}' is incomplete: missing {name}"),
-        )
+    [
+        dengjen_voices::config_path(voices_dir, PIPER_MODEL_TYPE, key),
+        dengjen_voices::model_path(voices_dir, PIPER_MODEL_TYPE, key),
+    ]
+    .iter()
+    .find(|file| file.parent().is_some_and(std::path::Path::is_dir) && !file.is_file())
+    .and_then(|file| file.file_name())
+    .map_or_else(
+        || not_installed(key),
+        |name| {
+            let name = name.to_string_lossy();
+            format!("Voice '{key}' is incomplete: missing {name}")
+        },
+    )
 }
 
 fn resolve_config(
@@ -720,22 +728,6 @@ fn init_ort_environment() -> anyhow::Result<()> {
         .build()?;
     dengjen_tts_core::install_environment(environment)?;
     Ok(())
-}
-
-fn load_voice(
-    config_path: &std::path::Path,
-) -> anyhow::Result<std::sync::Arc<dyn dengjen_tts::DengjenModel + Send + Sync>> {
-    Ok(dengjen_tts::load_voice_with(
-        config_path,
-        |model_type, path| match model_type {
-            dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-            dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-            dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-            other => Err(dengjen_tts::DengjenError::InvalidConfiguration(format!(
-                "unsupported model type `{other}`"
-            ))),
-        },
-    )?)
 }
 
 pub fn run(mut args: SpeakArgs) -> anyhow::Result<()> {

@@ -39,6 +39,7 @@ libc = "0.2.150"
 dengjen-tts-piper.workspace = true
 dengjen-tts-kokoro.workspace = true
 dengjen-tts-melotts.workspace = true
+dengjen-voice-loader = { workspace = true, features = ["piper", "kokoro", "melotts"] }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dependencies.ort]

@@ -10,12 +10,14 @@ on:
       - "apps/linux/**"
       - "crates/app/**"
       - "crates/dengjen/**"
+      - "crates/voices/**"
       - ".github/workflows/linux-app.yaml"
   pull_request:
     paths:
       - "apps/linux/**"
       - "crates/app/**"
       - "crates/dengjen/**"
+      - "crates/voices/**"
       - ".github/workflows/linux-app.yaml"
   workflow_dispatch:
 
