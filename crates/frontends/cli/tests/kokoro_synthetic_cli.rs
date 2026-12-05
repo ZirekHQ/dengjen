@@ -76,8 +76,8 @@ fn cli_synthesizes_a_wav_from_a_synthetic_kokoro_voice_when_espeak_data_is_avail
 
     if !output.status.success() {
         assert!(
-            stderr.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER),
-            "CLI failed for an unexpected reason: {stderr}"
+            dengjen_espeak_phonemizer::test_may_skip_without_data(&stderr),
+            "CLI failed for an unexpected reason, or the configured espeak-ng data did not load: {stderr}"
         );
         eprintln!(
             "Loaded the Kokoro voice without panicking, but skipping the audio assertions: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY to the directory containing `espeak-ng-data`."

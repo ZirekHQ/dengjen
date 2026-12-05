@@ -121,7 +121,7 @@ fn phonemize_text_emits_its_instrumentation_span() {
     match model.phonemize_text("hi") {
         Ok(_) => {}
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping phonemize_text_emits_its_instrumentation_span: espeak-ng data unavailable on this machine"
@@ -252,7 +252,7 @@ fn phonemize_text_follows_the_selected_presets_language() {
     let english = match model.phonemize_text("こんにちは") {
         Ok(phonemes) => phonemes.to_vec(),
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             std::fs::remove_dir_all(&dir).ok();
             return;
@@ -448,7 +448,7 @@ fn a_japanese_preset_still_phonemizes_through_espeak_without_the_feature() {
     match model.phonemize_text("こんにちは") {
         Ok(phonemes) => assert!(!phonemes.to_vec().is_empty()),
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) => {}
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) => {}
         Err(e) => panic!("phonemization failed: {e}"),
     }
     std::fs::remove_dir_all(dir).ok();
