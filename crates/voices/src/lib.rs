@@ -8,6 +8,7 @@ pub mod catalogue;
 pub mod digest;
 pub mod error;
 pub(crate) mod idle;
+pub mod layout;
 pub mod manager;
 pub(crate) mod store;
 pub mod transport;
@@ -16,6 +17,10 @@ pub(crate) mod validate;
 pub use catalogue::{Catalogue, Language, Voice, VoiceFile};
 pub use digest::Digest;
 pub use error::{VoiceError, VoiceResult};
+pub use layout::{
+    config_path, installed_config_path, language_matches, model_path, resolve_voices_dir,
+    PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL, PIPER_MODEL_TYPE, VOICES_DIR_ENV,
+};
 pub use manager::{Config, Progress, VoiceManager};
 pub use store::InstalledVoice;
 pub use transport::{Response, Transport, UreqTransport};

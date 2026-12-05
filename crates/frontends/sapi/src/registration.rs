@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use dengjen_voices::{config_path, PIPER_MODEL_TYPE};
+
 use crate::language::{self, KurdishPolicy};
 
 /// The COM class SAPI instantiates for every dengjen voice token.
@@ -18,7 +20,6 @@ pub const TOKENS_KEY: &str = r"SOFTWARE\Microsoft\Speech\Voices\Tokens";
 pub const TOKEN_PREFIX: &str = "Dengjen-";
 /// The token value holding the voice's `.onnx.json` path, read back in `SetObjectToken`.
 pub const VOICE_PATH_VALUE: &str = "VoicePath";
-const MODEL_TYPE: &str = "piper";
 const VENDOR: &str = "Zirek";
 
 /// Where a registration goes.
@@ -112,13 +113,13 @@ fn capitalized(word: &str) -> String {
 /// The voices under `voices_dir`, laid out as `piper/<key>/<key>.onnx.json` like every other
 /// dengjen frontend expects, sorted by key.
 pub fn discover(voices_dir: &Path) -> Vec<Voice> {
-    let mut voices: Vec<Voice> = std::fs::read_dir(voices_dir.join(MODEL_TYPE))
+    let mut voices: Vec<Voice> = std::fs::read_dir(voices_dir.join(PIPER_MODEL_TYPE))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| {
             let key = entry.file_name().to_string_lossy().into_owned();
-            let config_path = entry.path().join(format!("{key}.onnx.json"));
+            let config_path = config_path(voices_dir, PIPER_MODEL_TYPE, &key);
             config_path.is_file().then_some(Voice { key, config_path })
         })
         .collect();

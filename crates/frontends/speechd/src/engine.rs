@@ -4,9 +4,8 @@ use dengjen_speechd::{Audio, Backend, Chunks, Settings, VoiceInfo};
 use dengjen_tts::{
     AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, ModelType, StreamMode,
 };
+use dengjen_voices::{resolve_voices_dir, PIPER_MODEL_TYPE, VOICES_DIR_ENV};
 
-const MODEL_TYPE: &str = "piper";
-const VOICES_DIR_ENV: &str = "DENGJEN_VOICES_DIR";
 const SUGGESTED_VOICE: &str = "ku_TR-berfin_renas-medium";
 
 pub struct Engine {
@@ -16,21 +15,17 @@ pub struct Engine {
 }
 
 pub fn voices_dir() -> Result<PathBuf, String> {
-    std::env::var_os(VOICES_DIR_ENV)
-        .map(PathBuf::from)
-        .or_else(|| dirs::data_dir().map(|dir| dir.join("dengjen").join("voices")))
+    let env = std::env::var_os(VOICES_DIR_ENV).map(PathBuf::from);
+    resolve_voices_dir(None, env, dirs::data_dir())
         .ok_or_else(|| "cannot locate a data directory; set DENGJEN_VOICES_DIR".to_owned())
 }
 
 fn config_path(voices_dir: &Path, key: &str) -> PathBuf {
-    voices_dir
-        .join(MODEL_TYPE)
-        .join(key)
-        .join(format!("{key}.onnx.json"))
+    dengjen_voices::config_path(voices_dir, PIPER_MODEL_TYPE, key)
 }
 
 fn installed_keys(voices_dir: &Path) -> Vec<String> {
-    let mut keys: Vec<String> = std::fs::read_dir(voices_dir.join(MODEL_TYPE))
+    let mut keys: Vec<String> = std::fs::read_dir(voices_dir.join(PIPER_MODEL_TYPE))
         .into_iter()
         .flatten()
         .flatten()
