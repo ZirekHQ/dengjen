@@ -150,7 +150,7 @@ fn phonemize_text_produces_phone_tone_pairs_joined_by_a_colon() {
     let phonemes = match model.phonemize_text("hi") {
         Ok(phonemes) => phonemes,
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping phonemize_text_produces_phone_tone_pairs_joined_by_a_colon: \

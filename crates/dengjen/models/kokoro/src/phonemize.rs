@@ -84,14 +84,14 @@ mod tests {
         ESPEAK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `None` means espeak-ng has no data directory here, so the caller must skip
-    /// rather than fail - any other error is a real failure and panics.
+    /// `None` means eSpeak-ng failed to initialize and `DENGJEN_ESPEAKNG_DATA_DIRECTORY` is
+    /// unset, so the caller must skip. Any other error panics.
     #[cfg(feature = "espeak")]
     fn phonemize_or_skip(text: &str, language: &str) -> Option<Vec<String>> {
         match text_to_kokoro_phonemes(text, language) {
             Ok(sentences) => Some(sentences),
             Err(DengjenError::PhonemizationError(msg))
-                if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
             {
                 eprintln!(
                     "Skipping: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY to the directory containing `espeak-ng-data`."

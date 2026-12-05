@@ -53,7 +53,7 @@ fn lazy_stream_emits_nested_synthesis_request_and_chunk_spans() {
     let stream = match stream {
         Ok(stream) => stream,
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping lazy_stream_emits_nested_synthesis_request_and_chunk_spans: espeak-ng data unavailable"
@@ -79,7 +79,7 @@ fn parallel_stream_emits_nested_synthesis_request_and_chunk_spans() {
     let stream = match stream {
         Ok(stream) => stream,
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping parallel_stream_emits_nested_synthesis_request_and_chunk_spans: espeak-ng data unavailable"
@@ -111,7 +111,7 @@ fn realtime_stream_emits_nested_synthesis_request_and_chunk_spans() {
     let stream = match stream {
         Ok(stream) => stream,
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping realtime_stream_emits_nested_synthesis_request_and_chunk_spans: espeak-ng data unavailable"
@@ -234,7 +234,7 @@ fn kokoro_realtime_stream_uses_realistic_chunk_duration_for_capi_default_chunk_s
     let stream = match stream {
         Ok(stream) => stream,
         Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
-            if msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER) =>
+            if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
         {
             eprintln!(
                 "skipping kokoro_realtime_stream_uses_realistic_chunk_duration_for_capi_default_chunk_size: espeak-ng data unavailable on this machine"
