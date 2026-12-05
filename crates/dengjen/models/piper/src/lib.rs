@@ -6,13 +6,9 @@
 
 #[cfg(feature = "espeak")]
 use dengjen_espeak_phonemizer::text_to_phonemes;
-#[cfg(feature = "tashkeel")]
-use dengjen_tashkeel::do_tashkeel;
 use dengjen_tts_core::{
     write_ignoring_poison, AudioInfo, DengjenError, DengjenModel, DengjenResult, Phonemes,
 };
-#[cfg(feature = "espeak")]
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -29,9 +25,7 @@ pub use config::{
     PhonemeType,
 };
 pub use inference::VitsModel;
-#[cfg(feature = "espeak")]
-use phonemize::should_diacritize;
-use phonemize::{phonemize_dispatch, HebrewEngine, PinyinEngine, TashkeelEngine};
+use phonemize::{phonemize_dispatch, PhonemeEngines};
 pub use streaming::VitsStreamingModel;
 pub use synth_config::PiperSynthesisConfig;
 
@@ -71,10 +65,7 @@ trait VitsModelCommons {
     fn get_synth_config(&self) -> &RwLock<PiperSynthesisConfig>;
     fn get_config(&self) -> &ModelConfig;
     fn get_speaker_map(&self) -> &HashMap<i64, String>;
-    #[cfg_attr(not(all(feature = "tashkeel", feature = "espeak")), allow(dead_code))]
-    fn get_tashkeel_engine(&self) -> Option<&TashkeelEngine>;
-    fn get_hebrew_engine(&self) -> Option<&HebrewEngine>;
-    fn get_pinyin_engine(&self) -> Option<&PinyinEngine>;
+    fn get_engines(&self) -> &PhonemeEngines;
 
     fn get_meta_ids(&self) -> DengjenResult<(i64, i64, i64)> {
         let phoneme_id_map = &self.get_config().phoneme_id_map;
@@ -157,20 +148,13 @@ trait VitsModelCommons {
     #[cfg(feature = "espeak")]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         let config = self.get_config();
-        if let Some(handled) = phonemize_dispatch(
-            config.effective_phoneme_type(),
-            text,
-            self.get_hebrew_engine(),
-            self.get_pinyin_engine(),
-        ) {
+        if let Some(handled) =
+            phonemize_dispatch(config.effective_phoneme_type(), text, self.get_engines())
+        {
             return handled;
         }
         let voice = &config.espeak.voice;
-        let source: Cow<'_, str> = if should_diacritize(voice) {
-            Cow::Owned(self.diacritize_text(text)?)
-        } else {
-            Cow::Borrowed(text)
-        };
+        let source = self.get_engines().diacritize(voice, text)?;
 
         text_to_phonemes(&source, voice, None, true, false)
             .map(Phonemes::from)
@@ -183,37 +167,12 @@ trait VitsModelCommons {
     #[cfg(not(feature = "espeak"))]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         let config = self.get_config();
-        phonemize_dispatch(
-            config.effective_phoneme_type(),
-            text,
-            self.get_hebrew_engine(),
-            self.get_pinyin_engine(),
-        )
+        phonemize_dispatch(config.effective_phoneme_type(), text, self.get_engines())
         .unwrap_or_else(|| {
             Err(DengjenError::PhonemizationError(
                 "This voice requires espeak-based phonemization, but the `espeak` feature (GPL-3.0-or-later, via espeak-ng) is disabled".to_string(),
             ))
         })
-    }
-    #[cfg(feature = "tashkeel")]
-    #[cfg_attr(not(feature = "espeak"), allow(dead_code))]
-    fn diacritize_text(&self, text: &str) -> DengjenResult<String> {
-        let engine = self.get_tashkeel_engine().ok_or_else(|| {
-            DengjenError::PhonemizationError(
-                "tashkeel engine missing for a voice that needs diacritization".to_string(),
-            )
-        })?;
-        do_tashkeel(engine, text, None, false).map_err(|msg| {
-            DengjenError::InferenceError(format!(
-                "Failed to diacritize text using libtashkeel. {msg}"
-            ))
-        })
-    }
-
-    #[cfg(not(feature = "tashkeel"))]
-    #[cfg_attr(not(feature = "espeak"), allow(dead_code))]
-    fn diacritize_text(&self, _text: &str) -> DengjenResult<String> {
-        unreachable!("diacritize_text called with the `tashkeel` feature disabled")
     }
     fn get_audio_output_info(&self) -> DengjenResult<AudioInfo> {
         Ok(AudioInfo {
@@ -244,14 +203,10 @@ mod tests {
         fn get_speaker_map(&self) -> &HashMap<i64, String> {
             &self.speaker_map
         }
-        fn get_tashkeel_engine(&self) -> Option<&TashkeelEngine> {
-            None
-        }
-        fn get_hebrew_engine(&self) -> Option<&HebrewEngine> {
-            None
-        }
-        fn get_pinyin_engine(&self) -> Option<&PinyinEngine> {
-            None
+        fn get_engines(&self) -> &PhonemeEngines {
+            static NO_ENGINES: std::sync::LazyLock<PhonemeEngines> =
+                std::sync::LazyLock::new(PhonemeEngines::default);
+            &NO_ENGINES
         }
     }
 

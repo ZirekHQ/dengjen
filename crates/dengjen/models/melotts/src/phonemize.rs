@@ -1,92 +1,11 @@
 use crate::config::PhonemizerConfig;
-use dengjen_tts_core::{DengjenError, DengjenResult};
+use dengjen_tts_core::DengjenResult;
 
-#[cfg(feature = "pinyin")]
-pub(crate) type PinyinBackend = dengjen_pinyin_phonemizer::PinyinEngine;
-#[cfg(not(feature = "pinyin"))]
-pub(crate) type PinyinBackend = ();
+mod espeak;
+mod pinyin;
 
-#[cfg(feature = "pinyin")]
-pub(crate) fn create_pinyin_backend(model_dir: &std::path::Path) -> DengjenResult<PinyinBackend> {
-    dengjen_pinyin_phonemizer::create_pinyin_engine(model_dir)
-}
-#[cfg(not(feature = "pinyin"))]
-pub(crate) fn create_pinyin_backend(_model_dir: &std::path::Path) -> DengjenResult<PinyinBackend> {
-    Err(DengjenError::PhonemizationError(
-        "MeloTTS pinyin phonemization requires the `pinyin` feature, but it is disabled"
-            .to_string(),
-    ))
-}
-
-#[cfg(feature = "pinyin")]
-pub(crate) fn pinyin_phone_tone_pairs(
-    engine: &PinyinBackend,
-    text: &str,
-) -> DengjenResult<Vec<Vec<(String, String)>>> {
-    let token_sentences = dengjen_pinyin_phonemizer::text_to_pinyin_tokens(engine, text)?;
-    Ok(token_sentences
-        .into_iter()
-        .map(|tokens| {
-            tokens
-                .into_iter()
-                .flat_map(|token| match token {
-                    dengjen_pinyin_phonemizer::PinyinToken::Syllable {
-                        initial,
-                        finale,
-                        tone,
-                    } => {
-                        let tone_symbol = tone.to_string();
-                        let mut pairs = Vec::new();
-                        if !initial.is_empty() {
-                            pairs.push((initial, tone_symbol.clone()));
-                        }
-                        pairs.push((finale, tone_symbol));
-                        pairs
-                    }
-                    dengjen_pinyin_phonemizer::PinyinToken::Passthrough(s) => {
-                        vec![(s, "_".to_string())]
-                    }
-                    // `PinyinToken` is #[non_exhaustive]; a token kind this crate predates has no
-                    // phone mapping.
-                    _ => Vec::new(),
-                })
-                .collect()
-        })
-        .collect())
-}
-#[cfg(not(feature = "pinyin"))]
-pub(crate) fn pinyin_phone_tone_pairs(
-    _engine: &PinyinBackend,
-    _text: &str,
-) -> DengjenResult<Vec<Vec<(String, String)>>> {
-    Err(DengjenError::PhonemizationError(
-        "MeloTTS pinyin phonemization requires the `pinyin` feature, but it is disabled"
-            .to_string(),
-    ))
-}
-
-#[cfg(feature = "espeak")]
-pub(crate) fn espeak_phone_tone_pairs(
-    text: &str,
-    voice: &str,
-) -> DengjenResult<Vec<Vec<(String, String)>>> {
-    let sentences = dengjen_espeak_phonemizer::text_to_phonemes(text, voice, None, true, false)
-        .map_err(|e| DengjenError::PhonemizationError(e.to_string()))?;
-    Ok(sentences
-        .into_iter()
-        .map(|sentence| vec![(sentence, "_".to_string())])
-        .collect())
-}
-
-#[cfg(not(feature = "espeak"))]
-pub(crate) fn espeak_phone_tone_pairs(
-    _text: &str,
-    _voice: &str,
-) -> DengjenResult<Vec<Vec<(String, String)>>> {
-    Err(DengjenError::PhonemizationError(
-        "MeloTTS espeak phonemization requires the `espeak` feature (GPL-3.0-or-later, via espeak-ng), but it is disabled".to_string(),
-    ))
-}
+use espeak::espeak_phone_tone_pairs;
+use pinyin::{create_pinyin_backend, pinyin_phone_tone_pairs, PinyinBackend};
 
 pub(crate) enum PhonemizerBackend {
     Espeak { voice: String },
@@ -117,6 +36,7 @@ pub(crate) fn phone_tone_pairs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dengjen_tts_core::DengjenError;
 
     #[test]
     fn create_backend_and_dispatch_route_espeak_config_to_the_espeak_path() {
