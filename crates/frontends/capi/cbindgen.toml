@@ -13,6 +13,8 @@ header = """
  * - libdengjenUnloadDengjenVoice does not wait for blocking calls (libdengjenSpeak with
  *   nonblocking == 0, and libdengjenSpeakToFile). Do not unload a voice while one runs on it,
  *   including from its own callback.
+ * - Callbacks must not unload voices in a cycle (A's unloads B while B's unloads A, or any
+ *   longer chain): each unload waits for the next one to return.
  */"""
 
 [export]
