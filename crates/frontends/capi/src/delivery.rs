@@ -2,12 +2,13 @@
 //!
 //! A request blocks on output produced by the synthesis pool, so it must not occupy a pool
 //! thread. Each delivery thread runs one request at a time and never starts another while it
-//! waits, so the thread-locals that name its voice stay true for the whole request.
+//! waits, so the thread-locals that name its voice stay true for the whole request. An unload
+//! runs its voice's unstarted requests on a temporary thread instead.
 
 use super::*;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-type Job = Box<dyn FnOnce() + Send + 'static>;
+pub(super) type Job = Box<dyn FnOnce() + Send + 'static>;
 
 pub(super) struct DeliveryThreads {
     queue: Sender<Job>,

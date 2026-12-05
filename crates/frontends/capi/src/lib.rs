@@ -12,17 +12,19 @@ use dengjen_tts_core::{
 };
 use dengjen_voice_loader::load_voice;
 use ffi_support::{call_with_result, define_string_destructor, ErrorCode, ExternError, FfiStr};
+use std::collections::VecDeque;
 use std::ops::Deref;
 use std::os::raw::c_void;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 mod delivery;
 mod ort_env;
 mod synthesis;
 
+use delivery::{DeliveryThreads, Job};
 use ort_env::init_ort_environment;
 #[cfg(feature = "ort-dylib")]
 use ort_env::set_ort_dylib_path;
@@ -127,9 +129,45 @@ struct InFlight {
     closing: AtomicBool,
     running: Mutex<usize>,
     idle: Condvar,
+    /// Accepted requests that no thread has started yet.
+    queued: Mutex<VecDeque<Job>>,
 }
 
 impl InFlight {
+    fn submit(self: &Arc<Self>, delivery: &DeliveryThreads, job: Job) -> DengjenResult<()> {
+        self.lock_queued().push_back(job);
+        let in_flight = Arc::clone(self);
+        delivery
+            .run(move || {
+                in_flight.run_next_queued();
+            })
+            .inspect_err(|_| drop(self.lock_queued().pop_back()))
+    }
+
+    fn lock_queued(&self) -> MutexGuard<'_, VecDeque<Job>> {
+        self.queued.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Runs the oldest queued request, returning whether there was one.
+    fn run_next_queued(&self) -> bool {
+        // A separate statement, so the lock is released before the job runs.
+        let next = self.lock_queued().pop_front();
+        next.map(|job| job()).is_some()
+    }
+
+    /// Starts the queued requests on a temporary thread, because every delivery thread may be
+    /// waiting in an unload.
+    fn run_queued_aside(self: &Arc<Self>) {
+        if self.lock_queued().is_empty() {
+            return;
+        }
+        let in_flight = Arc::clone(self);
+        // If no thread can be started, the requests stay queued for the delivery threads.
+        let _ = std::thread::Builder::new()
+            .name("dengjen_unload".to_string())
+            .spawn(move || while in_flight.run_next_queued() {});
+    }
+
     fn enter(self: &Arc<Self>) -> InFlightGuard {
         *self.running.lock().unwrap_or_else(|p| p.into_inner()) += 1;
         InFlightGuard(Arc::clone(self))
@@ -147,7 +185,7 @@ impl InFlight {
         VOICE_UNLOADED_FROM_OWN_CALLBACK.with(std::cell::Cell::get) == self.identity()
     }
 
-    fn close_and_wait(&self) {
+    fn close_and_wait(self: &Arc<Self>) {
         self.closing.store(true, Ordering::Release);
         // A callback that unloads its own voice runs on one of its workers; waiting there would
         // never end. Unloading a different voice from a callback still drains that voice.
@@ -155,6 +193,7 @@ impl InFlight {
             VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(self.identity()));
             return;
         }
+        self.run_queued_aside();
         let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
         while *running > 0 {
             running = self.idle.wait(running).unwrap_or_else(|p| p.into_inner());
@@ -589,6 +628,9 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
 }
 
 /// Stops running nonblocking synthesis, waits for its workers to finish, then frees the voice.
+/// A callback can unload another voice while every worker is busy, unless a temporary thread
+/// cannot be started. Callbacks must not unload voices in a cycle, as each unload waits for the
+/// next.
 /// No nonblocking worker fires a callback after this returns, so its `user_data` may be released
 /// immediately afterwards. The exception is a call from inside a nonblocking callback of the same
 /// voice: it frees the voice without waiting. The synthesis running that callback sends no
