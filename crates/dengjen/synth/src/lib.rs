@@ -56,6 +56,9 @@ static SYNTHESIS_THREAD_POOL: OnceLock<Result<ThreadPool, String>> = OnceLock::n
 
 /// Returns the shared synthesis thread pool, building it on first use.
 ///
+/// A job on this pool must not consume a [`RealtimeSpeechStream`]: the stream's producer runs
+/// here too, so enough blocked consumers deadlock the pool.
+///
 /// A construction failure (for example an OS thread limit) is reported as an
 /// error on every call instead of panicking.
 pub fn synthesis_thread_pool() -> DengjenResult<&'static ThreadPool> {

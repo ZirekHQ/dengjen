@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+mod delivery;
 mod ort_env;
 mod synthesis;
 
@@ -323,7 +324,7 @@ pub struct SynthesisParams {
     pub user_data: *mut c_void,
 }
 
-// SAFETY: `SynthesisParams` is moved by value across the SYNTHESIS_THREAD_POOL boundary in
+// SAFETY: `SynthesisParams` is moved by value to a delivery thread in
 // nonblocking mode (see `_synthesize`). Every field but `user_data` is plain data or a bare
 // `extern "C" fn` pointer (already Send); `user_data` is an opaque caller-supplied pointer that
 // Rust never dereferences — its cross-thread-safety is the FFI caller's contract to uphold, the
@@ -858,10 +859,11 @@ pub unsafe extern "C" fn libdengjenSpeak(
 /// after, this call is in flight; racing the two is a use-after-free only the caller can avoid.
 ///
 /// # Behaviour
-/// - Has no effect unless a realtime-mode synthesis is currently running on this voice; lazy
-///   and parallel syntheses cannot be interrupted this way.
-/// - Only the most recently started realtime synthesis on this voice is reachable. If
-///   nonblocking mode started two realtime syntheses concurrently, the earlier one cannot be
+/// - Has no effect unless a realtime-mode synthesis is running on this voice, or one has been
+///   accepted in nonblocking mode and has not started yet; lazy and parallel syntheses cannot
+///   be interrupted this way.
+/// - Only the most recently requested realtime synthesis on this voice is reachable. If
+///   nonblocking mode accepted two realtime syntheses concurrently, the earlier one cannot be
 ///   cancelled from here.
 /// - The streaming callback still receives `SYNTH_EVENT_FINISHED` after a successful
 ///   cancellation — the callback sequence alone can't tell a cancelled stream from one that ran
