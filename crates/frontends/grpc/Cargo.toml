@@ -33,6 +33,7 @@ dengjen-tts.workspace = true
 dengjen-tts-piper.workspace = true
 dengjen-tts-kokoro.workspace = true
 dengjen-tts-melotts.workspace = true
+dengjen-voice-loader = { workspace = true, features = ["piper", "kokoro", "melotts"] }
 dengjen-stt = { workspace = true, optional = true }
 dengjen-voices.workspace = true
 prost = "0.14.0"

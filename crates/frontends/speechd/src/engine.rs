@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use dengjen_speechd::{Audio, Backend, Chunks, Settings, VoiceInfo};
-use dengjen_tts::{
-    AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, ModelType, StreamMode,
-};
+use dengjen_tts::{AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, StreamMode};
+use dengjen_voice_loader::load_piper_voice;
 use dengjen_voices::{resolve_voices_dir, PIPER_MODEL_TYPE, VOICES_DIR_ENV};
 
 const SUGGESTED_VOICE: &str = "ku_TR-berfin_renas-medium";
@@ -65,13 +64,7 @@ fn init_ort() -> Result<(), String> {
 
 fn load(voices_dir: &Path, key: &str) -> Result<DengjenSpeechSynthesizer, String> {
     let model =
-        dengjen_tts::load_voice_with(&config_path(voices_dir, key), |kind, path| match kind {
-            ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-            other => Err(dengjen_tts::DengjenError::InvalidConfiguration(format!(
-                "unsupported model type `{other}`"
-            ))),
-        })
-        .map_err(|error| error.to_string())?;
+        load_piper_voice(&config_path(voices_dir, key)).map_err(|error| error.to_string())?;
     DengjenSpeechSynthesizer::new(model).map_err(|error| error.to_string())
 }
 

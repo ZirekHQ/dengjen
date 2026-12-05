@@ -187,6 +187,18 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: bash .github/scripts/wait-for-crate.sh dengjen-tts "$VERSION"
 
+      - name: publish tier 6b (dengjen-voice-loader)
+        if: env.PACKAGE_ONLY != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/publish-crate-if-needed.sh dengjen-voice-loader "$VERSION"
+      - name: wait for tier 6b to index
+        if: env.DRY_RUN != 'true' && env.PACKAGE_ONLY != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/wait-for-crate.sh dengjen-voice-loader "$VERSION"
+
       - name: publish tier 7 (dengjen-tts-cli, dengjen-tts-grpc, dengjen-tts-python, libdengjen)
         if: env.PACKAGE_ONLY != 'true'
         env:

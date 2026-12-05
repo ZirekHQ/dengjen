@@ -12,6 +12,7 @@ use dengjen_tts_core::{
     read_ignoring_poison, write_ignoring_poison, CancellationToken, DengjenAudioResult,
     DengjenError, DengjenModel, DengjenResult, SynthesisConfig,
 };
+use dengjen_voice_loader::load_voice;
 mod auth;
 mod limits;
 mod log_text;
@@ -557,17 +558,6 @@ fn sanitize_load_error(config_path: &std::path::Path, err: DengjenGrpcError) -> 
         }
         other => other,
     }
-}
-
-fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    dengjen_tts::load_voice_with(config_path, |model_type, path| match model_type {
-        dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-        dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-        dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-        other => Err(DengjenError::InvalidConfiguration(format!(
-            "unsupported model type `{other}`"
-        ))),
-    })
 }
 
 fn narrow_prosody_value(name: &str, value: u32) -> Result<u8, String> {

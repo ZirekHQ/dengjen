@@ -75,6 +75,9 @@ xref:streaming.adoc[Streaming synthesis and the gRPC frontend] for detail.
 |`dengjen-tts-piper`, `dengjen-tts-kokoro`, `dengjen-tts-melotts`
 |Model backends: loading and inference for each model family, using `onnxruntime` via `ort`
 
+|`dengjen-voice-loader`
+|Loads a voice with the model backend its config names, with one Cargo feature per backend
+
 |`dengjen-tts`
 |Wraps a model backend and adds synthesized speech post-processing, including changing prosody. Also provides different modes of parallelism.
 

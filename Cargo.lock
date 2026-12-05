@@ -903,6 +903,7 @@ dependencies = [
  "dengjen-tts",
  "dengjen-tts-core",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "dengjen-voices",
  "ort",
  "serde_json",
@@ -919,6 +920,7 @@ dependencies = [
  "dengjen-tts",
  "dengjen-tts-core",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "dengjen-voices",
  "dirs",
  "ort",
@@ -986,6 +988,7 @@ dependencies = [
  "dengjen-tts-kokoro",
  "dengjen-tts-melotts",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "dengjen-voices",
  "dirs",
  "log",
@@ -1019,6 +1022,7 @@ dependencies = [
  "dengjen-tts-kokoro",
  "dengjen-tts-melotts",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "dengjen-voices",
  "log",
  "ort",
@@ -1098,9 +1102,23 @@ dependencies = [
  "dengjen-tts-kokoro",
  "dengjen-tts-melotts",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "once_cell",
  "ort",
  "pyo3",
+ "workspace-hack",
+]
+
+[[package]]
+name = "dengjen-voice-loader"
+version = "4.0.3"
+dependencies = [
+ "dengjen-tts",
+ "dengjen-tts-core",
+ "dengjen-tts-kokoro",
+ "dengjen-tts-melotts",
+ "dengjen-tts-piper",
+ "tempfile",
  "workspace-hack",
 ]
 
@@ -1995,6 +2013,7 @@ dependencies = [
  "dengjen-tts-kokoro",
  "dengjen-tts-melotts",
  "dengjen-tts-piper",
+ "dengjen-voice-loader",
  "ffi-support",
  "libc",
  "ort",

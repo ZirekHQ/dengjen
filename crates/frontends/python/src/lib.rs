@@ -17,6 +17,7 @@ use dengjen_tts::{
 use dengjen_tts_core::{
     Audio, AudioInfo, CancellationToken, DengjenError, DengjenModel, DengjenResult, SynthesisConfig,
 };
+use dengjen_voice_loader::load_voice;
 #[cfg(feature = "tashkeel")]
 use once_cell::sync::Lazy;
 use pyo3::create_exception;
@@ -413,17 +414,6 @@ mod value_type_tests {
         assert_eq!(scales.noise_scale, 0.5);
         assert_eq!(scales.noise_w, 0.7);
     }
-}
-
-fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    dengjen_tts::load_voice_with(config_path, |model_type, path| match model_type {
-        dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-        dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-        dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-        other => Err(DengjenError::InvalidConfiguration(format!(
-            "unsupported model type `{other}`"
-        ))),
-    })
 }
 
 #[pyclass(weakref, module = "pydengjen")]

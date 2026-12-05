@@ -4,6 +4,7 @@ use dengjen_tts::{
 };
 #[cfg(test)]
 use dengjen_tts_piper::PiperSynthesisConfig;
+use dengjen_voice_loader::load_voice;
 use dengjen_voices::{PIPER_MODEL_TYPE, VOICES_DIR_ENV};
 use serde::Deserialize;
 use std::fs::File;
@@ -727,22 +728,6 @@ fn init_ort_environment() -> anyhow::Result<()> {
         .build()?;
     dengjen_tts_core::install_environment(environment)?;
     Ok(())
-}
-
-fn load_voice(
-    config_path: &std::path::Path,
-) -> anyhow::Result<std::sync::Arc<dyn dengjen_tts::DengjenModel + Send + Sync>> {
-    Ok(dengjen_tts::load_voice_with(
-        config_path,
-        |model_type, path| match model_type {
-            dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-            dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-            dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-            other => Err(dengjen_tts::DengjenError::InvalidConfiguration(format!(
-                "unsupported model type `{other}`"
-            ))),
-        },
-    )?)
 }
 
 pub fn run(mut args: SpeakArgs) -> anyhow::Result<()> {

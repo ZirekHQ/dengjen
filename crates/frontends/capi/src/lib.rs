@@ -10,6 +10,7 @@ use dengjen_tts::{
 use dengjen_tts_core::{
     panic_message, AudioSamples, CancellationToken, DengjenError, DengjenModel, DengjenResult,
 };
+use dengjen_voice_loader::load_voice;
 use ffi_support::{call_with_result, define_string_destructor, ErrorCode, ExternError, FfiStr};
 use std::ops::Deref;
 use std::os::raw::c_void;
@@ -993,17 +994,6 @@ fn set_ort_dylib_path(path: Option<String>) -> DengjenFFIResult<()> {
             error_codes::OPERATION_ERROR,
             "the onnxruntime path is already set",
         )
-    })
-}
-
-fn load_voice(config_path: &std::path::Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    dengjen_tts::load_voice_with(config_path, |model_type, path| match model_type {
-        dengjen_tts::ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-        dengjen_tts::ModelType::Kokoro => dengjen_tts_kokoro::from_config_path(path),
-        dengjen_tts::ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
-        other => Err(DengjenError::InvalidConfiguration(format!(
-            "unsupported model type `{other}`"
-        ))),
     })
 }
 

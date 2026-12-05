@@ -4,9 +4,8 @@
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use dengjen_tts::{
-    AudioOutputConfig, DengjenError, DengjenSpeechSynthesizer, ModelType, StreamMode,
-};
+use dengjen_tts::{AudioOutputConfig, DengjenSpeechSynthesizer, StreamMode};
+use dengjen_voice_loader::load_piper_voice;
 
 use crate::prosody::EngineProsody;
 use crate::speak::Synth;
@@ -65,13 +64,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn load(config_path: &Path) -> Result<Self, String> {
-        let model = dengjen_tts::load_voice_with(config_path, |kind, path| match kind {
-            ModelType::Piper => dengjen_tts_piper::from_config_path(path),
-            other => Err(DengjenError::InvalidConfiguration(format!(
-                "unsupported model type `{other}`"
-            ))),
-        })
-        .map_err(|error| error.to_string())?;
+        let model = load_piper_voice(config_path).map_err(|error| error.to_string())?;
         let info = model
             .audio_output_info()
             .map_err(|error| error.to_string())?;

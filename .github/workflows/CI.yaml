@@ -240,6 +240,8 @@ jobs:
         run: cargo test -p dengjen-tts-kokoro --features espeak
       - name: cargo test (dengjen-tts-kokoro, espeak feature disabled)
         run: cargo test -p dengjen-tts-kokoro --no-default-features
+      - name: cargo test (dengjen-voice-loader, piper backend only)
+        run: cargo test -p dengjen-voice-loader --no-default-features --features piper
 
   voices-cross-platform:
     runs-on: ${{ matrix.runner }}
