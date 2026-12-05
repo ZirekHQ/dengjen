@@ -43,10 +43,12 @@ apply uniformly regardless of mode.
 == The gRPC frontend
 
 `dengjen-tts-grpc` serves `DengjenGrpc` (`crates/frontends/grpc/proto/dengjen_grpc.proto`) over
-`tonic`. Start it with:
+`tonic`. It refuses to start without a bearer token in `DENGJEN_GRPC_AUTH_TOKEN`, which every call
+must send as `authorization: Bearer <token>`. Start it with:
 
 [source,sh]
 ----
+export DENGJEN_GRPC_AUTH_TOKEN="$(openssl rand -hex 32)"
 cargo run --release -p dengjen-tts-grpc
 ----
 
@@ -86,12 +88,15 @@ https://github.com/ZirekHQ/dengjen/issues/248[issue #248] for the underlying exp
 === Trying it with grpcurl
 
 With the server running, `grpcurl` can call it directly against the checked-in `.proto` (the
-server doesn't register gRPC reflection, so `-proto`/`-import-path` are required):
+server doesn't register gRPC reflection, so `-proto`/`-import-path` are required). Run it in the shell
+that exported `DENGJEN_GRPC_AUTH_TOKEN`: `-expand-headers` makes grpcurl read the token from the
+environment, so the token stays out of the process list:
 
 [source,sh]
 ----
 cd crates/frontends/grpc/proto
 grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+    -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{}' 127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetDengjenVersion
 ----
 
@@ -109,6 +114,7 @@ Calling any RPC that needs a loaded voice before one exists returns a clear `Not
 [source,sh]
 ----
 grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+    -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"voice_key": "missing"}' 127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetVoiceInfo
 ----
 
@@ -125,10 +131,12 @@ xref:usage.adoc[Usage] for where to get one), then follows the same shape:
 [source,sh]
 ----
 grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+    -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"path": "/path/to/en_US-lessac-medium.onnx.json"}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/LoadVoice
 
 grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+    -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"voice_key": "<voice_key from LoadVoice>", "text": "Hello world"}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/SynthesizeUtterance
 ----

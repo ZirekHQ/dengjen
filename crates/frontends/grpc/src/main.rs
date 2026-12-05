@@ -1016,8 +1016,8 @@ fn log_authentication_mode(authenticator: &Authenticator) {
         log::info!("Dengjen GRPC authentication: bearer token required on every call");
     } else {
         log::warn!(
-            "{} is not set: any local process can call this server. A future release will refuse to start without it.",
-            auth::AUTH_TOKEN_VAR
+            "{}=1 turns authentication off: any local process can call this server.",
+            auth::ALLOW_UNAUTHENTICATED_VAR
         );
     }
 }
@@ -1197,7 +1197,11 @@ mod authentication_tests {
     const TOKEN: &str = "test-token-value";
 
     async fn serve(token: Option<&'static str>) -> String {
-        let authenticator = Authenticator::from_lookup(|_| Ok(token.map(str::to_owned))).unwrap();
+        let authenticator = Authenticator::from_lookup(|name| match name {
+            auth::AUTH_TOKEN_VAR => Ok(token.map(str::to_owned)),
+            _ => Ok(Some("1".to_owned())),
+        })
+        .unwrap();
         let server = with_authentication(
             DengjenGrpcServer::new(DengjenGrpcService::new()),
             authenticator,
@@ -1241,7 +1245,7 @@ mod authentication_tests {
     }
 
     #[tokio::test]
-    async fn without_a_token_calls_pass_through_unchanged() {
+    async fn with_the_opt_out_and_no_token_calls_pass_through_unchanged() {
         let url = serve(None).await;
         assert_eq!(
             fetch_catalogue_code(url, None).await,
