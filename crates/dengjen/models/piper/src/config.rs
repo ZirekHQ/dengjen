@@ -106,11 +106,23 @@ pub(crate) fn load_model_config(
     Ok((model_config, synth_config))
 }
 
+/// Encodes a sentence as BOS, PAD, each matched phoneme id followed by PAD, then EOS.
 pub fn map_phonemes_to_ids(
     phoneme_id_map: &HashMap<String, Vec<i64>>,
     phonemes: &str,
     pad_id: i64,
     bos_id: i64,
+    eos_id: i64,
+) -> Vec<i64> {
+    encode_between(&[bos_id, pad_id], phoneme_id_map, phonemes, pad_id, eos_id)
+}
+
+/// Encodes `phonemes` after `prefix`: each matched id is followed by `pad_id`, then `eos_id`.
+pub(crate) fn encode_between(
+    prefix: &[i64],
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    phonemes: &str,
+    pad_id: i64,
     eos_id: i64,
 ) -> Vec<i64> {
     let mut longest_entry_by_first_char: HashMap<char, usize> = HashMap::new();
@@ -124,8 +136,8 @@ pub fn map_phonemes_to_ids(
     }
     let chars: Vec<char> = phonemes.chars().collect();
 
-    let mut phoneme_ids = Vec::with_capacity((chars.len() + 1) * 2);
-    phoneme_ids.push(bos_id);
+    let mut phoneme_ids = Vec::with_capacity(prefix.len() + chars.len() * 2 + 1);
+    phoneme_ids.extend_from_slice(prefix);
     let mut cursor = 0;
     while let Some(current) = chars.get(cursor) {
         let longest_entry = longest_entry_by_first_char
@@ -347,14 +359,14 @@ mod tests {
     fn map_phonemes_to_ids_wraps_with_bos_pad_and_eos() {
         let map = single_char_phoneme_map();
         let ids = map_phonemes_to_ids(&map, "ab", 3, 1, 2);
-        assert_eq!(ids, vec![1, 4, 3, 5, 3, 2]);
+        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
     }
 
     #[test]
     fn map_phonemes_to_ids_skips_unknown_chars() {
         let map = single_char_phoneme_map();
         let ids = map_phonemes_to_ids(&map, "azb", 3, 1, 2);
-        assert_eq!(ids, vec![1, 4, 3, 5, 3, 2]);
+        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
     }
 
     #[test]
@@ -362,7 +374,7 @@ mod tests {
         let mut map = single_char_phoneme_map();
         map.insert("z".to_string(), vec![]);
         let ids = map_phonemes_to_ids(&map, "azb", 3, 1, 2);
-        assert_eq!(ids, vec![1, 4, 3, 5, 3, 2]);
+        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
     }
 
     #[test]
@@ -371,7 +383,7 @@ mod tests {
         map.insert("aɪ".to_string(), vec![161]);
         map.insert("ɪ".to_string(), vec![99]);
         let ids = map_phonemes_to_ids(&map, "aɪ", 3, 1, 2);
-        assert_eq!(ids, vec![1, 161, 3, 2]);
+        assert_eq!(ids, vec![1, 3, 161, 3, 2]);
     }
 
     #[test]
@@ -383,7 +395,7 @@ mod tests {
         ]);
         let ids = map_phonemes_to_ids(&map, "ba", 0, 100, 200);
 
-        assert_eq!(ids, vec![100, 3, 0, 200]);
+        assert_eq!(ids, vec![100, 0, 3, 0, 200]);
     }
 
     #[test]
