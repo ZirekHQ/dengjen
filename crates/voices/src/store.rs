@@ -1,7 +1,7 @@
 use crate::catalogue::Voice;
 use crate::digest::sha256_hex;
 use crate::error::{io_at, VoiceError, VoiceResult};
-use crate::layout::{model_type_dir, voice_dir};
+use crate::layout::{installed_config_path, model_type_dir, voice_dir};
 use crate::validate::{file_name, validate_key};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -23,7 +23,7 @@ struct Sidecar {
     #[serde(default)]
     description: String,
     #[serde(default)]
-    files: Vec<String>,
+    files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -173,7 +173,7 @@ impl Store {
             name: voice.name.clone(),
             language: voice.language.code.clone(),
             description: String::new(),
-            files,
+            files: Some(files),
         };
         let bytes = serde_json::to_vec_pretty(&sidecar)
             .map_err(|_| VoiceError::Io(path.clone(), io::ErrorKind::InvalidData))?;
@@ -198,11 +198,13 @@ impl Store {
         serde_json::from_slice(&bytes).ok()
     }
 
-    // Sidecars written before the file list existed record no names, so they stay complete.
-    fn has_all_recorded_files(&self, key: &str, sidecar: &Sidecar) -> bool {
+    // A sidecar without a file list predates it, so the layout's config and model are required.
+    fn has_all_expected_files(&self, key: &str, sidecar: &Sidecar) -> bool {
+        let Some(files) = &sidecar.files else {
+            return installed_config_path(&self.root, &self.model_type, key).is_some();
+        };
         let dir = self.install_dir(key);
-        sidecar
-            .files
+        files
             .iter()
             .all(|name| file_name(name) == Ok(name.as_str()) && dir.join(name).is_file())
     }
@@ -210,7 +212,7 @@ impl Store {
     fn read_installed(&self, key: &str) -> Option<InstalledVoice> {
         let sidecar = self
             .read_sidecar(key)
-            .filter(|sidecar| self.has_all_recorded_files(key, sidecar))?;
+            .filter(|sidecar| self.has_all_expected_files(key, sidecar))?;
         Some(InstalledVoice {
             key: key.to_owned(),
             model_type: sidecar.model_type,
@@ -251,7 +253,7 @@ impl Store {
             .into_iter()
             .filter(|key| {
                 self.read_sidecar(key)
-                    .is_some_and(|sidecar| !self.has_all_recorded_files(key, &sidecar))
+                    .is_some_and(|sidecar| !self.has_all_expected_files(key, &sidecar))
             })
             .collect();
         keys.sort();
@@ -544,17 +546,38 @@ mod tests {
         assert_eq!(store.damaged(), Ok(vec!["ku".to_owned()]));
     }
 
+    fn install_without_file_list(store: &Store, key: &str, names: &[&str]) {
+        let install = store.install_dir(key);
+        fs::create_dir_all(&install).unwrap();
+        for name in names {
+            fs::write(install.join(name), "x").unwrap();
+        }
+        let old_format = r#"{"model_type":"piper","name":"berfin","language":"ku_TR"}"#;
+        fs::write(install.join("voice.json"), old_format).unwrap();
+    }
+
     #[test]
     fn a_sidecar_without_a_file_list_is_still_installed() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);
-        let install = store.install_dir("ku");
-        fs::create_dir_all(&install).unwrap();
-        let old_format = r#"{"model_type":"piper","name":"berfin","language":"ku_TR"}"#;
-        fs::write(install.join("voice.json"), old_format).unwrap();
+        install_without_file_list(&store, "ku", &["ku.onnx", "ku.onnx.json"]);
 
         assert_eq!(store.installed().unwrap().len(), 1);
         assert_eq!(store.damaged(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_voice_without_a_file_list_needs_its_model_and_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        install_without_file_list(&store, "no_model", &["no_model.onnx.json"]);
+        install_without_file_list(&store, "no_config", &["no_config.onnx"]);
+
+        assert_eq!(store.installed().unwrap(), Vec::new());
+        assert_eq!(
+            store.damaged(),
+            Ok(vec!["no_config".to_owned(), "no_model".to_owned()])
+        );
     }
 
     #[test]
