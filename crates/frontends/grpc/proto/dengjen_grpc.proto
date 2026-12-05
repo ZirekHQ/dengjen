@@ -189,6 +189,8 @@ message InstalledVoiceInfo {
 
 message InstalledVoiceList {
   repeated InstalledVoiceInfo voices = 1;
+  // Keys of voices that were installed but have lost a file; InstallVoice repairs them.
+  repeated string damaged = 2;
 }
 
 message InstallVoiceRequest {

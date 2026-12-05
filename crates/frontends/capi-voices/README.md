@@ -56,6 +56,9 @@ libdengjenVoicesClose(v);
   has been read does not stop the install.
 - The progress callback runs on the thread that called `libdengjenVoicesInstall`. Never call
   `libdengjenVoicesClose` while another call on the same handle is in flight.
+- `libdengjenVoicesInstalledJson` lists only voices whose files are all present.
+  `libdengjenVoicesDamagedJson` returns the keys of voices that have lost one; installing such a
+  voice again repairs it.
 - `libdengjenVoicesLoadCachedCatalogue` reads the catalogue cached by the last fetch for offline
   use. A failed fetch never falls back to the cache by itself.
 - Error codes are the `VOICES_ERR_*` constants in `libdengjen_voices.h`; `VOICES_ERR_BUSY` means

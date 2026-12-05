@@ -26,6 +26,8 @@ dengjen-app = { path = "../../crates/app" }
 dengjen-tts = { path = "../../crates/dengjen/synth" }
 dengjen-tts-core = { path = "../../crates/dengjen/core", features = ["ort-providers"] }
 dengjen-tts-piper = { path = "../../crates/dengjen/models/piper", default-features = false, features = ["kurmanji"] }
+dengjen-voice-loader = { path = "../../crates/dengjen/loader", default-features = false, features = ["piper"] }
+dengjen-voices = { path = "../../crates/voices" }
 dirs = "7"
 gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
 rodio = { version = "0.20", default-features = false }

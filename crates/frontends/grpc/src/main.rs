@@ -883,9 +883,11 @@ impl DengjenGrpc for DengjenGrpcService {
         &self,
         _request: Request<grpc::Empty>,
     ) -> Result<Response<grpc::InstalledVoiceList>, Status> {
-        let installed = voices::list_installed(self.voice_store()?).await?;
+        let store = self.voice_store()?;
+        let installed = voices::list_installed(Arc::clone(&store)).await?;
         Ok(Response::new(grpc::InstalledVoiceList {
             voices: installed.into_iter().map(installed_voice_info).collect(),
+            damaged: voices::list_damaged(store).await?,
         }))
     }
 
@@ -2859,5 +2861,19 @@ mod voice_manager_rpc_tests {
         service.remove_voice(remove_request()).await.unwrap();
         let after = service.list_installed_voices(empty()).await.unwrap();
         assert!(after.get_ref().voices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_voice_whose_model_was_deleted_is_listed_as_damaged() {
+        let (service, dir) = configured();
+        service.fetch_catalogue(empty()).await.unwrap();
+        let stream = service.install_voice(install_request()).await.unwrap();
+        let _: Vec<_> = stream.into_inner().collect().await;
+        std::fs::remove_file(dir.path().join("piper").join(KEY).join("a.onnx")).unwrap();
+
+        let listed = service.list_installed_voices(empty()).await.unwrap();
+
+        assert!(listed.get_ref().voices.is_empty());
+        assert_eq!(listed.get_ref().damaged, [KEY]);
     }
 }

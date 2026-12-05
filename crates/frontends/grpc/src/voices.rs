@@ -17,6 +17,7 @@ pub(crate) trait VoiceStore: Send + Sync {
     fn fetch_catalogue(&self) -> VoiceResult<usize>;
     fn list(&self, language: Option<&str>) -> VoiceResult<Vec<Voice>>;
     fn installed(&self) -> VoiceResult<Vec<InstalledVoice>>;
+    fn damaged(&self) -> VoiceResult<Vec<String>>;
     fn remove(&self, key: &str) -> VoiceResult<()>;
     fn install(
         &self,
@@ -37,6 +38,10 @@ impl<T: Transport> VoiceStore for VoiceManager<T> {
 
     fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
         VoiceManager::installed(self)
+    }
+
+    fn damaged(&self) -> VoiceResult<Vec<String>> {
+        VoiceManager::damaged(self)
     }
 
     fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -90,6 +95,10 @@ pub(crate) async fn list_installed(
     store: Arc<dyn VoiceStore>,
 ) -> Result<Vec<InstalledVoice>, Status> {
     blocking(store, |store| store.installed()).await
+}
+
+pub(crate) async fn list_damaged(store: Arc<dyn VoiceStore>) -> Result<Vec<String>, Status> {
+    blocking(store, |store| store.damaged()).await
 }
 
 pub(crate) async fn remove_voice(store: Arc<dyn VoiceStore>, key: String) -> Result<(), Status> {
@@ -409,6 +418,10 @@ pub(crate) mod tests {
         }
 
         fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
+            Err(VoiceError::NoCatalogue)
+        }
+
+        fn damaged(&self) -> VoiceResult<Vec<String>> {
             Err(VoiceError::NoCatalogue)
         }
 
