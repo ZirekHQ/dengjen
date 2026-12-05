@@ -27,10 +27,16 @@ const DENGJEN_ESPEAKNG_DATA_DIRECTORY: &str = "DENGJEN_ESPEAKNG_DATA_DIRECTORY";
 
 /// Prefix of the error message [`init_espeakng`] produces when eSpeak-ng's own
 /// initialization call fails. Callers that need to detect "eSpeak-ng data is
-/// unavailable" (e.g. to skip a test) should match on this constant instead of
-/// a copy-pasted string literal, so a wording change here keeps every caller's
-/// match in sync automatically instead of silently desynchronizing it.
+/// unavailable" match on this constant, not on a copy of the string.
 pub const ESPEAKNG_INIT_FAILURE_MARKER: &str = "Failed to initialize eSpeak-ng";
+
+/// Returns whether a test that failed with `message` may skip: eSpeak-ng failed to initialize
+/// and `DENGJEN_ESPEAKNG_DATA_DIRECTORY` is unset.
+#[doc(hidden)]
+pub fn test_may_skip_without_data(message: &str) -> bool {
+    message.contains(ESPEAKNG_INIT_FAILURE_MARKER)
+        && env::var_os(DENGJEN_ESPEAKNG_DATA_DIRECTORY).is_none()
+}
 
 #[derive(Debug, Clone)]
 pub struct ESpeakError(pub String);
