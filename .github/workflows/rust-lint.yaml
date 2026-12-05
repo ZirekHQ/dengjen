@@ -168,6 +168,35 @@ jobs:
         # `cargo hakari generate` after changing a dependency or feature flag.
         run: cargo hakari generate --diff
 
+  feature-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+        timeout-minutes: 15
+        with:
+          apt-packages: clang libclang-dev llvm-dev cmake protobuf-compiler
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: cargo-hack
+      - name: cargo hack check (each feature)
+        run: |
+          cargo hack --workspace --exclude dengjen-voice-loader --each-feature \
+            check --locked --all-targets
+      # The loader refuses to compile with no model backend, so that one combination is skipped.
+      - name: cargo hack check (voice loader, each feature)
+        run: |
+          cargo hack --package dengjen-voice-loader --each-feature --exclude-no-default-features \
+            check --locked --all-targets
+
   msrv:
     runs-on: ubuntu-latest
     timeout-minutes: 15
