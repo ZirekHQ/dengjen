@@ -2018,6 +2018,8 @@ dependencies = [
  "libc",
  "log",
  "ort",
+ "tracing",
+ "tracing-subscriber",
  "workspace-hack",
 ]
 
@@ -4551,6 +4553,7 @@ dependencies = [
  "syn 3.0.9",
  "tracing",
  "tracing-core",
+ "tracing-subscriber",
  "ureq 3.5.2",
 ]
 

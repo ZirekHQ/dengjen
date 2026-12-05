@@ -18,7 +18,7 @@ header = """
  */"""
 
 [export]
-include = ["SpeechSynthesisCallback"]
+include = ["SpeechSynthesisCallback", "DengjenLogCallback"]
 
 [parse]
 parse_deps = true

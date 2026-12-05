@@ -22,6 +22,16 @@
 
 #define DENGJEN_ABI_VERSION 1
 
+#define DENGJEN_LOG_ERROR 1
+
+#define DENGJEN_LOG_WARN 2
+
+#define DENGJEN_LOG_INFO 3
+
+#define DENGJEN_LOG_DEBUG 4
+
+#define DENGJEN_LOG_TRACE 5
+
 #define INVALID_SYNTHESIS_MODE 16
 
 #define FAILED_TO_LOAD_RESOURCE 17
@@ -102,6 +112,11 @@ typedef struct SynthesisParams {
   void *user_data;
 } SynthesisParams;
 
+typedef void (*DengjenLogCallback)(int32_t level,
+                                   const char *target,
+                                   const char *message,
+                                   void *user_data);
+
 typedef uint8_t (*SpeechSynthesisCallback)(struct SynthesisEvent, void*);
 
 #ifdef __cplusplus
@@ -157,6 +172,11 @@ uint8_t libdengjenSpeakToFile(struct DengjenVoice *voice_ptr,
                               FfiStr text_ptr,
                               const struct SynthesisParams *params_ptr,
                               FfiStr out_filename_ptr,
+                              struct ExternError *out_error);
+
+void libdengjenSetLogCallback(DengjenLogCallback callback,
+                              void *user_data,
+                              int32_t max_level,
                               struct ExternError *out_error);
 
 #ifdef __cplusplus

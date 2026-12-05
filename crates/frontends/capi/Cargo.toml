@@ -14,6 +14,10 @@ workspace = true
 name = "libdengjen"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[test]]
+name = "log_silent"
+harness = false
+
 [features]
 default = ["piper", "espeak", "kurmanji"]
 piper = []
@@ -37,6 +41,8 @@ dengjen-tts.workspace = true
 ffi-support = "0.4.4"
 libc = "0.2.150"
 log = "0.4.18"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 dengjen-tts-piper.workspace = true
 dengjen-tts-kokoro.workspace = true
 dengjen-tts-melotts.workspace = true
