@@ -169,7 +169,7 @@ impl InFlight {
             .name("dengjen_unload".to_string())
             .spawn(move || while in_flight.run_next_queued() {});
         if let Err(error) = spawned {
-            log::warn!("no thread for the requests queued behind an unload: {error}");
+            tracing::warn!("no thread for the requests queued behind an unload: {error}");
         }
     }
 

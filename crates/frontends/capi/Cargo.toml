@@ -40,7 +40,6 @@ dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts.workspace = true
 ffi-support = "0.4.4"
 libc = "0.2.150"
-log = "0.4.18"
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 dengjen-tts-piper.workspace = true

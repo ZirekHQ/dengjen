@@ -2016,7 +2016,6 @@ dependencies = [
  "dengjen-voice-loader",
  "ffi-support",
  "libc",
- "log",
  "ort",
  "tracing",
  "tracing-subscriber",

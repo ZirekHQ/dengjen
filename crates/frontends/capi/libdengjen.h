@@ -8,6 +8,13 @@
  *   including from its own callback.
  * - Callbacks must not unload voices in a cycle (A's unloads B while B's unloads A, or any
  *   longer chain): each unload waits for the next one to return.
+ * - The libdengjenSetLogCallback callback runs on any library thread, possibly concurrently.
+ *   target and message are valid only until it returns; callback and user_data must stay valid
+ *   until the process exits. It must not unwind or throw into the library, and must not call
+ *   libdengjen or wait for a thread that does.
+ * - libdengjenSetLogCallback succeeds once per process: the callback and max_level cannot be
+ *   changed or removed. Events raised on the callback's own thread while it runs are dropped.
+ *   One failure can produce several error events. Messages can contain file paths.
  */
 
 /* Generated with cbindgen:0.29.4 */
