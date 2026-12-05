@@ -241,6 +241,36 @@ fn list_installed_works_without_the_catalogue() {
 }
 
 #[test]
+fn a_voice_whose_model_was_deleted_is_listed_as_damaged() {
+    let base = serve_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let install = dengjen(tmp.path(), &base)
+        .args(["install", KEY])
+        .output()
+        .unwrap();
+    assert!(install.status.success());
+    std::fs::remove_file(
+        tmp.path()
+            .join("piper")
+            .join(KEY)
+            .join(format!("{KEY}.onnx")),
+    )
+    .unwrap();
+
+    let out = dengjen(tmp.path(), &base)
+        .args(["list", "--installed", "--json"])
+        .output()
+        .unwrap();
+
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[]");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        format!("{KEY}: damaged (files missing); run `voices install {KEY}` to repair it")
+    );
+}
+
+#[test]
 fn speak_finds_a_voice_installed_under_an_explicit_voices_dir() {
     let base = serve_fixture();
     let tmp = tempfile::tempdir().unwrap();
