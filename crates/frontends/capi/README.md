@@ -13,7 +13,7 @@ Exposes `extern "C"` functions such as `libdengjenLoadVoiceFromConfigPath`, `lib
 
 ## Unloading a voice
 
-`libdengjenUnloadDengjenVoice` stops running nonblocking synthesis and waits for its workers. It does not wait for blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`): do not unload a voice while one runs on it, including from its own callback.
+`libdengjenUnloadDengjenVoice` stops running nonblocking synthesis and waits for its workers. While waiting, it runs the voice's unstarted requests on a temporary thread, so a callback can unload another voice while every worker is busy. If that thread cannot be started, such an unload can still deadlock. Callbacks must not unload voices in a cycle (A's unloads B while B's unloads A, or any longer chain), as each waits for the next to return. It does not wait for blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`): do not unload a voice while one runs on it, including from its own callback.
 
 ## Support
 

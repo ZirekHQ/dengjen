@@ -74,7 +74,7 @@ pub(super) fn _synthesize(
     let report_user_data = UserDataPtr(params.user_data);
     let worker_guard = in_flight.enter();
     // A panic in synthesis is reported as an error event, so the request still ends with one.
-    delivery.run(move || {
+    let job = Box::new(move || {
         let _worker_guard = worker_guard;
         let voice_id = Arc::as_ptr(&_worker_guard.0) as usize;
         let previous_voice = ACTIVE_WORKER_VOICE.with(|id| id.replace(voice_id));
@@ -105,7 +105,8 @@ pub(super) fn _synthesize(
         }
         ACTIVE_WORKER_VOICE.with(|id| id.set(previous_voice));
         VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
-    })?;
+    });
+    in_flight.submit(delivery, job)?;
     Ok(())
 }
 
