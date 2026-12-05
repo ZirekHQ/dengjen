@@ -163,9 +163,12 @@ impl InFlight {
         }
         let in_flight = Arc::clone(self);
         // If no thread can be started, the requests stay queued for the delivery threads.
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("dengjen_unload".to_string())
             .spawn(move || while in_flight.run_next_queued() {});
+        if let Err(error) = spawned {
+            log::warn!("no thread for the requests queued behind an unload: {error}");
+        }
     }
 
     fn enter(self: &Arc<Self>) -> InFlightGuard {

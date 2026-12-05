@@ -2016,6 +2016,7 @@ dependencies = [
  "dengjen-voice-loader",
  "ffi-support",
  "libc",
+ "log",
  "ort",
  "workspace-hack",
 ]
