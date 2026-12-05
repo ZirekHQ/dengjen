@@ -444,6 +444,58 @@ fn unloading_another_voice_from_a_callback_still_drains_it() {
     unsafe { libdengjenUnloadDengjenVoice(owner) };
 }
 
+static QUEUED_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static QUEUED_VOICE_REQUESTS_ACCEPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn unload_a_voice_with_queued_requests(
+    event: SynthesisEvent,
+    user_data: *mut c_void,
+) -> u8 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !QUEUED_VOICE_REQUESTS_ACCEPTED.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if QUEUED_VOICE_REQUESTS_ACCEPTED.load(Ordering::SeqCst) {
+        let other = QUEUED_VOICE.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !other.is_null() {
+            // SAFETY: the flag says the test has finished using this live voice.
+            unsafe { libdengjenUnloadDengjenVoice(other) };
+        }
+    }
+    record_event(event, user_data)
+}
+
+#[test]
+fn unloading_from_a_callback_does_not_wait_for_a_free_delivery_thread() {
+    static OWNER_LOG: EventLog = EventLog::new();
+    static OTHER_LOG: EventLog = EventLog::new();
+    let one_free_thread = occupy_delivery_threads(1);
+    let owner = voice_with(Script::Speak);
+    let other = voice_with(Script::SlowStream);
+    QUEUED_VOICE.store(other, Ordering::SeqCst);
+
+    let mut owner_params = params(synth_mode::SYNTH_MODE_LAZY, 1, &OWNER_LOG);
+    owner_params.callback = Some(unload_a_voice_with_queued_requests);
+    assert!(speak(owner, owner_params).get_code().is_success());
+    for _ in 0..2 {
+        let queued = params(synth_mode::SYNTH_MODE_LAZY, 1, &OTHER_LOG);
+        assert!(speak(other, queued).get_code().is_success());
+    }
+    QUEUED_VOICE_REQUESTS_ACCEPTED.store(true, Ordering::SeqCst);
+
+    assert!(
+        OWNER_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1),
+        "the unload never returned"
+    );
+    assert_eq!(OTHER_LOG.count(synth_event::SYNTH_EVENT_FINISHED), 2);
+    assert_eq!(OTHER_LOG.count(synth_event::SYNTH_EVENT_SPEECH), 0);
+    assert_eq!(OTHER_LOG.count(synth_event::SYNTH_EVENT_ERROR), 0);
+    drop(one_free_thread);
+    // SAFETY: `owner` is live and not used again.
+    unsafe { libdengjenUnloadDengjenVoice(owner) };
+}
+
 static SELF_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
