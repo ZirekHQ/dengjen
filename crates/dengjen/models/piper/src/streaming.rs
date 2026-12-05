@@ -3,10 +3,7 @@ use crate::inference::{
     build_vits_inputs, create_inference_session, first_output, inference_error, reversed_mapping,
     session_init_error, snapshot_scales_and_speaker,
 };
-use crate::phonemize::{
-    create_hebrew_engine, create_pinyin_engine, create_tashkeel_engine, HebrewEngine, PinyinEngine,
-    TashkeelEngine,
-};
+use crate::phonemize::PhonemeEngines;
 use crate::synth_config::PiperSynthesisConfig;
 use crate::VitsModelCommons;
 use dengjen_tts_core::{
@@ -39,12 +36,7 @@ pub struct VitsStreamingModel {
     speaker_map: HashMap<i64, String>,
     encoder_model: Mutex<Session>,
     decoder_model: Arc<Mutex<Session>>,
-    #[cfg_attr(not(all(feature = "tashkeel", feature = "espeak")), allow(dead_code))]
-    tashkeel_engine: Option<TashkeelEngine>,
-    #[cfg_attr(not(feature = "hebrew"), allow(dead_code))]
-    hebrew_engine: Option<HebrewEngine>,
-    #[cfg_attr(not(feature = "pinyin"), allow(dead_code))]
-    pinyin_engine: Option<PinyinEngine>,
+    engines: PhonemeEngines,
 }
 
 impl VitsStreamingModel {
@@ -58,18 +50,14 @@ impl VitsStreamingModel {
         let encoder_model = create_inference_session(encoder_path).map_err(session_init_error)?;
         let decoder_model = create_inference_session(decoder_path).map_err(session_init_error)?;
         let speaker_map = reversed_mapping(&config.speaker_id_map);
-        let tashkeel_engine = create_tashkeel_engine(&config)?;
-        let hebrew_engine = create_hebrew_engine(&config, config_path)?;
-        let pinyin_engine = create_pinyin_engine(&config, config_path)?;
+        let engines = PhonemeEngines::load(&config, config_path)?;
         Ok(Self {
             synth_config: RwLock::new(synth_config),
             config,
             speaker_map,
             encoder_model: Mutex::new(encoder_model),
             decoder_model: Arc::new(Mutex::new(decoder_model)),
-            tashkeel_engine,
-            hebrew_engine,
-            pinyin_engine,
+            engines,
         })
     }
 
@@ -109,14 +97,8 @@ impl VitsModelCommons for VitsStreamingModel {
     fn get_speaker_map(&self) -> &HashMap<i64, String> {
         &self.speaker_map
     }
-    fn get_tashkeel_engine(&self) -> Option<&TashkeelEngine> {
-        self.tashkeel_engine.as_ref()
-    }
-    fn get_hebrew_engine(&self) -> Option<&HebrewEngine> {
-        self.hebrew_engine.as_ref()
-    }
-    fn get_pinyin_engine(&self) -> Option<&PinyinEngine> {
-        self.pinyin_engine.as_ref()
+    fn get_engines(&self) -> &PhonemeEngines {
+        &self.engines
     }
 }
 

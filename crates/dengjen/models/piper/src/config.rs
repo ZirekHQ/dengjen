@@ -26,14 +26,6 @@ pub struct InferenceConfig {
 #[derive(Clone, Deserialize, Default)]
 pub struct Language {
     pub(crate) code: String,
-    #[allow(dead_code)]
-    family: Option<String>,
-    #[allow(dead_code)]
-    region: Option<String>,
-    #[allow(dead_code)]
-    name_native: Option<String>,
-    #[allow(dead_code)]
-    name_english: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -61,12 +53,6 @@ pub struct ModelConfig {
     #[serde(default)]
     pub(crate) espeak: ESpeakConfig,
     pub(crate) inference: InferenceConfig,
-    #[allow(dead_code)]
-    #[serde(default)]
-    pub(crate) num_symbols: u32,
-    #[allow(dead_code)]
-    #[serde(default)]
-    pub(crate) phoneme_map: HashMap<i64, String>,
     pub(crate) phoneme_id_map: HashMap<String, Vec<i64>>,
     pub(crate) phoneme_type: Option<PhonemeType>,
     pub(crate) default_speaker_id: Option<i64>,
@@ -208,8 +194,23 @@ mod tests {
         assert_eq!(config.num_speakers, 0);
         assert!(config.speaker_id_map.is_empty());
         assert_eq!(config.espeak.voice, "");
-        assert_eq!(config.num_symbols, 0);
-        assert!(config.phoneme_map.is_empty());
+    }
+
+    #[test]
+    fn model_config_ignores_the_values_of_keys_it_does_not_read() {
+        let json = r#"{
+            "audio": {"sample_rate": 22050, "quality": null},
+            "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+            "phoneme_id_map": {"^": [1], "$": [2], "_": [3]},
+            "language": {"code": "en", "family": 1, "region": 2, "name_native": 3, "name_english": 4},
+            "num_symbols": "abc",
+            "phoneme_map": "abc"
+        }"#;
+        let config: ModelConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            config.language.map(|language| language.code),
+            Some("en".into())
+        );
     }
 
     #[test]
