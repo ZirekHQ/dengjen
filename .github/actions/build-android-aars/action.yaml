@@ -1,5 +1,10 @@
 name: Build the Android release AARs
 description: Builds the release JNI libraries and the core, tts and stt AARs, and stages them in aars/.
+inputs:
+  espeak-data-dir:
+    description: Directory holding a prebuilt espeak-ng-data to bundle; empty builds it from source.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -27,6 +32,9 @@ runs:
         set -euo pipefail
         bindings/android/scripts/fetch-ort.sh
         bindings/android/scripts/build-jni.sh release
+    - uses: ./.github/actions/bundle-espeak-data # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      with:
+        espeak-data-dir: ${{ inputs.espeak-data-dir }}
     - name: Assemble the AARs
       shell: bash
       working-directory: bindings/android

@@ -11,6 +11,9 @@ on:
       - ".github/bench-fixtures.json"
       - ".github/stt-fixtures.json"
       - ".github/stt-smoke-model.json"
+      - ".github/actions/build-android-aars/**"
+      - ".github/actions/bundle-espeak-data/**"
+      - "scripts/stage-espeak-data.sh"
       - ".github/workflows/android.yaml"
   workflow_dispatch:
 
@@ -45,7 +48,8 @@ jobs:
         run: |
           bindings/android/scripts/fetch-ort.sh
           bindings/android/scripts/build-jni.sh debug
-      - name: Download test voice and eSpeak data
+      - uses: ./.github/actions/bundle-espeak-data # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      - name: Download test voice
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -53,9 +57,6 @@ jobs:
           bash .github/scripts/fetch-manifest-fixtures.sh .github/bench-fixtures.json . piper-std
           mkdir -p bindings/android/voice
           cp crates/dengjen/synth/models/std/model.onnx crates/dengjen/synth/models/std/model.onnx.json bindings/android/voice/
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends espeak-ng-data
-          cp -r /usr/lib/x86_64-linux-gnu/espeak-ng-data bindings/android/voice/
       - name: Download the recognition clip
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,6 +99,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the Android scripts
+        run: |
+          set -euo pipefail
+          bindings/android/scripts/check-sizes-test.sh
+          bindings/android/scripts/package-espeak-data-test.sh
       - uses: ./.github/actions/build-android-aars # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       - name: Check the size budgets
         run: bindings/android/scripts/check-sizes.sh aars
+      - name: Run the host unit tests
+        working-directory: bindings/android
+        run: ./gradlew --console=plain testDebugUnitTest

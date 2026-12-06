@@ -41,7 +41,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: espeak-ng-data
+          path: espeak-artifact
+      - name: Unpack the eSpeak NG data this release publishes
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          (cd espeak-artifact && sha256sum -c SHA256SUMS-espeak-ng-data.txt)
+          mkdir -p "$RUNNER_TEMP/espeak-release"
+          tar -xzf "espeak-artifact/dengjen-espeak-ng-data-${TAG#v}.tar.gz" -C "$RUNNER_TEMP/espeak-release"
       - uses: ./.github/actions/build-android-aars # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+        with:
+          espeak-data-dir: ${{ runner.temp }}/espeak-release
       - name: Check the size budgets
         run: bindings/android/scripts/check-sizes.sh aars
       - name: Name the AARs after the version and checksum them

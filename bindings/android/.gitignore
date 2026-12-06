@@ -3,5 +3,6 @@ build/
 local.properties
 */src/main/jniLibs/
 */src/debug/jniLibs/
+tts/src/main/assets/
 voice/
 stt-model/

@@ -15,12 +15,16 @@ Prerequisites: JDK 17, Android SDK (platform 35), NDK r27c (the version CI pins)
 ```bash
 scripts/fetch-ort.sh        # ONNX Runtime from the pinned sherpa-onnx release
 scripts/build-jni.sh debug  # JNI library with the self-test hooks (use `release` for the AAR)
+../../scripts/stage-espeak-data.sh /tmp/espeak --release  # needs CMake and libclang
+scripts/package-espeak-data.sh /tmp/espeak                # into tts/src/main/assets
 ./gradlew :core:assembleRelease :tts:assembleRelease :stt:assembleRelease
 ```
 
+An AAR built without the packaging step has no eSpeak data, and `Voice.useBundledEspeakData` throws.
+
 F-Droid needs ONNX Runtime built from source: run `scripts/build-ort.sh` in place of `fetch-ort.sh`. It builds the version pinned in `ort-source.lock` for both ABIs with the NDK, plus a host `protoc` from ONNX Runtime's pinned protobuf source, and needs `ANDROID_HOME`, CMake 3.28 or newer and Python 3. The source comes from [intel/onnxruntime](https://github.com/intel/onnxruntime), because `microsoft/onnxruntime` is no longer on GitHub; check that a new pinned commit can be fetched from there before changing the lock file. Keep that version equal to the one inside the sherpa-onnx prebuilt, because the `stt` module's sherpa C API links core's `libonnxruntime.so`. Set `DENGJEN_ANDROID_STT=0` for `build-jni.sh` to build only the core and TTS libraries, because the STT module links a prebuilt sherpa-onnx library. The `Android ONNX Runtime from source` workflow runs it weekly and when the script changes.
 
-Instrumented tests need an emulator or device and a Piper voice plus eSpeak data pushed to `/data/local/tmp/dengjen-voice` (`model.onnx`, `model.onnx.json`, `espeak-ng-data/`; the CI job shows where each comes from):
+Instrumented tests need an emulator or device, the packaged eSpeak data and a Piper voice pushed to `/data/local/tmp/dengjen-voice` (`model.onnx`, `model.onnx.json`; the CI job shows where each comes from):
 
 ```bash
 adb push voice/. /data/local/tmp/dengjen-voice/
@@ -31,8 +35,10 @@ STT instrumented tests need the recognition model (`model.int8.onnx`, `tokens.tx
 
 ## Usage
 
+The `tts` AAR bundles the eSpeak NG data. `Voice.useBundledEspeakData` unpacks it into the app's no-backup files directory on the first call after an install or upgrade; call it from a worker thread. To use your own copy instead, call `Voice.setEspeakDataDirectory` with the directory that holds `espeak-ng-data`.
+
 ```java
-Voice.setEspeakDataDirectory(dirContainingEspeakNgData);
+Voice.useBundledEspeakData(context);
 try (Voice voice = Voice.load("/path/to/model.onnx.json")) {
   SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
   voice.speak("Hello.", params, event -> {

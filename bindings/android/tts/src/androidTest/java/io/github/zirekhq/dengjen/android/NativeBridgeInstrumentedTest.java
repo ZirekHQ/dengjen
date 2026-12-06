@@ -6,6 +6,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.BeforeClass;
@@ -15,13 +16,12 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class NativeBridgeInstrumentedTest {
   private static final File VOICE = new File("/data/local/tmp/dengjen-voice/model.onnx.json");
-  private static final String ESPEAK_DATA = "/data/local/tmp/dengjen-voice";
   private static final SynthesisParams LAZY =
       new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
 
   @BeforeClass
   public static void configureEspeak() {
-    Voice.setEspeakDataDirectory(ESPEAK_DATA);
+    Voice.useBundledEspeakData(InstrumentationRegistry.getInstrumentation().getTargetContext());
   }
 
   @Test

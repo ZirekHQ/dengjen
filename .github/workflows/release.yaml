@@ -264,8 +264,8 @@ jobs:
 
   android:
     name: Android AARs
-    needs: tag-and-release
-    if: "!cancelled() && needs.tag-and-release.result == 'success'"
+    needs: [tag-and-release, espeak-data]
+    if: "!cancelled() && needs.tag-and-release.result == 'success' && needs.espeak-data.result == 'success'"
     permissions:
       contents: read
     uses: ./.github/workflows/publish-android.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
