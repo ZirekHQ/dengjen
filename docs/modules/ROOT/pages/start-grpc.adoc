@@ -18,6 +18,7 @@ add-on uses it this way.
 NOTE: `grpc-release-v2.1.1` predates `DENGJEN_GRPC_VOICE_ROOTS`, `DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS`
 and `DENGJEN_GRPC_MAX_VOICE_BYTES`. A server built before they were added ignores them without an error,
 so use a release or a source build that includes them before relying on them to confine or limit the server.
+It also predates the `InstallVoice` and `Recognize` RPCs, so the speech recognition steps below need a later release or a source build.
 
 == Install
 

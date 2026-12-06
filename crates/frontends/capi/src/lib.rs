@@ -651,8 +651,10 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
 ///
 /// In both cases nonblocking syntheses on the voice can still call back, so keep each one's
 /// `user_data` alive until its last event: FINISHED, an error event, or the event for which the
-/// callback returns non-zero. A callback that unloads its own voice receives no FINISHED. No
-/// callback fires after that callback returns, so its `user_data` is safe to release then.
+/// callback returns non-zero. A callback that unloads its own voice receives no FINISHED. This
+/// request fires no further callback after that callback returns, so its `user_data` is safe to
+/// release then. A `user_data` shared with other requests must stay alive until each of them has
+/// ended.
 ///
 /// Blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`) are
 /// not waited for. Do not unload a voice while one runs on it, including from its own callback.
