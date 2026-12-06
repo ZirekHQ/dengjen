@@ -26,6 +26,7 @@ extern "C" fn record(
         message.to_string_lossy().into_owned(),
     ));
     tracing::error!("from the callback");
+    tracing::error!("from the callback again");
 }
 
 fn register(callback: DengjenLogCallback, max_level: i32) -> i32 {

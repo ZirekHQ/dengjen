@@ -27,7 +27,7 @@ void libdengjenSetLogCallback(DengjenLogCallback callback, void *user_data,
                               int32_t max_level, struct ExternError *out_error);
 ```
 
-Levels run from `DENGJEN_LOG_ERROR` (1) through `DENGJEN_LOG_WARN`, `DENGJEN_LOG_INFO` and `DENGJEN_LOG_DEBUG` to `DENGJEN_LOG_TRACE` (5). The callback receives events at `max_level` or more severe. `target` names the source of the event; `message` is its text and fields, followed by the spans enclosing it.
+Levels run from `DENGJEN_LOG_ERROR` (1) through `DENGJEN_LOG_WARN`, `DENGJEN_LOG_INFO` and `DENGJEN_LOG_DEBUG` to `DENGJEN_LOG_TRACE` (5). The callback receives `tracing` events at `max_level` or more severe. Records that dependencies write through the `log` crate do not reach it; a panic caught at the C API boundary is one, so read it from `out_error`. `target` names the source of the event; `message` is its text and fields, followed by the spans enclosing it.
 
 Registration succeeds once per process: you cannot change or remove the callback or `max_level`. It fails with `NULL_POINTER` for a null `callback`, `INVALID_CONFIGURATION` for an unknown `max_level`, and `OPERATION_ERROR` if a callback or another Rust `tracing` subscriber is already installed. A failed call does not use up the registration.
 

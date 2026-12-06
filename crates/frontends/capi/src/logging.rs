@@ -55,7 +55,12 @@ struct Reentry;
 
 impl Reentry {
     fn enter() -> Option<Self> {
-        (!IN_CALLBACK.replace(true)).then_some(Reentry)
+        // Never build the guard when refusing entry: dropping it clears the flag.
+        if IN_CALLBACK.replace(true) {
+            None
+        } else {
+            Some(Reentry)
+        }
     }
 }
 
@@ -227,9 +232,10 @@ fn register(
     })
 }
 
-/// Sends the library's log events at `max_level` (a `DENGJEN_LOG_*` value) or more severe to
+/// Sends the library's `tracing` events at `max_level` (a `DENGJEN_LOG_*` value) or more severe to
 /// `callback`. `target` names the source of the event; `message` is its text and fields, followed
-/// by the spans enclosing it. Without a callback the library writes no log output.
+/// by the spans enclosing it. Records that dependencies write through the `log` crate are not sent.
+/// Without a callback the library writes no log output.
 ///
 /// Succeeds once per process: the callback and `max_level` cannot be changed or removed. Fails with
 /// `NULL_POINTER` for a null `callback`, `INVALID_CONFIGURATION` for an unknown `max_level`, and

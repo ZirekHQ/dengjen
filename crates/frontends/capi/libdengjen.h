@@ -15,6 +15,8 @@
  * - libdengjenSetLogCallback succeeds once per process: the callback and max_level cannot be
  *   changed or removed. Events raised on the callback's own thread while it runs are dropped.
  *   One failure can produce several error events. Messages can contain file paths.
+ * - Records that dependencies write through the Rust log crate do not reach the callback; a panic
+ *   caught at the library boundary is one, so read it from out_error.
  */
 
 /* Generated with cbindgen:0.29.4 */
