@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 /// Each entry pairs a callback's voice with the voice its unload waits for.
 static WAITS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
-/// The identity of a thread that runs no voice's callback.
+/// The waiter id for a thread outside every voice callback. Such a wait never closes a cycle.
 const NO_VOICE: usize = 0;
 
 /// A registered wait, removed on drop.

@@ -640,8 +640,8 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
 }
 
 /// Stops running nonblocking synthesis, waits for its workers to finish, then frees the voice.
-/// A callback can unload another voice while every worker is busy, unless a temporary thread
-/// cannot be started.
+/// A callback can unload another voice while every worker is busy. If the temporary thread this
+/// needs cannot be started, the unload can deadlock.
 /// No nonblocking worker fires a callback after this returns, so its `user_data` may be released
 /// immediately afterwards, with two exceptions that free the voice without waiting:
 /// - A call from inside a nonblocking callback of the same voice. The synthesis running that
