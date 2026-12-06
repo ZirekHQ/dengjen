@@ -5,7 +5,8 @@ name: Publish ONNX Runtime
 # sherpa-onnx's shared-library tarballs, so TTS and STT run the same build.
 # Run it again only to move to another ONNX Runtime version: first add that
 # release's tarball hashes to .github/sherpa-onnx-tarballs.sha256, then update
-# the pinned .properties files with the digests the job prints.
+# the pinned .properties files (dengjen.onnxruntime and dengjen.stt.onnxruntime)
+# with the digests the job prints.
 
 on:
   workflow_dispatch:
