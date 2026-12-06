@@ -24,10 +24,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run zizmor
+      - name: Upload findings to code scanning
+        # Fork and Dependabot PRs get a read-only token, which the SARIF upload rejects.
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+
+      - name: Fail on findings
+        # zizmor exits 0 on findings in SARIF mode, so only this step gates them.
+        if: ${{ !cancelled() }}
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
-          # Fork PRs -- and same-repo Dependabot PRs, which GitHub also caps to a
-          # read-only token -- would fail the default SARIF upload, which needs
-          # security-events: write.
-          advanced-security: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
+          advanced-security: false

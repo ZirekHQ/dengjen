@@ -114,16 +114,53 @@ pub fn map_phonemes_to_ids(
     bos_id: i64,
     eos_id: i64,
 ) -> Vec<i64> {
-    encode_between(&[bos_id, pad_id], phoneme_id_map, phonemes, pad_id, eos_id)
+    encode_between(
+        &[bos_id, pad_id],
+        phoneme_id_map,
+        phonemes,
+        pad_id,
+        eos_id,
+        |_| true,
+    )
 }
 
-/// Encodes `phonemes` after `prefix`: each matched id is followed by `pad_id`, then `eos_id`.
+/// Whether upstream Piper pads after a pinyin symbol: tones and pauses only, never initials or
+/// finals.
+pub(crate) fn ends_pinyin_group(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "1" | "2"
+            | "3"
+            | "4"
+            | "5"
+            | "。"
+            | "."
+            | "？"
+            | "?"
+            | "！"
+            | "!"
+            | "—"
+            | "…"
+            | "、"
+            | "，"
+            | ","
+            | "："
+            | ":"
+            | "；"
+            | ";"
+            | " "
+    )
+}
+
+/// Encodes `phonemes` after `prefix`, then `eos_id`. A matched id is followed by `pad_id` when
+/// `pads_after` accepts the matched symbol.
 pub(crate) fn encode_between(
     prefix: &[i64],
     phoneme_id_map: &HashMap<String, Vec<i64>>,
     phonemes: &str,
     pad_id: i64,
     eos_id: i64,
+    pads_after: fn(&str) -> bool,
 ) -> Vec<i64> {
     let mut longest_entry_by_first_char: HashMap<char, usize> = HashMap::new();
     for entry in phoneme_id_map.keys() {
@@ -150,12 +187,14 @@ pub(crate) fn encode_between(
             let candidate: String = chars.iter().skip(cursor).take(width).collect();
             phoneme_id_map
                 .get(&candidate)
-                .and_then(|entry| entry.first().map(|&id| (width, id)))
+                .and_then(|entry| entry.first().map(|&id| (width, id, pads_after(&candidate))))
         });
         match matched {
-            Some((width, id)) => {
+            Some((width, id, padded)) => {
                 phoneme_ids.push(id);
-                phoneme_ids.push(pad_id);
+                if padded {
+                    phoneme_ids.push(pad_id);
+                }
                 cursor += width;
             }
             None => cursor += 1,

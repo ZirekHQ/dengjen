@@ -19,7 +19,7 @@ mod phonemize;
 mod streaming;
 pub mod synth_config;
 
-use config::{encode_between, load_model_config, resolve_default_speaker_id};
+use config::{encode_between, ends_pinyin_group, load_model_config, resolve_default_speaker_id};
 pub use config::{
     map_phonemes_to_ids, AudioConfig, ESpeakConfig, InferenceConfig, Language, ModelConfig,
     PhonemeType,
@@ -138,12 +138,20 @@ trait VitsModelCommons {
         eos_id: i64,
     ) -> Vec<i64> {
         let config = self.get_config();
-        // Upstream Piper's pinyin layout has no PAD after BOS.
-        let prefix: &[i64] = match config.effective_phoneme_type() {
-            PhonemeType::Pinyin => &[bos_id],
-            _ => &[bos_id, pad_id],
+        // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
+        let (prefix, pads_after): (&[i64], fn(&str) -> bool) = match config.effective_phoneme_type()
+        {
+            PhonemeType::Pinyin => (&[bos_id], ends_pinyin_group),
+            _ => (&[bos_id, pad_id], |_| true),
         };
-        encode_between(prefix, &config.phoneme_id_map, phonemes, pad_id, eos_id)
+        encode_between(
+            prefix,
+            &config.phoneme_id_map,
+            phonemes,
+            pad_id,
+            eos_id,
+            pads_after,
+        )
     }
     #[cfg(feature = "espeak")]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
@@ -296,8 +304,30 @@ mod tests {
     }
 
     #[test]
+    fn pinyin_input_ids_pad_only_after_tones_and_pauses() {
+        let config = ModelConfig {
+            phoneme_type: Some(PhonemeType::Pinyin),
+            phoneme_id_map: ["n", "i", "3", "\u{FF0C}", " "]
+                .iter()
+                .zip(4..)
+                .map(|(key, id)| (key.to_string(), vec![id]))
+                .collect(),
+            ..Default::default()
+        };
+        let commons = TestVitsCommons {
+            synth_config: RwLock::new(PiperSynthesisConfig::default()),
+            config,
+            speaker_map: HashMap::new(),
+        };
+        assert_eq!(
+            commons.phonemes_to_input_ids("ni3\u{FF0C} ni3", 3, 1, 2),
+            vec![1, 4, 5, 6, 3, 7, 3, 8, 3, 4, 5, 6, 3, 2]
+        );
+    }
+
+    #[test]
     fn input_ids_have_no_pad_after_bos_for_pinyin() {
-        assert_eq!(input_ids_for(PhonemeType::Pinyin), vec![1, 4, 3, 2]);
+        assert_eq!(input_ids_for(PhonemeType::Pinyin), vec![1, 4, 2]);
     }
 
     #[test]

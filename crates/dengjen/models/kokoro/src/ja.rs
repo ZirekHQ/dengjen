@@ -5,6 +5,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 pub(crate) const JAPANESE_DICT_ENV: &str = "DENGJEN_JA_DICT_DIR";
+const UNUSABLE_DICTIONARY: &str = "the dictionary is corrupt or from another jpreprocess version";
 
 const PUNCT_STARTS: &str = "(“";
 const PUNCT_STOPS: &str = "!),.:;?”";
@@ -186,7 +187,15 @@ fn load_engine(dir: &Path) -> Result<JPreprocess<jpreprocess::DefaultTokenizer>,
         .load()
         .map_err(|e| e.to_string())?;
     let engine = JPreprocess::with_dictionaries(dictionary, None);
-    engine.text_to_njd("日本").map_err(|e| e.to_string())?;
+    let probe = engine.text_to_njd("日本").map_err(|e| e.to_string())?;
+    // jpreprocess loads an unreadable word list without an error and then pronounces nothing.
+    if probe
+        .nodes
+        .iter()
+        .all(|node| node.get_pron().mora_size() == 0)
+    {
+        return Err(UNUSABLE_DICTIONARY.to_string());
+    }
     Ok(engine)
 }
 
@@ -196,9 +205,7 @@ impl JapaneseG2p {
             .map(PathBuf::from)
             .ok_or_else(|| DengjenError::FailedToLoadResource(unset_dictionary_message()))?;
         let engine = std::panic::catch_unwind(|| load_engine(&dir))
-            .unwrap_or_else(|_| {
-                Err("the dictionary is corrupt or from another jpreprocess version".to_string())
-            })
+            .unwrap_or_else(|_| Err(UNUSABLE_DICTIONARY.to_string()))
             .map_err(|cause| dictionary_error(&dir, cause))?;
         Ok(Self {
             engine: AssertUnwindSafe(engine),

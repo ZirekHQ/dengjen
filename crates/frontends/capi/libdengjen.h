@@ -6,8 +6,9 @@
  * - libdengjenUnloadDengjenVoice does not wait for blocking calls (libdengjenSpeak with
  *   nonblocking == 0, and libdengjenSpeakToFile). Do not unload a voice while one runs on it,
  *   including from its own callback.
- * - Callbacks must not unload voices in a cycle (A's unloads B while B's unloads A, or any
- *   longer chain): each unload waits for the next one to return.
+ * - When callbacks unload voices in a cycle (A's unloads B while B's unloads A, or any longer
+ *   chain), the unload that closes it does not wait. Keep the user_data of each nonblocking
+ *   synthesis on that voice alive until its last event.
  * - The libdengjenSetLogCallback callback runs on any library thread, possibly concurrently.
  *   target and message are valid only until it returns; callback and user_data must stay valid
  *   until the process exits. It must not unwind or throw into the library, and must not call

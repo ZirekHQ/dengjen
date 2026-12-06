@@ -2,7 +2,9 @@
 
 Offline Kurmanji speech recognition on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), using omnilingual CTC models.
 
-`catalogue` lists the downloadable models with their archive URL and the SHA-256 of `model.int8.onnx` and `tokens.txt`. `DEFAULT_MODEL` is the 300M int8 model; the 1B int8 model is the higher-accuracy option. Verify a downloaded model before loading it, because a corrupt model file aborts the process:
+The default `engine` feature provides `Recognizer` and links sherpa-onnx. With `default-features = false` the crate keeps the catalogue and verification only. `dengjen-voices` installs these models.
+
+`catalogue` lists the downloadable models with their archive URL, size and SHA-256, and the SHA-256 of `model.int8.onnx` and `tokens.txt`. `DEFAULT_MODEL` is the 300M int8 model; the 1B int8 model is the higher-accuracy option. Verify a downloaded model before loading it, because a corrupt model file aborts the process:
 
 ```rust
 use dengjen_stt::{catalogue, verify_model, verify_tokens, Recognizer, RecognizerConfig};

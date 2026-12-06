@@ -60,6 +60,10 @@ try (Recognizer recognizer = Recognizer.load(modelDir, modelSha256, 2)) {
 }
 ```
 
+The natives jar has no ONNX Runtime. The binding downloads the file it pins on the first use (the
+same file text to speech downloads) and keeps it in the cache; offline hosts set
+`-Ddengjen.stt.onnxruntime.path` (see [Choosing an ONNX Runtime](#choosing-an-onnx-runtime)).
+
 `samples` are mono floats in [-1, 1]. Failures throw `SttException` with an `SttErrorCode`. Set
 `-Ddengjen.stt.native.dir=<dir>` to load a directory you built yourself instead of the classpath
 jar. On Windows, `onnxruntime.dll` must be the only ONNX Runtime loaded in the JVM, so combine
@@ -81,8 +85,8 @@ speech and `dengjen.stt.onnxruntime` for speech recognition:
 Downloads land in `<cache>/onnxruntime/<sha256>/<file name>`. A partial or mismatched download is
 never used, and a later run reuses the verified file without going online. Pointing at your own
 build (a GPU one, or a newer patch release) is at your own risk: it has to be a version the native
-library supports. For speech recognition the file replaces the copy in the natives jar under that
-copy's name, and `-Ddengjen.stt.native.dir` ignores these settings because it names a complete
+library supports. For speech recognition the file is stored under the name sherpa-onnx links
+against, and `-Ddengjen.stt.native.dir` ignores these settings because it names a complete
 directory.
 
 ## Callback safety

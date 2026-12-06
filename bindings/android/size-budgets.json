@@ -9,8 +9,9 @@
     }
   },
   "tts": {
-    "aar": 13800000,
+    "aar": 29000000,
     "entries": {
+      "assets/dengjen/espeak-ng-data.zip": 15600000,
       "jni/arm64-v8a/libdengjen_tts_jni.so": 10100000,
       "jni/x86_64/libdengjen_tts_jni.so": 10600000
     }

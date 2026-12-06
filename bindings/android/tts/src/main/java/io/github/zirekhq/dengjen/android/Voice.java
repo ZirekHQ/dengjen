@@ -1,7 +1,14 @@
 package io.github.zirekhq.dengjen.android;
 
+import android.content.Context;
+import android.content.res.AssetManager;
 import android.system.ErrnoException;
 import android.system.Os;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 public final class Voice implements AutoCloseable {
   private static final int OPERATION_ERROR = 19;
   private static boolean initialized;
@@ -21,6 +28,31 @@ public final class Voice implements AutoCloseable {
       Os.setenv("DENGJEN_ESPEAKNG_DATA_DIRECTORY", parentOfEspeakNgData, true);
     } catch (ErrnoException e) {
       throw new DengjenException(OPERATION_ERROR, e.getMessage());
+    }
+  }
+
+  /**
+   * Unpacks the eSpeak NG data bundled in this AAR into the app's no-backup files directory and
+   * points the engine at it. The first call after an install or upgrade writes the data, so call it
+   * from a worker thread, before the first load or synthesis in the process.
+   */
+  public static void useBundledEspeakData(Context context) {
+    try {
+      setEspeakDataDirectory(unpackEspeakData(context).getPath());
+    } catch (IOException e) {
+      throw new DengjenException(OPERATION_ERROR, "eSpeak NG data: " + e.getMessage());
+    }
+  }
+
+  private static File unpackEspeakData(Context context) throws IOException {
+    AssetManager assets = context.getAssets();
+    File root = new File(context.getNoBackupFilesDir(), "dengjen");
+    try (BufferedReader digest =
+        new BufferedReader(
+            new InputStreamReader(
+                assets.open("dengjen/espeak-ng-data.sha256"), StandardCharsets.US_ASCII))) {
+      return EspeakData.install(
+          () -> assets.open("dengjen/espeak-ng-data.zip"), digest.readLine(), root);
     }
   }
 

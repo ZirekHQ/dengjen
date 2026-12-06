@@ -22,6 +22,15 @@ let kurmanji = manager.list(Some("ku"))?;
 manager.install("ku_TR-berfin_renas-medium", &mut |p| eprintln!("{}/{}", p.done, p.total), &|| false)?;
 ```
 
+## Speech recognition models
+
+With `model_type: STT_MODEL_TYPE` (`"stt"`) the manager serves the built-in `dengjen-stt` catalogue:
+`catalogue_url` is unused, and an empty `files_base_url` means `STT_FILES_BASE_URL`. `install`
+downloads and verifies one `.tar.bz2`, unpacks `model.int8.onnx` and `tokens.txt`, checks their
+SHA-256 and removes the archive. `<voices_dir>/stt/<key>/` is the directory `Recognizer::new` loads.
+Progress and `Voice::total_bytes` count the archive until the model is installed; unpacking reports
+no progress but honours cancellation.
+
 Layout under `voices_dir`: `<model_type>/<key>/` holds installed voices with a `voice.json` sidecar.
 Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each namespaced by model type
 (`.staging/<model_type>/<key>`), so model types can share one `voices_dir`; the catalogue cache in

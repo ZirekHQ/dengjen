@@ -34,6 +34,7 @@ ndarray = "0.17"
 serde = { version = "1.0.160", features = ["derive"] }
 serde_json = "1.0.89"
 tracing = { workspace = true }
+unicode-normalization = "0.1"
 workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
 
 [dependencies.dengjen-tashkeel]

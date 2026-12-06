@@ -91,9 +91,10 @@ final class SttNativeLoader {
   }
 
   /**
-   * Extracts the jar's natives for {@code classifier}. With {@code runtime}, that ONNX Runtime file
-   * takes the place of the one in the jar, under the jar's file name (which sherpa-onnx links
-   * against), or under its own name when the jar carries none.
+   * Extracts the jar's natives for {@code classifier}. The ONNX Runtime file {@code runtime} is
+   * stored under the name sherpa-onnx links against: that of the jar's own copy, else the one in
+   * the jar's {@code RUNTIME_NAME} entry, else its own. A jar with that entry has no copy, so it
+   * needs {@code runtime}.
    */
   static Path extractManifest(ClassLoader loader, String classifier, Optional<Path> runtime) {
     String base = "natives/" + classifier + "/";
@@ -114,27 +115,54 @@ final class SttNativeLoader {
               .map(String::strip)
               .filter(name -> !name.isEmpty())
               .toList();
-      if (runtime.isEmpty()) {
-        Path directory =
-            NativeLibraryLoader.privateSubdirectory("stt-" + contentKey(base, names, loader));
-        for (String name : names) {
-          NativeLibraryLoader.extractInto(base + name, loader, directory, name);
-        }
-        return directory;
+      Optional<String> linked = linkedRuntimeName(loader, base);
+      if (runtime.isPresent()) {
+        return extractWithRuntime(loader, base, names, linked, runtime.get());
       }
-      return extractWithRuntime(loader, base, names, runtime.get());
+      linked.ifPresent(SttNativeLoader::rejectMissingRuntime);
+      return extractBundled(loader, base, names);
     } catch (IOException e) {
       throw new UncheckedIOException("failed to extract the STT natives", e);
     }
   }
 
+  private static Path extractBundled(ClassLoader loader, String base, List<String> names)
+      throws IOException {
+    Path directory =
+        NativeLibraryLoader.privateSubdirectory("stt-" + contentKey(base, names, loader));
+    for (String name : names) {
+      NativeLibraryLoader.extractInto(base + name, loader, directory, name);
+    }
+    return directory;
+  }
+
+  private static Optional<String> linkedRuntimeName(ClassLoader loader, String base)
+      throws IOException {
+    try (var in = loader.getResourceAsStream(base + "RUNTIME_NAME")) {
+      return in == null
+          ? Optional.empty()
+          : Optional.of(new String(in.readAllBytes(), StandardCharsets.UTF_8).strip());
+    }
+  }
+
+  private static void rejectMissingRuntime(String name) {
+    throw new IllegalStateException(
+        "the STT natives carry no "
+            + name
+            + " and no download is pinned for this platform -- set -D"
+            + ONNXRUNTIME_PREFIX
+            + ".path");
+  }
+
   private static Path extractWithRuntime(
-      ClassLoader loader, String base, List<String> names, Path runtime) throws IOException {
+      ClassLoader loader, String base, List<String> names, Optional<String> linked, Path runtime)
+      throws IOException {
     List<String> libraries = names.stream().filter(name -> !name.contains(RUNTIME)).toList();
     String runtimeName =
         names.stream()
             .filter(name -> name.contains(RUNTIME))
             .findFirst()
+            .or(() -> linked)
             .orElse(runtime.getFileName().toString());
     if (!runtimeName.contains(RUNTIME)) {
       throw new IllegalStateException(

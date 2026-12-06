@@ -48,6 +48,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.home }}
         run: bindings/android/scripts/build-ort.sh
+      - uses: ./.github/actions/bundle-espeak-data # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       - name: Build the release AARs
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.home }}
@@ -71,7 +72,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.home }}
         run: bindings/android/scripts/build-jni.sh debug
-      - name: Download test voice and eSpeak data
+      - name: Download test voice
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -79,8 +80,6 @@ jobs:
           bash .github/scripts/fetch-manifest-fixtures.sh .github/bench-fixtures.json . piper-std
           mkdir -p bindings/android/voice
           cp crates/dengjen/synth/models/std/model.onnx crates/dengjen/synth/models/std/model.onnx.json bindings/android/voice/
-          sudo apt-get install -y --no-install-recommends espeak-ng-data
-          cp -r /usr/lib/x86_64-linux-gnu/espeak-ng-data bindings/android/voice/
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

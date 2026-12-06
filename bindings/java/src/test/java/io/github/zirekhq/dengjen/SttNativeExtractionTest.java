@@ -81,6 +81,56 @@ class SttNativeExtractionTest {
   }
 
   @Test
+  void aRuntimeFreeJarStoresTheRuntimeUnderTheNameSherpaLinks(
+      @TempDir Path classpath, @TempDir Path elsewhere) throws IOException {
+    runtimeFreeJar(classpath);
+    Path mine = Files.writeString(elsewhere.resolve("libonnxruntime.so.1.28.2"), "mine");
+
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {classpath.toUri().toURL()}, null)) {
+      Path directory = SttNativeLoader.extractManifest(loader, "linux-x86_64", Optional.of(mine));
+
+      assertThat(directory.resolve("libonnxruntime.so")).hasContent("mine");
+      assertThat(directory.resolve("libonnxruntime.so.1.28.2")).doesNotExist();
+      assertThat(directory.resolve("libdengjen_stt.so")).hasContent("stt");
+    }
+  }
+
+  @Test
+  void aRuntimeFreeJarWithNoRuntimeNamesTheSettingToUse(@TempDir Path classpath)
+      throws IOException {
+    runtimeFreeJar(classpath);
+
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {classpath.toUri().toURL()}, null)) {
+      assertThatThrownBy(() -> SttNativeLoader.extractManifest(loader, "linux-x86_64"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("-Ddengjen.stt.onnxruntime.path");
+    }
+  }
+
+  @Test
+  void speechRecognitionPinsTheSameRuntimeAsTextToSpeech() {
+    ClassLoader loader = SttNativeLoader.class.getClassLoader();
+    for (String classifier : new String[] {"linux-x86_64", "windows-x64", "macos-aarch64"}) {
+      assertThat(pinned(SttNativeLoader.ONNXRUNTIME_PREFIX, loader, classifier))
+          .as(classifier)
+          .isPresent()
+          .isEqualTo(pinned("dengjen.onnxruntime", loader, classifier));
+    }
+  }
+
+  private static Optional<OnnxRuntimeSource> pinned(
+      String prefix, ClassLoader loader, String classifier) {
+    return OnnxRuntimeSource.resolve(prefix, property -> null, loader, classifier);
+  }
+
+  private static void runtimeFreeJar(Path classpath) throws IOException {
+    Path natives = Files.createDirectories(classpath.resolve("natives/linux-x86_64"));
+    Files.writeString(natives.resolve("MANIFEST"), "libdengjen_stt.so\n");
+    Files.writeString(natives.resolve("RUNTIME_NAME"), "libonnxruntime.so\n");
+    Files.writeString(natives.resolve("libdengjen_stt.so"), "stt");
+  }
+
+  @Test
   void aMissingManifestNamesTheDependencyToAdd(@TempDir Path classpath) throws IOException {
     try (URLClassLoader loader = new URLClassLoader(new URL[] {classpath.toUri().toURL()}, null)) {
       assertThatThrownBy(() -> SttNativeLoader.extractManifest(loader, "linux-x86_64"))

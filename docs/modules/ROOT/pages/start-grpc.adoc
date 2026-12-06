@@ -18,6 +18,7 @@ add-on uses it this way.
 NOTE: `grpc-release-v2.1.1` predates `DENGJEN_GRPC_VOICE_ROOTS`, `DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS`
 and `DENGJEN_GRPC_MAX_VOICE_BYTES`. A server built before they were added ignores them without an error,
 so use a release or a source build that includes them before relying on them to confine or limit the server.
+It also predates the `InstallVoice` and `Recognize` RPCs, so the speech recognition steps below need a later release or a source build.
 
 == Install
 
@@ -93,10 +94,12 @@ in WSL2 cannot reach a server running on the Windows host. Run the client on the
 
 [source,sh]
 ----
-curl -LO https://raw.githubusercontent.com/ZirekHQ/dengjen/v2.1.1/crates/frontends/grpc/proto/dengjen_grpc.proto
+curl -LO https://raw.githubusercontent.com/ZirekHQ/dengjen/main/crates/frontends/grpc/proto/dengjen_grpc.proto
 grpcurl -plaintext -import-path . -proto dengjen_grpc.proto -d '{}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetDengjenVersion
 ----
+
+Use the `.proto` of the revision your server was built from: replace `main` with its tag. The `v2.1.1` proto has no `espeak_ng_version`, so a grpcurl call with it omits that field.
 
 If the server runs on another port, for example after `DENGJEN_GRPC_SERVER_PORT=0`, replace `49314` in
 that command.
@@ -109,12 +112,14 @@ call through a `call` function that adds the grpcurl flags and the address:
 include::example$grpc/call_sequence.sh[tag=version]
 ----
 
-The reply carries the server version, which equals the release version:
+The reply carries the server version, which equals the release version, and the version of the linked
+eSpeak NG library. A server built from this source replies in this shape:
 
 [source,json]
 ----
 {
-  "version": "2.1.1"
+  "version": "4.0.3",
+  "espeakNgVersion": "1.53.0"
 }
 ----
 
@@ -212,7 +217,7 @@ fails with `UNIMPLEMENTED: Streaming synthesis is not supported for this model`.
 |RPC |What it does
 
 |`GetDengjenVersion`
-|Returns the server version.
+|Returns the server version and, in `espeak_ng_version`, the version of the linked eSpeak NG library (empty in a build without eSpeak NG).
 
 |`LoadVoice`
 |Loads a voice manifest and returns its `VoiceDescriptor` with a `voice_key`. Loading the same path again returns the loaded voice.
@@ -251,7 +256,7 @@ fails with `UNIMPLEMENTED: Streaming synthesis is not supported for this model`.
 |Removes an installed voice.
 |===
 
-The voice manager RPCs need `DENGJEN_GRPC_VOICES_DIR`, `DENGJEN_GRPC_VOICES_CATALOGUE_URL` and `DENGJEN_GRPC_VOICES_FILES_BASE_URL`, set together, in the server's environment. Without them they return `FAILED_PRECONDITION`. After `InstallVoice` finishes, call `LoadVoice` with the voice's config file. The voice's files keep their catalogue file names inside `<DENGJEN_GRPC_VOICES_DIR>/<model type>/<key>/`, where `<model type>` is `piper` unless `DENGJEN_GRPC_VOICES_MODEL_TYPE` sets another value. A Piper voice's config is `<key>.onnx.json` there.
+The voice manager RPCs need `DENGJEN_GRPC_VOICES_DIR`, `DENGJEN_GRPC_VOICES_CATALOGUE_URL` and `DENGJEN_GRPC_VOICES_FILES_BASE_URL`, set together, in the server's environment. Without them they return `FAILED_PRECONDITION`. After `InstallVoice` finishes for a Piper voice, call `LoadVoice` with the voice's config file. The voice's files keep their catalogue file names inside `<DENGJEN_GRPC_VOICES_DIR>/<model type>/<key>/`, where `<model type>` is `piper` unless `DENGJEN_GRPC_VOICES_MODEL_TYPE` sets another value. A Piper voice's config is `<key>.onnx.json` there. With `DENGJEN_GRPC_VOICES_MODEL_TYPE=stt` the RPCs manage the built-in speech recognition models, and only `DENGJEN_GRPC_VOICES_DIR` is required. `LoadVoice` does not load them: point `DENGJEN_GRPC_STT_MODEL_DIR` at the installed `<DENGJEN_GRPC_VOICES_DIR>/stt/<key>/` with `DENGJEN_GRPC_STT_MODEL_SHA256` and `DENGJEN_GRPC_STT_TOKENS_SHA256` for `Recognize`. See xref:voice-manager.adoc[the voice manager].
 
 `SynthesisRequest.synthesis_mode` picks `MODE_LAZY`, `MODE_PARALLEL` or `MODE_BATCHED`. See
 xref:streaming.adoc[Streaming synthesis and the gRPC frontend] for how the modes differ.

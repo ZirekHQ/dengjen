@@ -68,6 +68,19 @@ pub fn set_data_directory(path: PathBuf) -> bool {
     DATA_DIRECTORY_OVERRIDE.set(path).is_ok()
 }
 
+/// Returns the version of the linked eSpeak NG library. Needs no data directory and does not
+/// initialize eSpeak NG.
+pub fn library_version() -> Option<String> {
+    // SAFETY: `espeak_Info` accepts a null `path_data` and then only returns its version.
+    let version = unsafe { espeakng::espeak_Info(std::ptr::null_mut()) };
+    if version.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null result points at eSpeak NG's static NUL-terminated version string.
+    let version = unsafe { ffi::CStr::from_ptr(version) };
+    Some(version.to_string_lossy().into_owned())
+}
+
 type ESpeakLock<'a> = std::sync::MutexGuard<'a, ()>;
 
 fn resolve_data_directory() -> Option<CString> {
@@ -286,6 +299,12 @@ mod tests {
 
     const TEXT_ALICE: &str =
         "Who are you? said the Caterpillar. Replied Alice , rather shyly, I hardly know, sir!";
+
+    #[test]
+    fn library_version_is_the_linked_espeak_ng_release() {
+        let version = library_version().expect("espeak-ng reports a version");
+        assert!(version.starts_with("1."), "unexpected version: {version}");
+    }
 
     #[test]
     fn oversized_voice_variant_is_rejected_not_overflowed() {

@@ -62,7 +62,7 @@ dengjen-espeak-rs-sys = { path = "crates/text/espeak-rs-sys", version = "4.0.3" 
 dengjen-hebrew-phonemizer = { path = "crates/text/hebrew-phonemizer", version = "4.0.3" }
 dengjen-kurmanji-phonemizer = { path = "crates/text/kurmanji-phonemizer", version = "4.0.3" }
 dengjen-pinyin-phonemizer = { path = "crates/text/pinyin-phonemizer", version = "4.0.3" }
-dengjen-stt = { path = "crates/stt", version = "4.0.3" }
+dengjen-stt = { path = "crates/stt", version = "4.0.3", default-features = false }
 dengjen-voices = { path = "crates/voices", version = "4.0.3" }
 dengjen-audio-ops = { path = "crates/audio/ops", version = "4.0.3" }
 dengjen-app = { path = "crates/app", version = "4.0.3" }

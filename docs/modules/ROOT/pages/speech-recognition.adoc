@@ -40,6 +40,8 @@ NOTE: Setups that set only the model directory and model checksum now fail at st
 runtimeOnly("io.github.zirekhq:dengjen-stt-natives:<version>:linux-x86_64")
 ----
 
+The natives jar has no ONNX Runtime: the binding downloads the pinned file on first use. Offline hosts set `-Ddengjen.stt.onnxruntime.path`.
+
 [source,java]
 ----
 try (Recognizer recognizer = Recognizer.load(modelDir, modelSha256, 2)) {

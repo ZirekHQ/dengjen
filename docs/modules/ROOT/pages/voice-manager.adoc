@@ -23,6 +23,22 @@ The HTTP client honours the usual proxy environment variables (`ALL_PROXY`, `HTT
 a CDN behind the configured URL works; the digests still gate every file. Plain `http` loopback URLs
 never follow redirects.
 
+== Speech recognition models
+
+Set the model type to `stt` to manage the speech recognition models instead of voices. Their
+catalogue is built into the library, so `catalogue_url` is unused. An empty `files_base_url`
+downloads from the https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models[sherpa-onnx model release];
+set it to use a mirror that keeps the archive file names.
+
+Installing a model downloads one `.tar.bz2` archive, checks its SHA-256, unpacks
+`model.int8.onnx` and `tokens.txt`, checks both and removes the archive. The install directory,
+`<voices_dir>/stt/<key>/`, is what the recognizer loads. Download progress counts the archive;
+unpacking reports none but can be cancelled. The archive and the unpacked files need disk space at
+the same time.
+
+The command line selects these models with `dengjen voices --speech-models`, the gRPC server with
+`DENGJEN_GRPC_VOICES_MODEL_TYPE=stt`, and the C API with `model_type = "stt"`.
+
 == Verification
 
 Every file is checked against the catalogue digest before the voice is installed: `sha256_digest`

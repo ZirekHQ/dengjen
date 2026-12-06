@@ -2,7 +2,7 @@
 
 use dengjen_voices::{
     Config, Inventory, Progress, Transport, UreqTransport, Voice, VoiceError, VoiceManager,
-    VoiceResult,
+    VoiceResult, STT_MODEL_TYPE,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -160,29 +160,36 @@ pub(crate) fn voices_config_from_lookup(
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
     };
+    let model_type = get(MODEL_TYPE_VAR).unwrap_or_else(|| DEFAULT_MODEL_TYPE.to_owned());
+    let urls_required = model_type != STT_MODEL_TYPE;
     match [VOICES_DIR_VAR, CATALOGUE_URL_VAR, FILES_BASE_URL_VAR].map(get) {
         [None, None, None] => Ok(None),
-        [Some(dir), Some(catalogue_url), Some(files_base_url)] => Ok(Some(Config {
-            voices_dir: PathBuf::from(dir),
-            model_type: get(MODEL_TYPE_VAR).unwrap_or_else(|| DEFAULT_MODEL_TYPE.to_owned()),
-            catalogue_url,
-            files_base_url,
-        })),
-        [dir, catalogue, files] => {
-            let missing: Vec<&str> = [
-                (VOICES_DIR_VAR, dir),
-                (CATALOGUE_URL_VAR, catalogue),
-                (FILES_BASE_URL_VAR, files),
-            ]
-            .into_iter()
-            .filter_map(|(name, value)| value.is_none().then_some(name))
-            .collect();
-            Err(format!(
-                "{} must be set together with the other voice variables",
-                missing.join(", ")
-            ))
+        [Some(dir), catalogue, files]
+            if !urls_required || (catalogue.is_some() && files.is_some()) =>
+        {
+            Ok(Some(Config {
+                voices_dir: PathBuf::from(dir),
+                model_type,
+                catalogue_url: catalogue.unwrap_or_default(),
+                files_base_url: files.unwrap_or_default(),
+            }))
         }
+        values => Err(missing_variables(values, urls_required)),
     }
+}
+
+fn missing_variables(values: [Option<String>; 3], urls_required: bool) -> String {
+    let required = if urls_required { 3 } else { 1 };
+    let missing: Vec<&str> = [VOICES_DIR_VAR, CATALOGUE_URL_VAR, FILES_BASE_URL_VAR]
+        .into_iter()
+        .zip(values)
+        .take(required)
+        .filter_map(|(name, value)| value.is_none().then_some(name))
+        .collect();
+    format!(
+        "{} must be set together with the other voice variables",
+        missing.join(", ")
+    )
 }
 
 pub(crate) fn voice_status(error: VoiceError) -> Status {
@@ -255,6 +262,26 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(config.model_type, "kokoro");
+    }
+
+    #[test]
+    fn speech_models_need_only_the_voices_directory() {
+        let pairs = [(VOICES_DIR_VAR, "/v"), (MODEL_TYPE_VAR, "stt")];
+        let config = voices_config_from_lookup(lookup_from(&pairs))
+            .unwrap()
+            .unwrap();
+        assert_eq!(config.voices_dir, PathBuf::from("/v"));
+        assert_eq!(config.model_type, "stt");
+        assert_eq!(config.catalogue_url, "");
+        assert_eq!(config.files_base_url, "");
+    }
+
+    #[test]
+    fn speech_models_without_a_directory_are_a_partial_set() {
+        let pairs = [(MODEL_TYPE_VAR, "stt"), (FILES_BASE_URL_VAR, "https://m")];
+        let error = voices_config_from_lookup(lookup_from(&pairs)).unwrap_err();
+        assert!(error.starts_with(VOICES_DIR_VAR), "{error}");
+        assert!(!error.contains(CATALOGUE_URL_VAR), "{error}");
     }
 
     #[test]

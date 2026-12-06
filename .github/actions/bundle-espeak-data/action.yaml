@@ -1,0 +1,26 @@
+name: Bundle the eSpeak NG data
+description: Packs espeak-ng-data into the Android tts module's assets.
+inputs:
+  espeak-data-dir:
+    description: Directory holding a prebuilt espeak-ng-data; empty builds it from source.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - if: inputs.espeak-data-dir == ''
+      uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      with:
+        apt-packages: llvm llvm-dev llvm-runtime libclang-dev cmake
+    - name: Pack the data into the assets
+      shell: bash
+      env:
+        PREBUILT: ${{ inputs.espeak-data-dir }}
+      run: |
+        set -euo pipefail
+        data="$PREBUILT"
+        if [ -z "$data" ]; then
+          data="$RUNNER_TEMP/espeak"
+          bash scripts/stage-espeak-data.sh "$data" --release
+        fi
+        bindings/android/scripts/package-espeak-data.sh "$data"

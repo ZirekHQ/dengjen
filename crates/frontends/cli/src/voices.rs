@@ -2,7 +2,7 @@ use clap::{Args, Subcommand};
 use dengjen_voices::{
     language_matches, resolve_voices_dir, Config, InstalledVoice, Progress, UreqTransport, Voice,
     VoiceError, VoiceManager, PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL, PIPER_MODEL_TYPE,
-    VOICES_DIR_ENV,
+    STT_MODEL_TYPE, VOICES_DIR_ENV,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,12 +17,16 @@ pub struct Location {
     /// Voices directory (default: the platform data dir, `dengjen/voices`)
     #[arg(long, env = VOICES_DIR_ENV, global = true)]
     voices_dir: Option<PathBuf>,
-    /// Catalogue URL
-    #[arg(long, env = "DENGJEN_CATALOGUE_URL", default_value = PIPER_CATALOGUE_URL, global = true)]
-    catalogue_url: String,
+    /// Manage speech recognition models instead of Piper voices
+    #[arg(long, global = true)]
+    speech_models: bool,
+    /// Catalogue URL (default: the Piper catalogue; unused with --speech-models)
+    #[arg(long, env = "DENGJEN_CATALOGUE_URL", global = true)]
+    catalogue_url: Option<String>,
     /// Base URL the catalogue's file paths resolve against
-    #[arg(long, env = "DENGJEN_FILES_BASE_URL", default_value = PIPER_FILES_BASE_URL, global = true)]
-    files_base_url: String,
+    /// (default: the Piper voices, or the speech model release)
+    #[arg(long, env = "DENGJEN_FILES_BASE_URL", global = true)]
+    files_base_url: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -74,17 +78,37 @@ pub fn exit_code(error: &VoiceError) -> u8 {
     }
 }
 
+/// Empty speech URLs leave the manager on its built-in catalogue and release URL.
+fn config(location: &Location, voices_dir: PathBuf) -> Config {
+    let (model_type, catalogue_url, files_base_url) = match location.speech_models {
+        true => (STT_MODEL_TYPE, "", ""),
+        false => (PIPER_MODEL_TYPE, PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL),
+    };
+    let or_default =
+        |url: &Option<String>, default: &str| url.clone().unwrap_or_else(|| default.to_owned());
+    Config {
+        voices_dir,
+        model_type: model_type.to_owned(),
+        catalogue_url: or_default(&location.catalogue_url, catalogue_url),
+        files_base_url: or_default(&location.files_base_url, files_base_url),
+    }
+}
+
 fn manager(location: &Location) -> Result<Manager, String> {
     let voices_dir = voices_dir(location.voices_dir.clone())?;
     std::fs::create_dir_all(&voices_dir)
         .map_err(|error| format!("cannot create {}: {error}", voices_dir.display()))?;
-    let config = Config {
-        voices_dir,
-        model_type: PIPER_MODEL_TYPE.to_owned(),
-        catalogue_url: location.catalogue_url.clone(),
-        files_base_url: location.files_base_url.clone(),
+    VoiceManager::new(config(location, voices_dir), UreqTransport::new())
+        .map_err(|error| error.to_string())
+}
+
+fn damaged_line(key: &str, speech_models: bool) -> String {
+    let flag = if speech_models {
+        "--speech-models "
+    } else {
+        ""
     };
-    VoiceManager::new(config, UreqTransport::new()).map_err(|error| error.to_string())
+    format!("{key}: damaged (files missing); run `voices {flag}install {key}` to repair it")
 }
 
 fn ensure_catalogue(manager: &Manager) -> Result<(), VoiceError> {
@@ -183,7 +207,12 @@ fn print_rows(json: bool, json_text: String, table_text: String) {
     }
 }
 
-fn list_installed(manager: &Manager, lang: Option<&str>, json: bool) -> Result<(), VoiceError> {
+fn list_installed(
+    manager: &Manager,
+    lang: Option<&str>,
+    json: bool,
+    speech_models: bool,
+) -> Result<(), VoiceError> {
     let inventory = manager.inventory()?;
     let voices: Vec<InstalledVoice> = inventory
         .installed
@@ -191,7 +220,7 @@ fn list_installed(manager: &Manager, lang: Option<&str>, json: bool) -> Result<(
         .filter(|voice| lang.is_none_or(|lang| language_matches(&voice.language, lang)))
         .collect();
     for key in inventory.damaged {
-        eprintln!("{key}: damaged (files missing); run `voices install {key}` to repair it");
+        eprintln!("{}", damaged_line(&key, speech_models));
     }
     let rows = voices.iter().map(|voice| {
         serde_json::json!({
@@ -219,9 +248,10 @@ fn list(
     lang: Option<&str>,
     installed_only: bool,
     json: bool,
+    speech_models: bool,
 ) -> Result<(), VoiceError> {
     if installed_only {
-        return list_installed(manager, lang, json);
+        return list_installed(manager, lang, json, speech_models);
     }
     ensure_catalogue(manager)?;
     let voices = manager.list(lang)?;
@@ -234,13 +264,17 @@ fn list(
     Ok(())
 }
 
-fn dispatch(manager: &Manager, command: VoicesCommand) -> Result<(), VoiceError> {
+fn dispatch(
+    manager: &Manager,
+    command: VoicesCommand,
+    speech_models: bool,
+) -> Result<(), VoiceError> {
     match command {
         VoicesCommand::List {
             lang,
             installed,
             json,
-        } => list(manager, lang.as_deref(), installed, json),
+        } => list(manager, lang.as_deref(), installed, json, speech_models),
         VoicesCommand::Install { key } => install(manager, &key),
         VoicesCommand::Remove { key } => manager.remove(&key),
         VoicesCommand::Refresh => manager
@@ -262,7 +296,7 @@ pub fn run(location: &Location, command: Option<VoicesCommand>) -> ExitCode {
     });
     match manager(location) {
         Err(message) => fail(message, 1),
-        Ok(manager) => match dispatch(&manager, command) {
+        Ok(manager) => match dispatch(&manager, command, location.speech_models) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&error, exit_code(&error)),
         },
@@ -328,6 +362,14 @@ mod tests {
         assert_eq!(progress_line(mid, false), None);
         assert_eq!(progress_line(end, false).as_deref(), Some("4/4 bytes\n"));
         assert_eq!(progress_line(end, true).as_deref(), Some("\r4/4 bytes\n"));
+    }
+
+    #[test]
+    fn the_repair_hint_names_the_catalogue_the_voice_came_from() {
+        assert_eq!(
+            damaged_line("m", true),
+            "m: damaged (files missing); run `voices --speech-models install m` to repair it"
+        );
     }
 
     #[test]

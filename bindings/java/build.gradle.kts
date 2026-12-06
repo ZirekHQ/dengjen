@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.util.Properties
 import org.gradle.internal.os.OperatingSystem
 
 
@@ -262,7 +264,7 @@ val nativeArtifactsDir: Directory =
 // The native libraries ship once per native change as their own artifact, one classifier jar per
 // platform, so a binding-only release uploads a few KB. natives.fingerprint is regenerated with
 // scripts/natives-fingerprint.sh --update; bump nativesVersion whenever it changes.
-val nativesVersion = "1.0.63"
+val nativesVersion = "1.0.64"
 val nativesArtifactId = "dengjen-tts-natives"
 val nativesFingerprint: String = file("natives.fingerprint").readText().trim()
 
@@ -339,36 +341,57 @@ publishing {
     }
 }
 
-// The speech recognition libraries ship as their own artifact: sherpa-onnx and its ONNX Runtime are
-// large, so text-to-speech users never download them. The assembled native
-// directories (scripts/assemble-natives.sh) are staged under stt-native-artifacts/<classifier>.
-val sttNativesVersion = "1.0.31"
+// The speech recognition libraries ship as their own artifact, so text-to-speech users never
+// download them. The assembled native directories (scripts/assemble-natives.sh) are staged under
+// stt-native-artifacts/<classifier>; the jars leave out ONNX Runtime, which the binding downloads.
+val sttNativesVersion = "1.0.32"
 val sttNativesArtifactId = "dengjen-stt-natives"
 val sttNativesFingerprint: String = file("stt-natives.fingerprint").readText().trim()
 val sttNativeClassifiers = listOf("linux-x86_64", "windows-x64", "macos-aarch64")
 val sttNativeArtifactsDir: Directory =
     layout.projectDirectory.dir((findProperty("sttNativeArtifactsDir") as String?) ?: "stt-native-artifacts")
-val sttLibraryPatterns = listOf("*dengjen_stt*", "*sherpa-onnx-c-api*", "*onnxruntime*")
+val sttLibraryPatterns = listOf("*dengjen_stt*", "*sherpa-onnx-c-api*")
 
 val skipSttNativesPublish = providers.gradleProperty("skipSttNativesPublish").map(String::toBoolean).orElse(false)
 
 fun isSttLibrary(name: String): Boolean =
     name.contains("dengjen_stt") || name.contains("sherpa-onnx-c-api") || name.contains("onnxruntime")
 
+fun sha256Of(file: File): String =
+    MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+// The jar leaves the runtime out only when the pinned download is the very file the libraries were
+// staged with; returns the name they link against.
+fun pinnedSttRuntimeName(classifier: String, sourceDir: File, staged: List<String>): String {
+    val pin = Properties().apply {
+        file("src/main/resources/onnxruntime/dengjen.stt.onnxruntime/$classifier.properties").inputStream().use(::load)
+    }
+    val linked = pin.getProperty("file")
+    val runtimes = staged.filter { it.contains("onnxruntime") }
+    check(runtimes == listOf(linked) && sha256Of(sourceDir.resolve(linked)) == pin.getProperty("sha256")) {
+        "the ONNX Runtime in $sourceDir ($runtimes) is not the file pinned in dengjen.stt.onnxruntime/$classifier.properties"
+    }
+    return linked
+}
+
 val sttNativeClassifierJars =
     sttNativeClassifiers.associateWith { classifier ->
         val sourceDir = sttNativeArtifactsDir.dir(classifier)
         val manifest = layout.buildDirectory.file("stt-manifest/$classifier/MANIFEST")
+        val runtimeName = layout.buildDirectory.file("stt-manifest/$classifier/RUNTIME_NAME")
         val manifestTask =
             tasks.register("sttManifest-$classifier") {
-                outputs.file(manifest)
+                outputs.files(manifest, runtimeName)
+                outputs.upToDateWhen { false }
                 onlyIf { sourceDir.asFile.exists() }
                 doLast {
-                    val libraries = sourceDir.asFile.listFiles().orEmpty().map { it.name }.filter(::isSttLibrary).sorted()
-                    check(libraries.any { it.contains("dengjen_stt") }) {
-                        "no libdengjen_stt library in $sourceDir, found $libraries"
+                    val staged = sourceDir.asFile.listFiles().orEmpty().map { it.name }.filter(::isSttLibrary).sorted()
+                    check(staged.any { it.contains("dengjen_stt") }) {
+                        "no libdengjen_stt library in $sourceDir, found $staged"
                     }
-                    manifest.get().asFile.also { it.parentFile.mkdirs() }.writeText(libraries.joinToString("\n") + "\n")
+                    val linked = pinnedSttRuntimeName(classifier, sourceDir.asFile, staged)
+                    manifest.get().asFile.also { it.parentFile.mkdirs() }.writeText((staged - linked).joinToString("\n") + "\n")
+                    runtimeName.get().asFile.writeText(linked + "\n")
                 }
             }
         tasks.register<Jar>("sttNativeJar-$classifier") {
@@ -408,7 +431,7 @@ publishing {
             sttNativesAuxiliaryJars.forEach { jarTask -> artifact(jarTask) }
             pom {
                 name.set("dengjen-stt-natives")
-                description.set("Native libdengjen-stt, sherpa-onnx and ONNX Runtime libraries (one classifier per platform) for the dengjen-tts Java bindings.")
+                description.set("Native libdengjen-stt and sherpa-onnx libraries (one classifier per platform) for the dengjen-tts Java bindings.")
                 url.set("https://github.com/ZirekHQ/dengjen")
                 licenses {
                     license {
