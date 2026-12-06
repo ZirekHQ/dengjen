@@ -82,3 +82,15 @@ another install or removal of the same voice is running. Override the locations 
 `--voices-dir`, `--catalogue-url` and `--files-base-url` (accepted before or after the subcommand; `speak` also takes `--voices-dir`), or the `DENGJEN_VOICES_DIR`,
 `DENGJEN_CATALOGUE_URL` and `DENGJEN_FILES_BASE_URL` environment variables. Ctrl-C stops an
 install; running it again resumes the download.
+
+Add `--speech-models` to manage the speech recognition models instead:
+
+[source,sh]
+----
+dengjen voices --speech-models list
+dengjen voices --speech-models install omnilingual-300m-ctc-int8
+----
+
+Their catalogue is built in, so `--catalogue-url` is unused. `--files-base-url` and
+`DENGJEN_FILES_BASE_URL` override their download location too, so unset a Piper mirror first.
+See xref:voice-manager.adoc[the voice manager].

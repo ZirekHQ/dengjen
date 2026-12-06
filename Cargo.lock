@@ -1108,12 +1108,15 @@ dependencies = [
 name = "dengjen-voices"
 version = "4.0.3"
 dependencies = [
+ "bzip2 0.6.1",
+ "dengjen-stt",
  "fd-lock",
  "md-5",
  "proptest",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "ureq 3.5.2",
  "workspace-hack",

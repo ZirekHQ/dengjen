@@ -16,7 +16,7 @@ name = "libdengjen_stt"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
-dengjen-stt.workspace = true
+dengjen-stt = { workspace = true, features = ["engine"] }
 ffi-support = "0.4.4"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

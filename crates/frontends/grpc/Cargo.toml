@@ -23,7 +23,7 @@ cuda = ["dengjen-tts-piper/cuda", "dengjen-tts-kokoro/cuda", "dengjen-tts-melott
 coreml = ["dengjen-tts-piper/coreml", "dengjen-tts-kokoro/coreml", "dengjen-tts-melotts/coreml"]
 directml = ["dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
 ort-dylib = ["ort/load-dynamic"]
-stt = ["dep:dengjen-stt"]
+stt = ["dep:dengjen-stt", "dengjen-stt/engine"]
 
 [dependencies]
 async-stream = "0.3.5"

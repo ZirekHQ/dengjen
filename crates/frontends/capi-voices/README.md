@@ -46,6 +46,9 @@ libdengjenVoicesClose(v);
 
 - `catalogue_url` and `files_base_url` are plain settings: point them at a mirror to leave
   Hugging Face.
+- `model_type = "stt"` manages the built-in speech recognition models. Pass `""` for
+  `catalogue_url`, which is unused, and `""` for `files_base_url` to download from the
+  sherpa-onnx release. Each model installs into `<voices_dir>/stt/<key>/`.
 - Digests: `sha256_digest` is verified when the catalogue carries it, otherwise `md5_digest`.
   MD5 only detects corruption, so prefer a catalogue with SHA-256 for untrusted mirrors. Set
   `DENGJEN_REQUIRE_SHA256=1` to refuse installing a voice that has a file without `sha256_digest`.

@@ -1,5 +1,6 @@
 use crate::digest::Digest;
 use crate::error::{VoiceError, VoiceResult};
+use crate::speech::Packed;
 use crate::validate::{file_name, validate_key};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -160,7 +161,8 @@ fn same_language(voice: &Voice, query: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Catalogue {
-    voices: BTreeMap<String, Voice>,
+    pub(crate) voices: BTreeMap<String, Voice>,
+    pub(crate) packed: BTreeMap<String, Packed>,
 }
 
 impl Catalogue {
@@ -177,7 +179,14 @@ impl Catalogue {
             .map(convert_entry)
             .collect::<VoiceResult<_>>()?;
         check_keys(&voices)?;
-        Ok(Self { voices })
+        Ok(Self {
+            voices,
+            packed: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn packed(&self, key: &str) -> Option<&Packed> {
+        self.packed.get(key)
     }
 
     pub fn get(&self, key: &str) -> Option<&Voice> {

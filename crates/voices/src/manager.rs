@@ -1,6 +1,8 @@
+use crate::archive::unpack;
 use crate::catalogue::{Catalogue, Voice, VoiceFile, MAX_CATALOGUE_BYTES};
 use crate::digest::Digest;
 use crate::error::{io_at, VoiceError, VoiceResult};
+use crate::speech::{built_in, Packed, STT_FILES_BASE_URL, STT_MODEL_TYPE};
 use crate::store::{InstalledVoice, Inventory, Store};
 use crate::transport::{Response, Transport};
 use crate::validate::{file_name, validate_key};
@@ -243,15 +245,29 @@ pub struct VoiceManager<T: Transport> {
     require_sha256: bool,
 }
 
+fn with_speech_defaults(mut config: Config) -> Config {
+    if config.model_type == STT_MODEL_TYPE && config.files_base_url.is_empty() {
+        config.files_base_url = STT_FILES_BASE_URL.to_owned();
+    }
+    config
+}
+
 impl<T: Transport> VoiceManager<T> {
     /// Reads [`REQUIRE_SHA256_VAR`] once; [`Self::requiring_sha256`] overrides it.
+    ///
+    /// The [`STT_MODEL_TYPE`] manager starts with the built-in speech model catalogue, never
+    /// reads `catalogue_url`, and takes an empty `files_base_url` as [`STT_FILES_BASE_URL`].
     pub fn new(config: Config, transport: T) -> VoiceResult<Self> {
         let store = Store::new(config.voices_dir.clone(), &config.model_type)?;
+        let config = with_speech_defaults(config);
+        let catalogue = (config.model_type == STT_MODEL_TYPE)
+            .then(built_in)
+            .transpose()?;
         Ok(Self {
             config,
             store,
             transport,
-            catalogue: Mutex::new(None),
+            catalogue: Mutex::new(catalogue),
             require_sha256: strict_digests_from(|name| std::env::var(name).ok()),
         })
     }
@@ -279,7 +295,19 @@ impl<T: Transport> VoiceManager<T> {
         Ok(count)
     }
 
+    fn built_in_count(&self) -> Option<VoiceResult<usize>> {
+        (self.config.model_type == STT_MODEL_TYPE).then(|| {
+            let slot = self.slot();
+            slot.as_ref()
+                .map(Catalogue::len)
+                .ok_or(VoiceError::NoCatalogue)
+        })
+    }
+
     pub fn fetch_catalogue(&self) -> VoiceResult<usize> {
+        if let Some(count) = self.built_in_count() {
+            return count;
+        }
         let url = &self.config.catalogue_url;
         let response = self.transport.get(url, None)?;
         expect_ok(response.status, url)?;
@@ -292,6 +320,9 @@ impl<T: Transport> VoiceManager<T> {
     }
 
     pub fn load_cached_catalogue(&self) -> VoiceResult<usize> {
+        if let Some(count) = self.built_in_count() {
+            return count;
+        }
         let cached = self.store.read_cache(&self.config.catalogue_url)?;
         self.adopt(&cached.ok_or(VoiceError::NoCatalogue)?)
     }
@@ -325,12 +356,12 @@ impl<T: Transport> VoiceManager<T> {
         self.store.remove(key)
     }
 
-    fn voice(&self, key: &str) -> VoiceResult<Voice> {
+    fn voice(&self, key: &str) -> VoiceResult<(Voice, Option<Packed>)> {
         let slot = self.slot();
         let catalogue = slot.as_ref().ok_or(VoiceError::NoCatalogue)?;
         catalogue
             .get(key)
-            .cloned()
+            .map(|voice| (voice.clone(), catalogue.packed(key).cloned()))
             .ok_or_else(|| VoiceError::UnknownVoice(key.to_owned()))
     }
 
@@ -341,12 +372,12 @@ impl<T: Transport> VoiceManager<T> {
         cancelled: &dyn Fn() -> bool,
     ) -> VoiceResult<()> {
         let key = validate_key(key)?;
-        let voice = self.voice(key)?;
+        let (voice, packed) = self.voice(key)?;
         if self.require_sha256 {
             require_sha256(&voice)?;
         }
         self.store.with_lock(key, || {
-            self.stage_and_commit(&voice, on_progress, cancelled)
+            self.stage_and_commit(&voice, packed.as_ref(), on_progress, cancelled)
         })
     }
 
@@ -364,6 +395,7 @@ impl<T: Transport> VoiceManager<T> {
     fn stage_and_commit(
         &self,
         voice: &Voice,
+        packed: Option<&Packed>,
         on_progress: &mut dyn FnMut(Progress),
         cancelled: &dyn Fn() -> bool,
     ) -> VoiceResult<()> {
@@ -374,7 +406,11 @@ impl<T: Transport> VoiceManager<T> {
             .iter()
             .try_for_each(|file| self.fetch_verified(&staging, file, &mut reporter, cancelled))?;
         reporter.finish();
-        self.store.write_sidecar(&staging, voice)?;
+        let installed = match packed {
+            Some(packed) => unpack(&staging, voice, packed, cancelled)?,
+            None => voice.clone(),
+        };
+        self.store.write_sidecar(&staging, &installed)?;
         self.store.commit(&voice.key)
     }
 

@@ -833,6 +833,28 @@ mod tests {
     }
 
     #[test]
+    fn the_stt_model_type_lists_the_built_in_catalogue_without_urls() {
+        let dir = tempfile::tempdir().unwrap();
+        let strings = Strings {
+            dir: c(dir.path().to_str().unwrap()),
+            model: c("stt"),
+            catalogue: c(""),
+            files: c(""),
+        };
+        let handle = open_ok(&strings);
+        let mut error = ExternError::success();
+        // SAFETY: `handle` is live and `error` is a fresh success value.
+        let count = unsafe { libdengjenVoicesFetchCatalogue(handle, &mut error) };
+        assert_eq!(count, 4, "fetch failed with code {}", code_of(&error));
+        let mul = c("mul");
+        // SAFETY: `handle` is live and `mul` is a NUL-terminated string.
+        let listed = json_of(unsafe { libdengjenVoicesListJson(handle, mul.as_ptr(), &mut error) });
+        assert_eq!(listed[0]["key"], "omnilingual-1b-ctc-int8");
+        // SAFETY: `handle` is released once and not used afterwards.
+        unsafe { libdengjenVoicesClose(handle) };
+    }
+
+    #[test]
     fn libdengjen_voices_damaged_json_with_a_null_error_slot_does_nothing() {
         // SAFETY: a null error slot is part of the contract; the null handle is never read.
         let json = unsafe { libdengjenVoicesDamagedJson(ptr::null(), ptr::null_mut()) };

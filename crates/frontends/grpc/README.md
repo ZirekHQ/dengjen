@@ -51,9 +51,11 @@ Set all three or none. A setup that sets only the first two fails at startup unt
 | `DENGJEN_GRPC_VOICES_DIR` | Directory voices install into, as `<model type>/<key>/`. Files keep their catalogue names, so a Piper voice's config is `<key>.onnx.json`, ready for `LoadVoice`. |
 | `DENGJEN_GRPC_VOICES_CATALOGUE_URL` | URL of the catalogue JSON, in the `piper-voices` `voices.json` format. |
 | `DENGJEN_GRPC_VOICES_FILES_BASE_URL` | Base URL that the catalogue's file paths resolve against. |
-| `DENGJEN_GRPC_VOICES_MODEL_TYPE` | Install subdirectory; defaults to `piper`. |
+| `DENGJEN_GRPC_VOICES_MODEL_TYPE` | Install subdirectory; defaults to `piper`. `stt` manages the built-in speech recognition models. |
 
-Set the first three together or not at all. With none set, the voice manager RPCs return `FAILED_PRECONDITION`. `FetchCatalogue` downloads and caches the catalogue, and after a restart the cached copy serves `ListVoices` until the next fetch. `ListInstalledVoices` returns the installed voices, and in `damaged` the keys of voices that have lost a file; `InstallVoice` repairs them. A voice installed before 4.0.0 records no file list, so only its `<key>.onnx` and `<key>.onnx.json` are checked. `InstallVoice` streams `InstallProgress`, checks every file's digest, and stops when the client drops the stream; the next call resumes the partial download. A second call on a voice that is being installed or removed returns `ABORTED`. Hosts other than loopback must use HTTPS. Errors name the voice key but never a server path or URL.
+With `stt`, only `DENGJEN_GRPC_VOICES_DIR` is required: the catalogue is built in, `DENGJEN_GRPC_VOICES_CATALOGUE_URL` is unused, and `DENGJEN_GRPC_VOICES_FILES_BASE_URL` overrides the download location. One server manages one model type.
+
+Otherwise, set the first three together or not at all. With none set, the voice manager RPCs return `FAILED_PRECONDITION`. `FetchCatalogue` downloads and caches the catalogue, and after a restart the cached copy serves `ListVoices` until the next fetch. `ListInstalledVoices` returns the installed voices, and in `damaged` the keys of voices that have lost a file; `InstallVoice` repairs them. A voice installed before 4.0.0 records no file list, so only its `<key>.onnx` and `<key>.onnx.json` are checked. `InstallVoice` streams `InstallProgress`, checks every file's digest, and stops when the client drops the stream; the next call resumes the partial download. A second call on a voice that is being installed or removed returns `ABORTED`. Hosts other than loopback must use HTTPS. Errors name the voice key but never a server path or URL.
 
 ## Support
 

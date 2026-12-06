@@ -176,6 +176,57 @@ fn unreachable_catalogue_fails_on_stderr_only() {
     assert!(!out.stderr.is_empty());
 }
 
+fn speech(dir: &std::path::Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dengjen"));
+    cmd.args(["voices", "--speech-models"])
+        .env("DENGJEN_VOICES_DIR", dir)
+        .env_remove("DENGJEN_CATALOGUE_URL")
+        .env_remove("DENGJEN_FILES_BASE_URL");
+    cmd
+}
+
+#[test]
+fn speech_models_list_the_built_in_catalogue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = speech(tmp.path())
+        .args(["list", "--json"])
+        .output()
+        .unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let keys: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "omnilingual-1b-ctc-int8",
+            "omnilingual-1b-ctc-v2-int8",
+            "omnilingual-300m-ctc-int8",
+            "omnilingual-300m-ctc-v2-int8",
+        ]
+    );
+}
+
+#[test]
+fn speech_models_download_from_the_given_files_base_url() {
+    let base = serve_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = speech(tmp.path())
+        .args(["--files-base-url", &format!("{base}/asr")])
+        .args(["install", "omnilingual-300m-ctc-int8"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains(&format!("{base}/asr/sherpa-onnx-")),
+        "{error}"
+    );
+}
+
 #[test]
 fn bare_voices_lists_like_list() {
     let base = serve_fixture();
