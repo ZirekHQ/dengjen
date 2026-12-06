@@ -3,7 +3,9 @@ package io.github.zirekhq.dengjen.android;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -14,13 +16,15 @@ final class EspeakData {
   }
 
   private static final String PREFIX = "espeak-";
+  private static final String STAGING_PREFIX = "unpack-";
   private static final String MARKER = "espeak-ng-data/phontab";
+  private static final long ABANDONED_AFTER_MILLIS = 60 * 60 * 1000L;
 
   private EspeakData() {}
 
   /**
    * Returns the directory holding {@code espeak-ng-data} for {@code version}, unpacking it under
-   * {@code root} first when it is not there, and deleting the other versions.
+   * {@code root} first when it is not there, and deleting the other versions and abandoned unpacks.
    */
   static synchronized File install(Source zip, String version, File root) throws IOException {
     File target = new File(root, PREFIX + version);
@@ -28,13 +32,14 @@ final class EspeakData {
       publish(zip, root, target);
     }
     removeOtherVersions(root, target);
+    removeAbandonedUnpacks(root);
     return target;
   }
 
   /** Renames a complete unpack into place, so a directory at {@code target} is never partial. */
   private static void publish(Source zip, File root, File target) throws IOException {
     Files.createDirectories(root.toPath());
-    File staging = Files.createTempDirectory(root.toPath(), "unpack-").toFile();
+    File staging = Files.createTempDirectory(root.toPath(), STAGING_PREFIX).toFile();
     try {
       unpack(zip, staging);
       if (!new File(staging, MARKER).isFile()) {
@@ -57,8 +62,16 @@ final class EspeakData {
         } else {
           Files.createDirectories(out.getParentFile().toPath());
           Files.copy(in, out.toPath());
+          sync(out);
         }
       }
+    }
+  }
+
+  /** Without this a power loss can leave truncated files inside a directory already in place. */
+  private static void sync(File file) throws IOException {
+    try (FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
+      channel.force(true);
     }
   }
 
@@ -71,10 +84,21 @@ final class EspeakData {
   }
 
   private static void removeOtherVersions(File root, File keep) {
-    File[] stale =
-        root.listFiles((dir, name) -> name.startsWith(PREFIX) && !name.equals(keep.getName()));
-    if (stale != null) {
-      for (File f : stale) {
+    deleteAll(
+        root.listFiles((dir, name) -> name.startsWith(PREFIX) && !name.equals(keep.getName())));
+  }
+
+  /** The age limit spares the unpack another process of the app may be running. */
+  private static void removeAbandonedUnpacks(File root) {
+    long cutoff = System.currentTimeMillis() - ABANDONED_AFTER_MILLIS;
+    deleteAll(
+        root.listFiles(
+            f -> f.getName().startsWith(STAGING_PREFIX) && f.lastModified() < cutoff));
+  }
+
+  private static void deleteAll(File[] files) {
+    if (files != null) {
+      for (File f : files) {
         delete(f);
       }
     }

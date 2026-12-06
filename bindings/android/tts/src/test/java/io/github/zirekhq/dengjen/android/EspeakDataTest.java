@@ -81,6 +81,20 @@ public class EspeakDataTest {
   }
 
   @Test
+  public void removesAnAbandonedUnpackButNotOneThatMayStillBeRunning() throws IOException {
+    File abandoned = tmp.newFolder("unpack-abandoned");
+    Files.write(new File(abandoned, "partial").toPath(), new byte[] {1});
+    abandoned.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+    tmp.newFolder("unpack-running");
+
+    EspeakData.install(source(zip("espeak-ng-data/phontab", "tab")), "abc", tmp.getRoot());
+
+    assertArrayEquals(
+        new String[] {"espeak-abc", "unpack-running"},
+        java.util.Arrays.stream(tmp.getRoot().list()).sorted().toArray(String[]::new));
+  }
+
+  @Test
   public void aFailedUnpackLeavesNothingBehind() {
     EspeakData.Source broken =
         () ->
