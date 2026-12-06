@@ -759,14 +759,14 @@ checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
 
 [[package]]
 name = "dengjen-app"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "workspace-hack",
 ]
 
 [[package]]
 name = "dengjen-audio-ops"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "divan",
  "libsonic",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-capi-jni-common"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "jni",
  "workspace-hack",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-capi-jni-stt"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "cc",
  "dengjen-capi-jni-common",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-capi-jni-tts"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-capi-jni-common",
  "ffi-support",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-core"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "ort",
  "workspace-hack",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-espeak-phonemizer"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-rs-sys",
  "dengjen-kurmanji-phonemizer",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-espeak-rs-sys"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-hebrew-phonemizer"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-tts-core",
  "ndarray",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-kurmanji-phonemizer"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-tts-core",
  "unicode-normalization",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-pinyin-phonemizer"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-tts-core",
  "ndarray",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-sapi"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-tts",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-speechd"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-tts",
  "dengjen-tts-core",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-stt"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "sha2",
  "sherpa-onnx",
@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-espeak-phonemizer",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-cli"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-core"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-core",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-grpc"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "async-stream",
  "dengjen-espeak-phonemizer",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-kokoro"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-tts-core",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-melotts"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-pinyin-phonemizer",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-piper"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-hebrew-phonemizer",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-python"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-stt",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-voice-loader"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "dengjen-tts",
  "dengjen-tts-core",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-voices"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "bzip2 0.6.1",
  "dengjen-stt",
@@ -1974,7 +1974,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libdengjen"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "cbindgen",
  "dengjen-tts",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "libdengjen-app"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "cbindgen",
  "dengjen-app",
@@ -2004,7 +2004,7 @@ dependencies = [
 
 [[package]]
 name = "libdengjen-apple"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "libdengjen",
  "libdengjen-stt",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "libdengjen-stt"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "cbindgen",
  "dengjen-stt",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "libdengjen-voices"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "cbindgen",
  "dengjen-voices",
