@@ -55,6 +55,7 @@ subtle = { version = "2" }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 tracing = { version = "0.1" }
 tracing-core = { version = "0.1" }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = { version = "3", features = ["socks-proxy"] }
 
 [build-dependencies]

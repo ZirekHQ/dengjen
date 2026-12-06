@@ -8,6 +8,16 @@
  *   including from its own callback.
  * - Callbacks must not unload voices in a cycle (A's unloads B while B's unloads A, or any
  *   longer chain): each unload waits for the next one to return.
+ * - The libdengjenSetLogCallback callback runs on any library thread, possibly concurrently.
+ *   target and message are valid only until it returns; callback and user_data must stay valid
+ *   until the process exits. It must not unwind or throw into the library, and must not call
+ *   libdengjen or wait for a thread that does.
+ * - libdengjenSetLogCallback succeeds once per process: the callback and max_level cannot be
+ *   changed or removed. Events raised on the callback's own thread while it runs are dropped.
+ *   One failure can produce several error events. Messages can contain file paths.
+ * - Records that dependencies write through the Rust log crate do not reach the callback,
+ *   including the record of a panic caught at the library boundary: read that failure from
+ *   out_error. With or without a callback, Rust still prints a panic to stderr.
  */
 
 /* Generated with cbindgen:0.29.4 */
@@ -21,6 +31,16 @@
 #define PIPER_SYNTH_CONFIG_NO_SPEAKER UINT32_MAX
 
 #define DENGJEN_ABI_VERSION 1
+
+#define DENGJEN_LOG_ERROR 1
+
+#define DENGJEN_LOG_WARN 2
+
+#define DENGJEN_LOG_INFO 3
+
+#define DENGJEN_LOG_DEBUG 4
+
+#define DENGJEN_LOG_TRACE 5
 
 #define INVALID_SYNTHESIS_MODE 16
 
@@ -102,6 +122,11 @@ typedef struct SynthesisParams {
   void *user_data;
 } SynthesisParams;
 
+typedef void (*DengjenLogCallback)(int32_t level,
+                                   const char *target,
+                                   const char *message,
+                                   void *user_data);
+
 typedef uint8_t (*SpeechSynthesisCallback)(struct SynthesisEvent, void*);
 
 #ifdef __cplusplus
@@ -157,6 +182,11 @@ uint8_t libdengjenSpeakToFile(struct DengjenVoice *voice_ptr,
                               FfiStr text_ptr,
                               const struct SynthesisParams *params_ptr,
                               FfiStr out_filename_ptr,
+                              struct ExternError *out_error);
+
+void libdengjenSetLogCallback(DengjenLogCallback callback,
+                              void *user_data,
+                              int32_t max_level,
                               struct ExternError *out_error);
 
 #ifdef __cplusplus

@@ -21,10 +21,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 mod delivery;
+mod logging;
 mod ort_env;
 mod synthesis;
 
 use delivery::{DeliveryThreads, Job};
+pub use logging::*;
 use ort_env::init_ort_environment;
 #[cfg(feature = "ort-dylib")]
 use ort_env::set_ort_dylib_path;
@@ -167,7 +169,7 @@ impl InFlight {
             .name("dengjen_unload".to_string())
             .spawn(move || while in_flight.run_next_queued() {});
         if let Err(error) = spawned {
-            log::warn!("no thread for the requests queued behind an unload: {error}");
+            tracing::warn!("no thread for the requests queued behind an unload: {error}");
         }
     }
 
