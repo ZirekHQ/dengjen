@@ -6,8 +6,9 @@ use subtle::ConstantTimeEq;
 use tonic::{Request, Status};
 
 pub(crate) const AUTH_TOKEN_VAR: &str = "DENGJEN_GRPC_AUTH_TOKEN";
+pub(crate) const ALLOW_UNAUTHENTICATED_VAR: &str = "DENGJEN_GRPC_ALLOW_UNAUTHENTICATED";
 
-/// Requires `authorization: Bearer <token>` on every request when a token is configured.
+/// Requires `authorization: Bearer <token>` on every request unless the operator opted out.
 #[derive(Clone)]
 pub(crate) struct Authenticator {
     token: Option<Arc<[u8]>>,
@@ -21,46 +22,63 @@ impl fmt::Debug for Authenticator {
     }
 }
 
-/// The token variable is set but holds a value no client could send.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum InvalidToken {
-    NotUtf8,
+/// Configuration errors that stop the server from starting.
+#[derive(PartialEq, Eq)]
+pub(crate) enum AuthConfigError {
+    NotUtf8(&'static str),
     NotVisibleAscii,
+    MissingToken,
+    InvalidOptOut,
 }
 
-impl fmt::Display for InvalidToken {
+impl fmt::Display for AuthConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = match self {
-            Self::NotUtf8 => "is not valid UTF-8",
-            Self::NotVisibleAscii => "must contain only visible ASCII characters",
-        };
-        write!(f, "{AUTH_TOKEN_VAR} {reason}")
+        match self {
+            Self::NotUtf8(var) => write!(f, "{var} is not valid UTF-8"),
+            Self::NotVisibleAscii => write!(
+                f,
+                "{AUTH_TOKEN_VAR} must contain only visible ASCII characters"
+            ),
+            Self::MissingToken => write!(
+                f,
+                "{AUTH_TOKEN_VAR} is not set: set it to a random token that every client sends as \
+                 `authorization: Bearer <token>`, or set {ALLOW_UNAUTHENTICATED_VAR}=1 to let any \
+                 local process call this server"
+            ),
+            Self::InvalidOptOut => write!(f, "{ALLOW_UNAUTHENTICATED_VAR} must be 1 or unset"),
+        }
     }
 }
 
-impl std::error::Error for InvalidToken {}
+// Debug mirrors Display because `main` returns this error, and Rust prints a returned error with `Debug`.
+impl fmt::Debug for AuthConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for AuthConfigError {}
+
+type Lookup<'a> = dyn Fn(&'static str) -> Result<Option<String>, AuthConfigError> + 'a;
 
 impl Authenticator {
-    /// An unset, empty or whitespace-only token disables the check.
+    /// A non-blank opt-out other than `1` is always an error. A set token wins over the opt-out, and without
+    /// a token the opt-out must be `1`.
     pub(crate) fn from_lookup(
-        lookup: impl Fn(&str) -> Result<Option<String>, InvalidToken>,
-    ) -> Result<Self, InvalidToken> {
-        lookup(AUTH_TOKEN_VAR)?
-            .map(|raw| raw.trim().to_owned())
-            .filter(|token| !token.is_empty())
-            .map(|token| match token.bytes().all(|b| b.is_ascii_graphic()) {
-                true => Ok(Arc::from(token.into_bytes())),
-                false => Err(InvalidToken::NotVisibleAscii),
-            })
-            .transpose()
-            .map(|token| Self { token })
+        lookup: impl Fn(&'static str) -> Result<Option<String>, AuthConfigError>,
+    ) -> Result<Self, AuthConfigError> {
+        match (configured_token(&lookup)?, opted_out(&lookup)?) {
+            (Some(token), _) => Ok(Self { token: Some(token) }),
+            (None, true) => Ok(Self { token: None }),
+            (None, false) => Err(AuthConfigError::MissingToken),
+        }
     }
 
-    pub(crate) fn from_env() -> Result<Self, InvalidToken> {
+    pub(crate) fn from_env() -> Result<Self, AuthConfigError> {
         Self::from_lookup(|name| match std::env::var(name) {
             Ok(value) => Ok(Some(value)),
             Err(std::env::VarError::NotPresent) => Ok(None),
-            Err(std::env::VarError::NotUnicode(_)) => Err(InvalidToken::NotUtf8),
+            Err(std::env::VarError::NotUnicode(_)) => Err(AuthConfigError::NotUtf8(name)),
         })
     }
 
@@ -86,6 +104,32 @@ impl Authenticator {
     }
 }
 
+fn trimmed_value(
+    lookup: &Lookup<'_>,
+    var: &'static str,
+) -> Result<Option<String>, AuthConfigError> {
+    Ok(lookup(var)?
+        .map(|raw| raw.trim().to_owned())
+        .filter(|value| !value.is_empty()))
+}
+
+fn configured_token(lookup: &Lookup<'_>) -> Result<Option<Arc<[u8]>>, AuthConfigError> {
+    trimmed_value(lookup, AUTH_TOKEN_VAR)?
+        .map(|token| match token.bytes().all(|b| b.is_ascii_graphic()) {
+            true => Ok(Arc::from(token.into_bytes())),
+            false => Err(AuthConfigError::NotVisibleAscii),
+        })
+        .transpose()
+}
+
+fn opted_out(lookup: &Lookup<'_>) -> Result<bool, AuthConfigError> {
+    match trimmed_value(lookup, ALLOW_UNAUTHENTICATED_VAR)?.as_deref() {
+        None => Ok(false),
+        Some("1") => Ok(true),
+        Some(_) => Err(AuthConfigError::InvalidOptOut),
+    }
+}
+
 fn bearer_token<T>(request: &Request<T>) -> Option<&[u8]> {
     let value = request.metadata().get("authorization")?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
@@ -101,24 +145,37 @@ mod tests {
 
     const TOKEN: &str = "s3cret-token-value";
 
-    fn build(pairs: &[(&str, &str)]) -> Authenticator {
+    fn configure(pairs: &[(&str, &str)]) -> Result<Authenticator, AuthConfigError> {
         let map: HashMap<String, String> = pairs
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        Authenticator::from_lookup(|name| Ok(map.get(name).cloned())).unwrap()
+        Authenticator::from_lookup(|name| Ok(map.get(name).cloned()))
+    }
+
+    fn build(pairs: &[(&str, &str)]) -> Authenticator {
+        configure(pairs).unwrap()
     }
 
     fn enforcing() -> Authenticator {
         build(&[(AUTH_TOKEN_VAR, TOKEN)])
     }
 
+    fn opted_out() -> Authenticator {
+        build(&[(ALLOW_UNAUTHENTICATED_VAR, "1")])
+    }
+
     #[test]
-    fn an_unreadable_token_is_an_error_not_open_mode() {
-        let result = Authenticator::from_lookup(|_| Err(InvalidToken::NotUtf8));
-        assert_eq!(result.unwrap_err(), InvalidToken::NotUtf8);
+    fn an_unreadable_variable_is_an_error_naming_it() {
+        for var in [AUTH_TOKEN_VAR, ALLOW_UNAUTHENTICATED_VAR] {
+            let result = Authenticator::from_lookup(|name| match name == var {
+                true => Err(AuthConfigError::NotUtf8(name)),
+                false => Ok(None),
+            });
+            assert_eq!(result.unwrap_err(), AuthConfigError::NotUtf8(var));
+        }
         assert_eq!(
-            InvalidToken::NotUtf8.to_string(),
+            AuthConfigError::NotUtf8(AUTH_TOKEN_VAR).to_string(),
             "DENGJEN_GRPC_AUTH_TOKEN is not valid UTF-8"
         );
     }
@@ -126,13 +183,75 @@ mod tests {
     #[test]
     fn a_token_no_client_could_send_is_an_error_not_a_dead_server() {
         for token in ["sëcret", "two words", "tab\tinside", "nul\u{0}"] {
-            let result = Authenticator::from_lookup(|_| Ok(Some(token.to_owned())));
+            let result = configure(&[(AUTH_TOKEN_VAR, token)]);
             assert_eq!(
                 result.unwrap_err(),
-                InvalidToken::NotVisibleAscii,
+                AuthConfigError::NotVisibleAscii,
                 "{token:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_missing_or_blank_token_refuses_to_start() {
+        for pairs in [&[][..], &[(AUTH_TOKEN_VAR, "  \t ")][..]] {
+            assert_eq!(
+                configure(pairs).unwrap_err(),
+                AuthConfigError::MissingToken,
+                "{pairs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_token_and_the_opt_out() {
+        let message = AuthConfigError::MissingToken.to_string();
+        assert!(message.contains(AUTH_TOKEN_VAR), "{message}");
+        assert!(
+            message.contains(&format!("{ALLOW_UNAUTHENTICATED_VAR}=1")),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_blank_opt_out_counts_as_unset() {
+        assert_eq!(
+            configure(&[(ALLOW_UNAUTHENTICATED_VAR, " ")]).unwrap_err(),
+            AuthConfigError::MissingToken
+        );
+    }
+
+    #[test]
+    fn the_opt_out_accepts_only_1() {
+        for value in ["0", "true", "yes", "2", "1 1"] {
+            assert_eq!(
+                configure(&[(ALLOW_UNAUTHENTICATED_VAR, value)]).unwrap_err(),
+                AuthConfigError::InvalidOptOut,
+                "{value:?}"
+            );
+        }
+        assert!(AuthConfigError::InvalidOptOut
+            .to_string()
+            .contains(ALLOW_UNAUTHENTICATED_VAR));
+    }
+
+    #[test]
+    fn a_token_wins_over_the_opt_out() {
+        let auth = build(&[(AUTH_TOKEN_VAR, TOKEN), (ALLOW_UNAUTHENTICATED_VAR, "1")]);
+        assert!(auth.is_enforcing());
+        assert!(auth.intercept(request_with(None)).is_err());
+    }
+
+    #[test]
+    fn an_invalid_opt_out_is_an_error_even_with_a_token() {
+        let result = configure(&[(AUTH_TOKEN_VAR, TOKEN), (ALLOW_UNAUTHENTICATED_VAR, "true")]);
+        assert_eq!(result.err(), Some(AuthConfigError::InvalidOptOut));
+    }
+
+    #[test]
+    fn startup_errors_print_their_message_not_a_variant_name() {
+        let shown = format!("{:?}", AuthConfigError::MissingToken);
+        assert_eq!(shown, AuthConfigError::MissingToken.to_string());
     }
 
     fn request_with(header: Option<&str>) -> Request<()> {
@@ -150,8 +269,8 @@ mod tests {
     }
 
     #[test]
-    fn unset_token_lets_every_request_through() {
-        let auth = build(&[]);
+    fn the_opt_out_lets_every_request_through() {
+        let auth = opted_out();
         assert!(!auth.is_enforcing());
         assert!(auth.intercept(request_with(None)).is_ok());
         assert!(auth
@@ -160,8 +279,8 @@ mod tests {
     }
 
     #[test]
-    fn blank_token_counts_as_unset() {
-        let auth = build(&[(AUTH_TOKEN_VAR, "  \t ")]);
+    fn a_blank_token_with_the_opt_out_runs_open() {
+        let auth = build(&[(AUTH_TOKEN_VAR, "  \t "), (ALLOW_UNAUTHENTICATED_VAR, "1")]);
         assert!(!auth.is_enforcing());
         assert!(auth.intercept(request_with(None)).is_ok());
     }

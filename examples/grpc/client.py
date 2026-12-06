@@ -2,6 +2,7 @@
 
 Usage: python client.py [VOICE_MANIFEST_JSON] [--address HOST:PORT] [--out output.wav] [--text TEXT]
 The manifest and address default to DENGJEN_EXAMPLE_VOICE and DENGJEN_GRPC_ADDRESS (127.0.0.1:49314).
+When DENGJEN_GRPC_AUTH_TOKEN is set, every call sends it as a bearer token.
 
 The server streams raw 16-bit PCM (no WAV header); write_pcm wraps it using the voice's AudioFormat.
 
@@ -20,6 +21,19 @@ import grpc
 import dengjen_grpc_pb2 as pb
 import dengjen_grpc_pb2_grpc as rpc
 # end::stubs[]
+
+
+# tag::channel[]
+def open_channel(address):
+    token = os.environ.get("DENGJEN_GRPC_AUTH_TOKEN", "").strip()
+    if not token:
+        return grpc.insecure_channel(address)
+    # Local credentials keep the plaintext loopback connection and let gRPC attach the token to every call.
+    credentials = grpc.composite_channel_credentials(
+        grpc.local_channel_credentials(), grpc.access_token_call_credentials(token)
+    )
+    return grpc.secure_channel(address, credentials)
+# end::channel[]
 
 
 # tag::load[]
@@ -60,7 +74,7 @@ def write_pcm(path, pcm, audio):
 
 
 def run(args):
-    with grpc.insecure_channel(args.address) as channel:
+    with open_channel(args.address) as channel:
         stub = rpc.DengjenGrpcStub(channel)
         print("server version:", stub.GetDengjenVersion(pb.Empty()).version)
         voice = load_voice(stub, args.manifest)

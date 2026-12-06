@@ -59,8 +59,8 @@ pub(super) fn log_authentication_mode(authenticator: &Authenticator) {
         log::info!("Dengjen GRPC authentication: bearer token required on every call");
     } else {
         log::warn!(
-            "{} is not set: any local process can call this server. A future release will refuse to start without it.",
-            auth::AUTH_TOKEN_VAR
+            "{}=1 turns authentication off: any local process can call this server.",
+            auth::ALLOW_UNAUTHENTICATED_VAR
         );
     }
 }
