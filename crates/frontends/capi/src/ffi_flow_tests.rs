@@ -444,6 +444,54 @@ fn unloading_another_voice_from_a_callback_still_drains_it() {
     unsafe { libdengjenUnloadDengjenVoice(owner) };
 }
 
+static CYCLE_VOICES: [std::sync::atomic::AtomicPtr<DengjenVoice>; 2] = [
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+];
+static CYCLE_CALLBACKS_ENTERED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Waits until both callbacks run, then unloads the voice in slot `OTHER`.
+extern "C" fn unload_in_a_cycle<const OTHER: usize>(
+    event: SynthesisEvent,
+    user_data: *mut c_void,
+) -> u8 {
+    let other = CYCLE_VOICES[OTHER].swap(std::ptr::null_mut(), Ordering::SeqCst);
+    if !other.is_null() {
+        CYCLE_CALLBACKS_ENTERED.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while CYCLE_CALLBACKS_ENTERED.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // SAFETY: both voices are live, and the test does not use them again.
+        unsafe { libdengjenUnloadDengjenVoice(other) };
+    }
+    record_event(event, user_data)
+}
+
+#[test]
+fn voices_unloading_each_other_from_callbacks_both_return() {
+    static FIRST_LOG: EventLog = EventLog::new();
+    static SECOND_LOG: EventLog = EventLog::new();
+    let _all_threads_free = exclusive_use_of_delivery_threads();
+    let voices = [
+        voice_with(Script::SlowStream),
+        voice_with(Script::SlowStream),
+    ];
+    CYCLE_VOICES[0].store(voices[0], Ordering::SeqCst);
+    CYCLE_VOICES[1].store(voices[1], Ordering::SeqCst);
+
+    let mut first = params(synth_mode::SYNTH_MODE_LAZY, 1, &FIRST_LOG);
+    first.callback = Some(unload_in_a_cycle::<1>);
+    let mut second = params(synth_mode::SYNTH_MODE_LAZY, 1, &SECOND_LOG);
+    second.callback = Some(unload_in_a_cycle::<0>);
+    assert!(speak(voices[0], first).get_code().is_success());
+    assert!(speak(voices[1], second).get_code().is_success());
+
+    assert!(FIRST_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
+    assert!(SECOND_LOG.wait_for(synth_event::SYNTH_EVENT_FINISHED, 1));
+}
+
 static QUEUED_VOICE: std::sync::atomic::AtomicPtr<DengjenVoice> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static QUEUED_VOICE_REQUESTS_ACCEPTED: AtomicBool = AtomicBool::new(false);

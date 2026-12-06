@@ -24,6 +24,7 @@ mod delivery;
 mod logging;
 mod ort_env;
 mod synthesis;
+mod unload_waits;
 
 use delivery::{DeliveryThreads, Job};
 pub use logging::*;
@@ -33,6 +34,7 @@ use ort_env::set_ort_dylib_path;
 #[cfg(test)]
 use synthesis::CancelSlotGuard;
 use synthesis::{_cancel, _load_voice, _synthesize, _synthesize_to_file};
+use unload_waits::UnloadWait;
 
 #[repr(transparent)]
 struct UserDataPtr(*mut c_void);
@@ -194,11 +196,16 @@ impl InFlight {
         self.closing.store(true, Ordering::Release);
         // A callback that unloads its own voice runs on one of its workers; waiting there would
         // never end. Unloading a different voice from a callback still drains that voice.
-        if ACTIVE_WORKER_VOICE.with(std::cell::Cell::get) == self.identity() {
+        let current_voice = ACTIVE_WORKER_VOICE.with(std::cell::Cell::get);
+        if current_voice == self.identity() {
             VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(self.identity()));
             return;
         }
         self.run_queued_aside();
+        let Some(_wait) = UnloadWait::begin(current_voice, self.identity()) else {
+            tracing::warn!("voices are unloading each other from callbacks: not waiting for one");
+            return;
+        };
         let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
         while *running > 0 {
             running = self.idle.wait(running).unwrap_or_else(|p| p.into_inner());
@@ -634,14 +641,17 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
 
 /// Stops running nonblocking synthesis, waits for its workers to finish, then frees the voice.
 /// A callback can unload another voice while every worker is busy, unless a temporary thread
-/// cannot be started. Callbacks must not unload voices in a cycle, as each unload waits for the
-/// next.
+/// cannot be started.
 /// No nonblocking worker fires a callback after this returns, so its `user_data` may be released
-/// immediately afterwards. The exception is a call from inside a nonblocking callback of the same
-/// voice: it frees the voice without waiting. The synthesis running that callback sends no
-/// FINISHED event, but other nonblocking syntheses on the voice can still call back, so keep
-/// each one's `user_data` alive until its last event: FINISHED, an error event, or the event for
-/// which the callback returns non-zero.
+/// immediately afterwards, with two exceptions that free the voice without waiting:
+/// - A call from inside a nonblocking callback of the same voice. The synthesis running that
+///   callback sends no FINISHED event.
+/// - A call from a nonblocking callback that would close a cycle of unloads (A's callback
+///   unloads B while B's unloads A, or any longer chain). It logs a warning.
+///
+/// In both cases nonblocking syntheses on the voice can still call back, so keep each one's
+/// `user_data` alive until its last event: FINISHED, an error event, or the event for which the
+/// callback returns non-zero.
 ///
 /// Blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`) are
 /// not waited for. Do not unload a voice while one runs on it, including from its own callback.
