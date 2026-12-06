@@ -235,7 +235,7 @@ fn register(
 /// Sends the library's `tracing` events at `max_level` (a `DENGJEN_LOG_*` value) or more severe to
 /// `callback`. `target` names the source of the event; `message` is its text and fields, followed
 /// by the spans enclosing it. Records that dependencies write through the `log` crate are not sent.
-/// Without a callback the library writes no log output.
+/// Without a callback the library writes no log output; Rust still prints a panic to stderr.
 ///
 /// Succeeds once per process: the callback and `max_level` cannot be changed or removed. Fails with
 /// `NULL_POINTER` for a null `callback`, `INVALID_CONFIGURATION` for an unknown `max_level`, and
