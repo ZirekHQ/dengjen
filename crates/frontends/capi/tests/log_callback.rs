@@ -34,7 +34,10 @@ fn register(callback: DengjenLogCallback, max_level: i32) -> i32 {
     let user_data = std::ptr::from_ref(&RECORDS).cast_mut().cast();
     // SAFETY: `error` is a live slot, and `RECORDS` lives until the process exits.
     unsafe { libdengjenSetLogCallback(callback, user_data, max_level, &mut error) };
-    error.get_code().code()
+    let code = error.get_code().code();
+    // SAFETY: the message is not read again.
+    unsafe { error.manually_release() };
+    code
 }
 
 fn load_invalid_voice() {
@@ -47,6 +50,8 @@ fn load_invalid_voice() {
     // SAFETY: `path` is NUL-terminated and `error` is a live slot.
     let voice = unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_cstr(&path), &mut error) };
     std::fs::remove_dir_all(&dir).unwrap();
+    // SAFETY: the message is not read again.
+    unsafe { error.manually_release() };
     assert!(voice.is_null());
 }
 

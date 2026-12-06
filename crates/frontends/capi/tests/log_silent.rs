@@ -15,6 +15,8 @@ fn load_invalid_voice() -> ExitCode {
     // SAFETY: `path` is NUL-terminated and `error` is a live slot.
     let voice = unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_cstr(&path), &mut error) };
     std::fs::remove_dir_all(&dir).unwrap();
+    // SAFETY: the message is not read again.
+    unsafe { error.manually_release() };
     if voice.is_null() {
         ExitCode::SUCCESS
     } else {

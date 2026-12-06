@@ -17,5 +17,8 @@ fn rejects_registration_when_the_host_owns_the_subscriber() {
             &mut error,
         )
     };
-    assert_eq!(error.get_code().code(), error_codes::OPERATION_ERROR);
+    let code = error.get_code().code();
+    // SAFETY: the message is not read again.
+    unsafe { error.manually_release() };
+    assert_eq!(code, error_codes::OPERATION_ERROR);
 }
