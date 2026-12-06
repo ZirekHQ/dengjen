@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = ["espeak", "kurmanji"]
-espeak = ["dengjen-tts-piper/espeak", "dengjen-tts-kokoro/espeak", "dengjen-tts-melotts/espeak"]
+espeak = ["dep:dengjen-espeak-phonemizer", "dengjen-tts-piper/espeak", "dengjen-tts-kokoro/espeak", "dengjen-tts-melotts/espeak"]
 japanese = ["dengjen-tts-kokoro/japanese"]
 hebrew = ["dengjen-tts-piper/hebrew"]
 pinyin = ["dengjen-tts-piper/pinyin", "dengjen-tts-melotts/pinyin"]
@@ -28,6 +28,7 @@ stt = ["dep:dengjen-stt"]
 [dependencies]
 async-stream = "0.3.5"
 log = "0.4.18"
+dengjen-espeak-phonemizer = { workspace = true, optional = true }
 dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts.workspace = true
 dengjen-tts-piper.workspace = true

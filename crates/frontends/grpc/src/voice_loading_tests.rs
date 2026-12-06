@@ -146,6 +146,22 @@ async fn run_blocking_reports_a_panicking_task_as_an_error() {
 }
 
 #[tokio::test]
+async fn version_rpc_reports_the_linked_espeak_ng_version() {
+    let reply = DengjenGrpcService::new()
+        .get_dengjen_version(Request::new(grpc::Empty {}))
+        .await
+        .expect("the version needs no voice")
+        .into_inner();
+
+    assert_eq!(reply.version, env!("CARGO_PKG_VERSION"));
+    if cfg!(feature = "espeak") {
+        assert!(reply.espeak_ng_version.starts_with("1."));
+    } else {
+        assert_eq!(reply.espeak_ng_version, "");
+    }
+}
+
+#[tokio::test]
 async fn load_voice_rpc_reports_not_found_for_a_missing_config_path() {
     let service = DengjenGrpcService::new();
     let request = Request::new(grpc::VoiceConfigLocation {

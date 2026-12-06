@@ -19,6 +19,8 @@ pub const espeakCHARS_UTF8: u32 = 1;
 
 extern "C" {
 
+    pub fn espeak_Info(path_data: *mut *const c_char) -> *const c_char;
+
     pub fn espeak_SetVoiceByName(name: *const c_char) -> espeak_ERROR;
 
     pub fn espeak_Initialize(

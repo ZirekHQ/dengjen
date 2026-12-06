@@ -1016,6 +1016,7 @@ name = "dengjen-tts-grpc"
 version = "4.0.3"
 dependencies = [
  "async-stream",
+ "dengjen-espeak-phonemizer",
  "dengjen-stt",
  "dengjen-tts",
  "dengjen-tts-core",

@@ -603,6 +603,16 @@ fn build_synthesis_stream(
     }
 }
 
+#[cfg(feature = "espeak")]
+fn espeak_ng_version() -> String {
+    dengjen_espeak_phonemizer::library_version().unwrap_or_default()
+}
+
+#[cfg(not(feature = "espeak"))]
+fn espeak_ng_version() -> String {
+    String::new()
+}
+
 #[tonic::async_trait]
 impl DengjenGrpc for DengjenGrpcService {
     async fn get_dengjen_version(
@@ -611,6 +621,7 @@ impl DengjenGrpc for DengjenGrpcService {
     ) -> Result<Response<grpc::Version>, Status> {
         Ok(Response::new(grpc::Version {
             version: env!("CARGO_PKG_VERSION").into(),
+            espeak_ng_version: espeak_ng_version(),
         }))
     }
 
