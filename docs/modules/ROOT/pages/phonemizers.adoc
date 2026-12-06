@@ -18,7 +18,7 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 
 |Piper
 |`phoneme_type: "text"`
-|None — raw passthrough, for voices already trained on phonemic/symbol text.
+|None — for voices already trained on phonemic/symbol text. Input is only NFD-normalized (as in upstream Piper), so `phoneme_id_map` keys must be in decomposed form.
 
 |Piper
 |`phoneme_type: "hebrew"`

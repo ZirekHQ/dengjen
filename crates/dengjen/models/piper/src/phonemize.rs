@@ -3,6 +3,7 @@ use crate::config::{ModelConfig, PhonemeType};
 use dengjen_tts_core::DengjenError;
 use dengjen_tts_core::{DengjenResult, Phonemes};
 use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 mod hebrew;
 mod pinyin;
@@ -56,7 +57,8 @@ pub(crate) fn phonemize_dispatch(
 ) -> Option<DengjenResult<Phonemes>> {
     match phoneme_type {
         PhonemeType::Espeak => None,
-        PhonemeType::Text => Some(Ok(vec![text.to_string()].into())),
+        // Upstream Piper keys text voice maps by NFD codepoints.
+        PhonemeType::Text => Some(Ok(vec![text.nfd().collect::<String>()].into())),
         PhonemeType::Hebrew => Some(engines.hebrew.phonemize(text)),
         PhonemeType::Pinyin => Some(engines.pinyin.phonemize(text)),
         #[cfg(feature = "kurmanji")]
@@ -99,6 +101,20 @@ mod tests {
     fn phonemize_dispatch_passes_text_through_unchanged_for_text_phoneme_type() {
         let result = dispatch(PhonemeType::Text, "hello").unwrap().unwrap();
         assert_eq!(result.sentences(), &vec!["hello".to_string()]);
+    }
+
+    #[test]
+    fn text_voice_ids_for_a_precomposed_letter_match_the_decomposed_form() {
+        let map = std::collections::HashMap::from([
+            ("e".to_string(), vec![4]),
+            ("\u{0301}".to_string(), vec![5]),
+        ]);
+        let ids = |text: &str| {
+            let phonemes = dispatch(PhonemeType::Text, text).unwrap().unwrap();
+            crate::config::map_phonemes_to_ids(&map, &phonemes.sentences()[0], 3, 1, 2)
+        };
+        assert_eq!(ids("\u{00E9}"), vec![1, 3, 4, 3, 5, 3, 2]);
+        assert_eq!(ids("\u{00E9}"), ids("e\u{0301}"));
     }
 
     #[cfg(feature = "hebrew")]
