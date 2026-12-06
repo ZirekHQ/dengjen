@@ -80,9 +80,9 @@ gRPC, C API and Python frontends) phonemizes `j*` presets with jpreprocess, a Ru
 OpenJTalk, and misaki's katakana-to-phoneme table. Without the feature, `j*` presets use eSpeak.
 
 The feature needs a jpreprocess-format NAIST-jdic dictionary, which the binary does not bundle.
-Download `naist-jdic-jpreprocess.tar.gz` from the jpreprocess `v0.15.0` release (the dictionary
-version must match the crate version), extract it, and set `DENGJEN_JA_DICT_DIR` to the extracted
-directory. With the variable unset, a Kokoro config that lists `j*` voices still loads, and
+Download `naist-jdic-jpreprocess.tar.gz` from the jpreprocess `v0.17.0` release (the dictionary
+version must match the crate version, so a `v0.15.0` dictionary no longer loads), extract it, and
+set `DENGJEN_JA_DICT_DIR` to the extracted directory. With the variable unset, a Kokoro config that lists `j*` voices still loads, and
 synthesizing with a `j*` preset fails with an error naming the variable; other presets are
 unaffected. A variable pointing at a directory that is not a valid, matching dictionary fails the
 load with an error naming the variable.
