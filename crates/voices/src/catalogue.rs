@@ -144,7 +144,7 @@ fn convert_entry((key, raw): (String, RawVoice)) -> VoiceResult<(String, Voice)>
     Ok((key, voice))
 }
 
-fn check_keys(voices: &BTreeMap<String, Voice>) -> VoiceResult<()> {
+pub(crate) fn check_keys(voices: &BTreeMap<String, Voice>) -> VoiceResult<()> {
     let mut seen = HashSet::new();
     voices.keys().try_for_each(|key| {
         seen.insert(key.to_lowercase())

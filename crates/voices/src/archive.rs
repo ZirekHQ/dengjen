@@ -86,6 +86,14 @@ fn verified(dir: &Path, member: &Member) -> VoiceResult<VoiceFile> {
     })
 }
 
+fn not_cancelled(cancelled: &dyn Fn() -> bool) -> VoiceResult<()> {
+    if cancelled() {
+        Err(VoiceError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
 fn archive_paths(dir: &Path, voice: &Voice) -> VoiceResult<Vec<PathBuf>> {
     voice
         .files
@@ -109,8 +117,9 @@ pub(crate) fn unpack(
     let files = packed
         .members
         .iter()
-        .map(|member| verified(dir, member))
+        .map(|member| not_cancelled(cancelled).and_then(|()| verified(dir, member)))
         .collect::<VoiceResult<_>>()?;
+    not_cancelled(cancelled)?;
     // The archive goes last: a failed or cancelled unpack is retried without a new download.
     archives
         .iter()

@@ -205,6 +205,57 @@ fn cancelling_while_unpacking_stops_before_commit() {
 }
 
 #[test]
+fn model_ids_that_differ_only_in_case_are_rejected() {
+    let bytes = full_archive();
+    let upper = ModelEntry {
+        id: "Tiny-Model",
+        ..entry(&bytes, b"a 1\n")
+    };
+    let lower = ModelEntry {
+        id: "tiny-model",
+        ..entry(&bytes, b"a 1\n")
+    };
+
+    let result = Catalogue::speech_models(&[upper, lower]);
+
+    assert!(
+        matches!(&result, Err(VoiceError::CatalogueParse(reason)) if reason.contains("collides")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn cancelling_after_the_members_are_verified_keeps_the_archive() {
+    let bytes = full_archive();
+    let calls = Cell::new(0usize);
+    let dir = tempfile::tempdir().unwrap();
+    let counting = manager(dir.path(), bytes.clone(), entry(&bytes, b"a 1\n"));
+    counting
+        .install(ID, &mut |_| {}, &|| {
+            calls.set(calls.get() + 1);
+            false
+        })
+        .unwrap();
+
+    let last = calls.get();
+    let again = tempfile::tempdir().unwrap();
+    let cancelling = manager(again.path(), bytes.clone(), entry(&bytes, b"a 1\n"));
+    let archive = again.path().join(".staging/stt").join(ID).join(ARCHIVE);
+    let seen = Cell::new(0usize);
+    let kept = Cell::new(true);
+    let result = cancelling.install(ID, &mut |_| {}, &|| {
+        seen.set(seen.get() + 1);
+        let cancel = seen.get() >= last;
+        kept.set(kept.get() && (archive.is_file() || !cancel));
+        cancel
+    });
+
+    assert_eq!(result, Err(VoiceError::Cancelled));
+    assert!(kept.get());
+    assert_eq!(cancelling.installed().unwrap(), []);
+}
+
+#[test]
 fn the_speech_model_type_has_a_built_in_catalogue_and_needs_no_network() {
     let dir = tempfile::tempdir().unwrap();
     let requested = Arc::new(Mutex::new(Vec::new()));

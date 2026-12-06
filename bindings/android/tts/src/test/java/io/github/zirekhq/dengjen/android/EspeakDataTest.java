@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -84,7 +85,7 @@ public class EspeakDataTest {
   public void removesAnAbandonedUnpackButNotOneThatMayStillBeRunning() throws IOException {
     File abandoned = tmp.newFolder("unpack-abandoned");
     Files.write(new File(abandoned, "partial").toPath(), new byte[] {1});
-    abandoned.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+    assertTrue(abandoned.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000L));
     tmp.newFolder("unpack-running");
 
     EspeakData.install(source(zip("espeak-ng-data/phontab", "tab")), "abc", tmp.getRoot());

@@ -1,12 +1,13 @@
 //! The built-in speech recognition catalogue: each model is one `.tar.bz2` holding
 //! [`dengjen_stt::MODEL_FILE`] and [`dengjen_stt::TOKENS_FILE`].
 
-use crate::catalogue::{Catalogue, Language, Voice, VoiceFile};
+use crate::catalogue::{check_keys, Catalogue, Language, Voice, VoiceFile};
 use crate::digest::Digest;
 use crate::error::VoiceResult;
 use crate::validate::{file_name, validate_key};
 use dengjen_stt::catalogue::{ModelEntry, CATALOGUE};
 use dengjen_stt::{MODEL_FILE, TOKENS_FILE};
+use std::collections::BTreeMap;
 
 /// The model type directory speech recognition models install into.
 pub const STT_MODEL_TYPE: &str = "stt";
@@ -74,10 +75,11 @@ impl Catalogue {
     /// A catalogue of speech recognition models. Each voice's one file is the entry's archive,
     /// resolved against the manager's files base URL by its file name.
     pub fn speech_models(entries: &[ModelEntry]) -> VoiceResult<Self> {
-        let voices = entries
+        let voices: BTreeMap<String, Voice> = entries
             .iter()
             .map(|entry| voice(entry).map(|voice| (voice.key.clone(), voice)))
             .collect::<VoiceResult<_>>()?;
+        check_keys(&voices)?;
         let packed = entries
             .iter()
             .map(|entry| (entry.id.to_owned(), packed(entry)))
