@@ -12,6 +12,9 @@ on:
       go_ahead:
         description: "'true' once the checks before the irreversible publishes passed"
         value: ${{ jobs.go-ahead.outputs.ready }}
+      published_version:
+        description: "Version whose crates and gRPC release went out; empty otherwise"
+        value: ${{ jobs.published.outputs.version }}
     inputs:
       new_tag:
         required: false
@@ -394,8 +397,24 @@ jobs:
           bash scripts/central-deployment.sh drop "${DEPLOYMENT_ID}"
           echo "::warning::Dropped Maven Central deployment ${DEPLOYMENT_ID}. Retry this release with \"Re-run all jobs\", not \"Re-run failed jobs\"."
 
+  # Tells prepare-release.yaml what it can smoke test once its own PyPI upload is done.
+  published:
+    needs: [tag-and-release, crates, grpc]
+    if: >-
+      !cancelled() && inputs.new_tag != '' && inputs.dry_run != true &&
+      needs.crates.result == 'success' && needs.grpc.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.published.outputs.version }}
+    steps:
+      - id: published
+        env:
+          VERSION: ${{ needs.tag-and-release.outputs.version }}
+        run: echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
   # Installs what just reached crates.io and PyPI and synthesizes once. Runs on the push path only:
-  # the override path publishes to PyPI from prepare-release.yaml, after this workflow returns.
+  # the override path publishes to PyPI after this workflow returns, so prepare-release.yaml runs it.
   smoke:
     name: Post-publish smoke
     needs: [tag-and-release, crates, pypi, grpc]
