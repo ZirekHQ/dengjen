@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.util.zip.ZipEntry;
@@ -18,27 +19,35 @@ final class EspeakData {
   private static final String PREFIX = "espeak-";
   private static final String STAGING_PREFIX = "unpack-";
   private static final String MARKER = "espeak-ng-data/phontab";
-  private static final long ABANDONED_AFTER_MILLIS = 60 * 60 * 1000L;
 
   private EspeakData() {}
 
   /**
    * Returns the directory holding {@code espeak-ng-data} for {@code version}, unpacking it under
    * {@code root} first when it is not there, and deleting the other versions and abandoned unpacks.
+   * Blocks while another process installs under the same {@code root}.
    */
   static synchronized File install(Source zip, String version, File root) throws IOException {
-    File target = new File(root, PREFIX + version);
-    if (!target.isDirectory()) {
-      publish(zip, root, target);
+    Files.createDirectories(root.toPath());
+    // synchronized stays: a FileLock excludes other processes, not other threads.
+    try (FileChannel channel =
+            FileChannel.open(
+                new File(root.getPath() + ".lock").toPath(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE);
+        FileLock lock = channel.lock()) {
+      File target = new File(root, PREFIX + version);
+      if (!target.isDirectory()) {
+        publish(zip, root, target);
+      }
+      removeOtherVersions(root, target);
+      removeAbandonedUnpacks(root);
+      return target;
     }
-    removeOtherVersions(root, target);
-    removeAbandonedUnpacks(root);
-    return target;
   }
 
   /** Renames a complete unpack into place, so a directory at {@code target} is never partial. */
   private static void publish(Source zip, File root, File target) throws IOException {
-    Files.createDirectories(root.toPath());
     File staging = Files.createTempDirectory(root.toPath(), STAGING_PREFIX).toFile();
     try {
       unpack(zip, staging);
@@ -88,12 +97,9 @@ final class EspeakData {
         root.listFiles((dir, name) -> name.startsWith(PREFIX) && !name.equals(keep.getName())));
   }
 
-  /** The age limit spares the unpack another process of the app may be running. */
+  /** Only safe under the install lock, which makes every staging directory found abandoned. */
   private static void removeAbandonedUnpacks(File root) {
-    long cutoff = System.currentTimeMillis() - ABANDONED_AFTER_MILLIS;
-    deleteAll(
-        root.listFiles(
-            f -> f.getName().startsWith(STAGING_PREFIX) && f.lastModified() < cutoff));
+    deleteAll(root.listFiles((dir, name) -> name.startsWith(STAGING_PREFIX)));
   }
 
   private static void deleteAll(File[] files) {
