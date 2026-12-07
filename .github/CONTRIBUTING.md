@@ -196,6 +196,42 @@ step is idempotent (skips an artifact already published):
   of these workflow files, which won't have the `new_tag` input or the `workflow_call` trigger this
   retry path depends on.
 
+### A tagged commit that needs a fix
+
+Both retries above build the tagged commit. When that commit itself is broken, the tag may move
+only if nothing was published from it. Otherwise leave the tag and release a new patch version.
+
+Check all of these for `X.Y.Z` before touching the tag:
+
+- No run of this release is still running or waiting for approval.
+- crates.io has no `X.Y.Z` of any crate that `publish-crates.yaml` publishes.
+- PyPI has no `pydengjen` `X.Y.Z`.
+- Maven Central has no `dengjen-tts` `X.Y.Z`, and neither `dengjen-tts-natives` nor
+  `dengjen-stt-natives` was first published by this release. A staged deployment does not show
+  there: drop any the release left behind, in the Central Portal or with
+  `scripts/central-deployment.sh drop <deployment-id>`.
+- `ZirekHQ/dengjen-tts-go` has no `vX.Y.Z` tag, and no run pushed one and rolled it back (the Go
+  module proxy may have cached it).
+- There is no GitHub release for `vX.Y.Z`, `grpc-release-vX.Y.Z` or `java-vX.Y.Z`. Releases here are
+  immutable: a published release's tag name cannot be reused, even after deleting the release.
+
+A lookup that fails for any reason other than "not found" proves nothing; repeat it.
+
+Then:
+
+1. Merge the fix into `main`. `Cargo.toml` must still say `X.Y.Z`; if `main` has moved to a newer
+   version, release that instead. Everything else merged since the tag ships too.
+2. Run **Prepare release** from `main` with `new_tag: vX.Y.Z` and `dry_run` set. The old tag can stay
+   for this run.
+3. When it passes, delete the tag: `git push origin :refs/tags/vX.Y.Z`. The `Release Immutability`
+   tag ruleset blocks this for everyone it does not exempt.
+4. Run **Prepare release** from `main` again with `new_tag: vX.Y.Z`, without `dry_run`. It creates the
+   tag on the current commit and publishes. If `main` has advanced since the dry run, dry-run again
+   first.
+
+Never re-run jobs of the old release run: they still build the old commit and can publish it as
+`X.Y.Z`.
+
 ## Getting started
 
 See [README.md](../README.md) for build instructions and [AGENTS.md](../AGENTS.md) for the lint
