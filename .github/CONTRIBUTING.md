@@ -226,7 +226,11 @@ Then:
 3. When it passes, delete the tag: `git push origin :refs/tags/vX.Y.Z`. The `Release Immutability`
    tag ruleset blocks this for everyone it does not exempt.
 4. Run **Prepare release** from `main` again with `new_tag: vX.Y.Z`, without `dry_run`. It creates the
-   tag on the current commit and publishes.
+   tag on the current commit and publishes. If `main` has advanced since the dry run, dry-run again
+   first.
+
+Never re-run jobs of the old release run: they still build the old commit and can publish it as
+`X.Y.Z`.
 
 ## Getting started
 
