@@ -88,7 +88,7 @@ jobs:
           find "$RUNNER_TEMP/baseline" -name Cargo.toml -not -path '*/target/*' \
             -exec sed -i 's/^version = "2\.0\.0-rc\.13"/version = "=2.0.0-rc.13"/' {} +
           echo "root=$RUNNER_TEMP/baseline" >> "$GITHUB_OUTPUT"
-      # The script states which crates are left out and why.
+      # The header of scripts/semver-packages.sh lists which crates are left out and why.
       - name: list the crates to check
         id: packages
         env:

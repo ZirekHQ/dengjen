@@ -240,7 +240,7 @@ release, a maintainer must:
 1. Add the crate to a tier in [`publish-crates.yaml`](workflows/publish-crates.yaml), after the
    crates it depends on.
 2. Create it on crates.io by hand. Publish an empty `0.0.0` placeholder from a scratch directory
-   outside this repository (`cargo new --lib <name>`, set `version`, `description`, `license` and
+   outside this repository (`cargo new --lib --vcs none <name>`, set `version`, `description`, `license` and
    `repository`, then `cargo publish` with a token allowed to publish new crates). A placeholder
    needs none of the crate's dependencies to be published first.
 3. In the crate's crates.io settings, add two Trusted Publisher entries for `ZirekHQ/dengjen`: one
