@@ -139,10 +139,11 @@ public class EspeakDataTest {
                 lock.getPath())
             .redirectError(ProcessBuilder.Redirect.INHERIT)
             .start();
-    BufferedReader out =
+    try (BufferedReader out =
         new BufferedReader(
-            new InputStreamReader(holder.getInputStream(), StandardCharsets.US_ASCII));
-    assertEquals("locked", out.readLine());
+            new InputStreamReader(holder.getInputStream(), StandardCharsets.US_ASCII))) {
+      assertEquals("locked", out.readLine());
+    }
     return holder;
   }
 
