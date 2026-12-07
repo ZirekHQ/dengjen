@@ -151,6 +151,8 @@ mirror, the gRPC server release, and the Python wheels all track it.
    for both `release.yaml` and `prepare-release.yaml` because PyPI rejects reusable workflows) and
    publishes one whole-repo GitHub Release once crates/java/go/grpc/python all succeed. On the
    override path below, `prepare-release.yaml` does the PyPI upload after `release.yaml` returns.
+   Once crates, gRPC and PyPI are out, [`post-publish-smoke.yaml`](workflows/post-publish-smoke.yaml)
+   installs them and fails the run if they do not work, on both paths.
 
    The run is staged so that nothing permanent goes out until everything that can be checked has
    been:

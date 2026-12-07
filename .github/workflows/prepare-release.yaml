@@ -160,3 +160,16 @@ jobs:
         with:
           packages-dir: dist
           skip-existing: true
+
+  # Override-path counterpart of release.yaml's `smoke` job.
+  smoke:
+    name: Post-publish smoke
+    needs: [release-now, pypi]
+    if: >-
+      !cancelled() && needs.pypi.result == 'success' &&
+      needs.release-now.outputs.published_version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/post-publish-smoke.yaml # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+    with:
+      version: ${{ needs.release-now.outputs.published_version }}
