@@ -89,6 +89,7 @@ jobs:
           --exclude dengjen-capi-jni-common
           --exclude dengjen-capi-jni-tts
           --exclude dengjen-capi-jni-stt
+          --exclude libdengjen-app
           --exclude libdengjen-stt
           --exclude libdengjen-voices
           --exclude libdengjen-apple

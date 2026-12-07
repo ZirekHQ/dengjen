@@ -6,6 +6,7 @@ license.workspace = true
 description = "Speech Dispatcher output module for the dengjen speech synthesis engine"
 repository.workspace = true
 homepage.workspace = true
+publish = false
 
 [lints]
 workspace = true
