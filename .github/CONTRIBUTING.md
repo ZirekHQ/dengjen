@@ -232,6 +232,23 @@ Then:
 Never re-run jobs of the old release run: they still build the old commit and can publish it as
 `X.Y.Z`.
 
+### Adding a published crate
+
+Releases publish to crates.io with Trusted Publishing, which cannot create a crate. Before the next
+release, a maintainer must:
+
+1. Add the crate to a tier in [`publish-crates.yaml`](workflows/publish-crates.yaml), after the
+   crates it depends on.
+2. Create it on crates.io by hand. Publish an empty `0.0.0` placeholder from a scratch directory
+   outside this repository (`cargo new --lib --vcs none <name>`, set `version`, `description`, `license` and
+   `repository`, then `cargo publish` with a token allowed to publish new crates). A placeholder
+   needs none of the crate's dependencies to be published first.
+3. In the crate's crates.io settings, add two Trusted Publisher entries for `ZirekHQ/dengjen`: one
+   for `release.yaml` and one for `prepare-release.yaml`.
+
+The release's package check fails, before anything is published, while a listed crate is missing
+from crates.io. It cannot check the Trusted Publisher entries.
+
 ## Getting started
 
 See [README.md](../README.md) for build instructions and [AGENTS.md](../AGENTS.md) for the lint

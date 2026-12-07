@@ -7,6 +7,7 @@ description = "Logic shared by the Dengjen apps: sentence ranges for read-aloud 
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
+publish = false
 
 [lints]
 workspace = true

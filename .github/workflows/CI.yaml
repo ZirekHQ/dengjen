@@ -275,6 +275,9 @@ jobs:
       - run: bash scripts/test-rerun-unacquired-runners.sh
       - run: bash scripts/test-check-release-size.sh
       - run: bash scripts/test-central-deployment.sh
+      - run: bash scripts/test-check-crates-exist.sh
+      - run: bash scripts/test-audit-lockfiles.sh
+      - run: bash scripts/test-semver-packages.sh
       - run: bash scripts/test-stage-espeak-data.sh
       - run: bash scripts/test-install-speechd-user.sh
 
