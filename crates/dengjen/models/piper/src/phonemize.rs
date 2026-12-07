@@ -15,9 +15,9 @@ use pinyin::Pinyin;
 #[cfg(feature = "espeak")]
 use tashkeel::Tashkeel;
 
-#[cfg(any(test, all(feature = "tashkeel", feature = "espeak")))]
+#[cfg(all(feature = "tashkeel", feature = "espeak"))]
 fn should_diacritize(voice: &str) -> bool {
-    cfg!(feature = "tashkeel") && voice == "ar"
+    voice == "ar"
 }
 
 /// The optional engines a voice needs besides its ONNX model. A disabled Hebrew or pinyin
@@ -168,22 +168,15 @@ mod tests {
         assert_eq!(engines.diacritize("ar", text).unwrap(), text);
     }
 
-    #[cfg(feature = "tashkeel")]
+    #[cfg(all(feature = "tashkeel", feature = "espeak"))]
     #[test]
     fn should_diacritize_true_for_arabic_voice_when_tashkeel_enabled() {
         assert!(should_diacritize("ar"));
     }
 
-    #[cfg(feature = "tashkeel")]
+    #[cfg(all(feature = "tashkeel", feature = "espeak"))]
     #[test]
     fn should_diacritize_false_for_non_arabic_voice_when_tashkeel_enabled() {
-        assert!(!should_diacritize("en-us"));
-    }
-
-    #[cfg(not(feature = "tashkeel"))]
-    #[test]
-    fn should_diacritize_always_false_when_tashkeel_disabled() {
-        assert!(!should_diacritize("ar"));
         assert!(!should_diacritize("en-us"));
     }
 }
