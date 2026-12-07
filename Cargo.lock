@@ -2067,9 +2067,9 @@ dependencies = [
 
 [[package]]
 name = "libsonic"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58ee4569e4db9d40a94b560b985f1141d67e1d6a9d64ea248b7505f4176aee10"
+checksum = "12144df92e273c46ee8e85aa84470319379d9d019db0bd490e6f77f5606e6b64"
 
 [[package]]
 name = "libtqsm"
