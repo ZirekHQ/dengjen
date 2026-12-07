@@ -7,13 +7,7 @@ version="$2"
 # Poll the sparse index cargo actually resolves dependencies against, not the
 # web API: a successful publish response doesn't guarantee the index has been
 # updated yet (https://doc.rust-lang.org/cargo/reference/registry-web-api.html).
-case "${#name}" in
-  1) prefix="1" ;;
-  2) prefix="2" ;;
-  3) prefix="3/${name:0:1}" ;;
-  *) prefix="${name:0:2}/${name:2:2}" ;;
-esac
-url="https://index.crates.io/${prefix}/${name}"
+url="$(bash "$(dirname "$0")/crate-index-url.sh" "$name")"
 max_attempts=60
 sleep_seconds=5
 
