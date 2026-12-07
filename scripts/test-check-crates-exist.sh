@@ -40,6 +40,8 @@ run "$work/publish.yaml" || fail "existing crates must pass"
 expect_out "All 3 crates exist on crates.io"
 diff <(printf '%s\n' https://index.crates.io/al/ph/alpha-crate https://index.crates.io/3/a/abc \
   https://index.crates.io/ga/mm/gamma-crate) "$work/calls" || fail "unexpected index URLs"
+[ "$(bash "$repo/.github/scripts/crate-index-url.sh" MyCrate)" = https://index.crates.io/my/cr/mycrate ] \
+  || fail "the index path must be lowercase"
 
 printf 'alpha-crate 404\ngamma-crate 404\n' > "$work/statuses"
 if run "$work/publish.yaml"; then fail "a never-published crate must fail"; fi

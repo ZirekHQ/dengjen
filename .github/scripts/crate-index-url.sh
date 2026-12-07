@@ -3,6 +3,7 @@
 set -euo pipefail
 
 name="${1:?usage: crate-index-url.sh <crate-name>}"
+name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
 case "${#name}" in
   1) prefix="1" ;;
   2) prefix="2" ;;
