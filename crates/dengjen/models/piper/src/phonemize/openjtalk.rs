@@ -113,51 +113,83 @@ pub(crate) mod kurihara {
             )
     }
 
-    fn is_counter_char(c: char) -> bool {
-        ('\u{30A1}'..='\u{30FC}').contains(&c)
-            || matches!(
-                c,
-                'ヶ' | '箇'
-                    | 'つ'
-                    | '時'
-                    | '分'
-                    | '秒'
-                    | '円'
-                    | '銭'
-                    | '度'
-                    | '日'
-                    | '月'
-                    | '年'
-                    | '週'
-                    | '個'
-                    | '人'
-                    | '名'
-                    | '回'
-                    | '件'
-                    | '本'
-                    | '枚'
-                    | '冊'
-                    | '台'
-                    | '階'
-                    | '番'
-                    | '号'
-                    | '歳'
-                    | '才'
-                    | '倍'
-                    | '割'
-                    | '章'
-                    | '節'
-                    | '巻'
-                    | '話'
-                    | '泊'
-                    | '室'
-                    | '席'
-                    | '点'
-                    | '位'
-                    | '級'
-                    | '段'
-            )
-    }
+    const COUNTER_UNITS: &[&str] = &[
+        "時間",
+        "分間",
+        "秒間",
+        "日間",
+        "週間",
+        "年間",
+        "ヶ月",
+        "か月",
+        "カ月",
+        "ヵ月",
+        "ケ月",
+        "ヶ所",
+        "か所",
+        "カ所",
+        "箇所",
+        "世紀",
+        "丁目",
+        "番地",
+        "時",
+        "分",
+        "秒",
+        "日",
+        "月",
+        "年",
+        "週",
+        "円",
+        "銭",
+        "ドル",
+        "ユーロ",
+        "ポンド",
+        "セント",
+        "ウォン",
+        "元",
+        "パーセント",
+        "ポイント",
+        "ページ",
+        "キロ",
+        "メートル",
+        "センチ",
+        "ミリ",
+        "グラム",
+        "リットル",
+        "ワット",
+        "ボルト",
+        "ヘルツ",
+        "バイト",
+        "つ",
+        "個",
+        "人",
+        "名",
+        "回",
+        "件",
+        "本",
+        "枚",
+        "冊",
+        "台",
+        "階",
+        "番",
+        "号",
+        "歳",
+        "才",
+        "度",
+        "倍",
+        "割",
+        "章",
+        "節",
+        "巻",
+        "話",
+        "泊",
+        "室",
+        "席",
+        "点",
+        "位",
+        "級",
+        "段",
+    ];
 
     fn is_unit_symbol(c: char) -> bool {
         matches!(
@@ -208,24 +240,21 @@ pub(crate) mod kurihara {
             || ('\u{FF41}'..='\u{FF5A}').contains(&c)
     }
 
+    fn strip_trailing_unit(chars: &[char], end: usize, unit: &str) -> Option<usize> {
+        let start = end.checked_sub(unit.chars().count())?;
+        starts_with_unit(chars, start, unit).then_some(start)
+    }
+
     fn follows_counted_unit(chars: &[char], cursor: usize) -> bool {
-        let mut idx = cursor.saturating_sub(1);
-        let mut unit_len = 0usize;
-        while unit_len < 6 && chars.get(idx).copied().is_some_and(is_counter_char) {
-            unit_len += 1;
-            let Some(prev_idx) = idx.checked_sub(1) else {
-                return false;
-            };
-            idx = prev_idx;
-            if chars
-                .get(idx)
-                .copied()
-                .is_some_and(|c| is_ja_digit(c) || is_kanji_numeral(c))
-            {
-                return true;
-            }
-        }
-        false
+        COUNTER_UNITS.iter().any(|unit| {
+            strip_trailing_unit(chars, cursor, unit).is_some_and(|start| {
+                start
+                    .checked_sub(1)
+                    .and_then(|i| chars.get(i))
+                    .copied()
+                    .is_some_and(|c| is_ja_digit(c) || is_kanji_numeral(c))
+            })
+        })
     }
 
     fn follows_value_or_code(chars: &[char], cursor: usize) -> bool {
@@ -947,6 +976,10 @@ mod tests {
             normalize_numbers_and_currency("約-100円"),
             "約マイナス100円"
         );
+        assert_eq!(
+            normalize_numbers_and_currency("3テスト-5"),
+            "3テストマイナス5"
+        );
         assert_eq!(normalize_numbers_and_currency("012"), "012");
         assert_eq!(normalize_numbers_and_currency("¥100"), "100円");
         assert_eq!(normalize_numbers_and_currency("￥1,200"), "1,200円");
@@ -964,6 +997,10 @@ mod tests {
         assert_eq!(normalize_numbers_and_currency("£20"), "20ポンド");
         assert_eq!(normalize_numbers_and_currency("2026-12-07"), "2026-12-07");
         assert_eq!(normalize_numbers_and_currency("3時－5時"), "3時－5時");
+        assert_eq!(normalize_numbers_and_currency("1時間-2時間"), "1時間-2時間");
+        assert_eq!(normalize_numbers_and_currency("2週間-3週間"), "2週間-3週間");
+        assert_eq!(normalize_numbers_and_currency("1か月-3か月"), "1か月-3か月");
+        assert_eq!(normalize_numbers_and_currency("2ヶ所-3ヶ所"), "2ヶ所-3ヶ所");
         assert_eq!(normalize_numbers_and_currency("10円-20円"), "10円-20円");
         assert_eq!(normalize_numbers_and_currency("¥10-¥20"), "10円-20円");
         assert_eq!(
