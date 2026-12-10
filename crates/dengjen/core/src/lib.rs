@@ -11,6 +11,8 @@ use std::fmt;
 pub use dengjen_audio_ops::{Audio, AudioInfo, AudioSamples, WaveWriterError};
 
 mod config_path;
+#[cfg(feature = "japanese")]
+pub mod japanese;
 mod synthesis_config;
 
 pub use config_path::resolve_within;

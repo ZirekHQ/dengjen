@@ -28,6 +28,12 @@ pub struct Language {
     pub(crate) code: String,
 }
 
+#[derive(Clone, Deserialize, Default)]
+pub(crate) struct PiperPlusConfig {
+    pub(crate) language_id: Option<i64>,
+    pub(crate) language_family: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -38,6 +44,7 @@ pub enum PhonemeType {
     Pinyin,
     Hebrew,
     Kurmanji,
+    Openjtalk,
 }
 
 #[derive(Deserialize, Default)]
@@ -49,6 +56,10 @@ pub struct ModelConfig {
     pub num_speakers: u32,
     #[serde(default)]
     pub speaker_id_map: HashMap<String, i64>,
+    #[serde(default)]
+    pub(crate) language_id_map: HashMap<String, i64>,
+    #[serde(default)]
+    pub(crate) piper_plus: Option<PiperPlusConfig>,
     pub(crate) streaming: Option<bool>,
     #[serde(default)]
     pub(crate) espeak: ESpeakConfig,
@@ -206,6 +217,106 @@ pub(crate) fn encode_between(
 
 pub(crate) fn resolve_default_speaker_id(config: &ModelConfig) -> i64 {
     config.default_speaker_id.unwrap_or(0)
+}
+
+pub(crate) fn resolve_default_language_id(config: &ModelConfig) -> i64 {
+    if let Some(lid) = config.piper_plus.as_ref().and_then(|p| p.language_id) {
+        return lid;
+    }
+    if let Some(family) = config
+        .piper_plus
+        .as_ref()
+        .and_then(|p| p.language_family.as_deref())
+    {
+        if let Some(&lid) = config.language_id_map.get(family) {
+            return lid;
+        }
+    }
+    if let Some(lang) = config.language.as_ref() {
+        if let Some(&lid) = config.language_id_map.get(lang.code.as_str()) {
+            return lid;
+        }
+        if let Some((prefix, _)) = lang.code.split_once(['_', '-']) {
+            if let Some(&lid) = config.language_id_map.get(prefix) {
+                return lid;
+            }
+        }
+    }
+    0
+}
+
+/// Resolves a PUA-mapped OpenJTalk character against `phoneme_id_map`, applying legacy v1.0
+/// (`css10_ja` 53-symbol) fallbacks for `N` variants, extended question markers, and devoiced
+/// vowels when the exact symbol is absent.
+///
+/// Shared by phonemization (`resolve_char_for_vocab`) and ID encoding (`encode_openjtalk`) so
+/// kept tokens and prosody rows cannot drift out of alignment.
+pub(crate) fn resolve_openjtalk_symbol(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    ch: char,
+) -> Option<(char, i64)> {
+    let exact = |target: char| -> Option<(char, i64)> {
+        let mut buf = [0_u8; 4];
+        let id = phoneme_id_map
+            .get(target.encode_utf8(&mut buf))
+            .and_then(|ids| ids.first().copied())?;
+        Some((target, id))
+    };
+    if let Some(hit) = exact(ch) {
+        return Some(hit);
+    }
+    match ch {
+        '\u{E019}' | '\u{E01A}' | '\u{E01B}' | '\u{E01C}' => exact('N'),
+        '\u{E016}' | '\u{E017}' | '\u{E018}' => exact('?').or_else(|| exact('$')),
+        '?' => exact('$'),
+        'A' => exact('a'),
+        'I' => exact('i'),
+        'U' => exact('u'),
+        'E' => exact('e'),
+        'O' => exact('o'),
+        _ => None,
+    }
+}
+
+fn lookup_openjtalk_char(phoneme_id_map: &HashMap<String, Vec<i64>>, ch: char) -> Option<i64> {
+    resolve_openjtalk_symbol(phoneme_id_map, ch).map(|(_, id)| id)
+}
+
+/// Encodes an OpenJTalk token sequence without inter-phoneme `PAD` insertion.
+///
+/// OpenJTalk emits `^`, inline Kurihara accent markers (`[`, `]`, `#`), `pau` pauses (`_`), and
+/// sentence-final markers (`$`, `?`, `?!`, `?.`, `?~`) directly in the phoneme sequence.
+pub(crate) fn encode_openjtalk(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    phonemes: &str,
+    bos_id: i64,
+    eos_id: i64,
+) -> Vec<i64> {
+    let (phonemes, _) = crate::phonemize::split_inline_prosody(phonemes);
+    let chars: Vec<char> = phonemes.chars().collect();
+    let starts_with_bos = chars.first() == Some(&'^');
+    let ends_with_eos = chars.len() > usize::from(starts_with_bos)
+        && chars
+            .last()
+            .is_some_and(|&c| matches!(c, '$' | '?' | '\u{E016}' | '\u{E017}' | '\u{E018}'));
+
+    let mut ids = Vec::with_capacity(chars.len() + 2);
+    if !starts_with_bos {
+        ids.push(bos_id);
+    }
+    for (idx, &ch) in chars.iter().enumerate() {
+        if idx == 0 && starts_with_bos {
+            ids.push(lookup_openjtalk_char(phoneme_id_map, '^').unwrap_or(bos_id));
+        } else if idx + 1 == chars.len() && ends_with_eos {
+            ids.push(lookup_openjtalk_char(phoneme_id_map, ch).unwrap_or(eos_id));
+        } else if let Some(id) = lookup_openjtalk_char(phoneme_id_map, ch) {
+            ids.push(id);
+        }
+    }
+    if !ends_with_eos {
+        ids.push(eos_id);
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -453,6 +564,58 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(resolve_default_speaker_id(&config), 0);
+    }
+
+    #[test]
+    fn model_config_parses_openjtalk_and_resolves_piper_plus_language_ids() {
+        let stamped: ModelConfig = serde_json::from_str(
+            r#"{
+                "audio": {"sample_rate": 22050, "quality": "medium"},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_id_map": {"^": [1], "$": [2], "_": [0]},
+                "phoneme_type": "openjtalk",
+                "language": {"code": "fr_FR", "family": "fr"},
+                "language_id_map": {"ja": 0, "en": 1, "fr": 4},
+                "piper_plus": {"language_id": 4, "language_family": "fr"}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(stamped.effective_phoneme_type(), PhonemeType::Openjtalk);
+        assert_eq!(resolve_default_language_id(&stamped), 4);
+
+        let from_map: ModelConfig = serde_json::from_str(
+            r#"{
+                "audio": {"sample_rate": 22050, "quality": "medium"},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_id_map": {"^": [1], "$": [2], "_": [0]},
+                "language": {"code": "es_ES"},
+                "language_id_map": {"ja": 0, "es": 3}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_default_language_id(&from_map), 3);
+        assert_eq!(resolve_default_language_id(&ModelConfig::default()), 0);
+    }
+
+    #[test]
+    fn encode_openjtalk_preserves_inline_markers_and_applies_v1_vocab_fallbacks() {
+        let v10_map = HashMap::from([
+            ("_".to_string(), vec![0]),
+            ("^".to_string(), vec![1]),
+            ("$".to_string(), vec![2]),
+            ("?".to_string(), vec![3]),
+            ("[".to_string(), vec![5]),
+            ("k".to_string(), vec![20]),
+            ("o".to_string(), vec![11]),
+            ("N".to_string(), vec![17]),
+            ("u".to_string(), vec![9]),
+        ]);
+        // ^ k [ o N_ng U ?!  ->  [1, 20, 5, 11, 17, 9, 3] with no inter-phoneme PAD (0)
+        let ids = encode_openjtalk(&v10_map, "^k[o\u{E01B}U\u{E016}", 1, 2);
+        assert_eq!(ids, vec![1, 20, 5, 11, 17, 9, 3]);
+
+        // Bare phoneme string without ^ / $ gets wrapped in bos_id and eos_id
+        assert_eq!(encode_openjtalk(&v10_map, "ko", 1, 2), vec![1, 20, 11, 2]);
     }
 
     #[test]

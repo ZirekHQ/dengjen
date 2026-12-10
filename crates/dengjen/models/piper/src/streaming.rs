@@ -1,7 +1,7 @@
-use crate::config::{resolve_default_speaker_id, ModelConfig};
+use crate::config::ModelConfig;
 use crate::inference::{
-    build_vits_inputs, create_inference_session, first_output, inference_error, reversed_mapping,
-    session_init_error, snapshot_scales_and_speaker,
+    create_inference_session, detect_input_slots, first_output, inference_error,
+    prepare_vits_session_inputs, reversed_mapping, session_init_error, VitsInputSlot,
 };
 use crate::phonemize::PhonemeEngines;
 use crate::synth_config::PiperSynthesisConfig;
@@ -30,10 +30,16 @@ fn effective_chunk_padding(requested: usize) -> usize {
     requested.max(MIN_DECODER_CONTEXT_FRAMES)
 }
 
+/// Streaming (`encoder.onnx` + `decoder.onnx`) Piper / Piper-Plus VITS synthesis model.
+///
+/// Like [`crate::VitsModel`], `openjtalk` voices whose encoder graph declares `prosody_features`
+/// emit tab-separated inline prosody trailers (`"{phonemes}\t{a1},{a2},{a3};..."`) from
+/// [`DengjenModel::phonemize_text`] and also accept plain untagged phoneme strings during synthesis.
 pub struct VitsStreamingModel {
     synth_config: RwLock<PiperSynthesisConfig>,
     config: ModelConfig,
     speaker_map: HashMap<i64, String>,
+    encoder_input_slots: Vec<VitsInputSlot>,
     encoder_model: Mutex<Session>,
     decoder_model: Arc<Mutex<Session>>,
     engines: PhonemeEngines,
@@ -48,22 +54,25 @@ impl VitsStreamingModel {
         decoder_path: &Path,
     ) -> DengjenResult<Self> {
         let encoder_model = create_inference_session(encoder_path).map_err(session_init_error)?;
+        let encoder_input_slots = detect_input_slots(&encoder_model, config.num_speakers)?;
+        let records_prosody = encoder_input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         let decoder_model = create_inference_session(decoder_path).map_err(session_init_error)?;
         let speaker_map = reversed_mapping(&config.speaker_id_map);
-        let engines = PhonemeEngines::load(&config, config_path)?;
+        let engines = PhonemeEngines::load(&config, config_path, records_prosody)?;
         Ok(Self {
             synth_config: RwLock::new(synth_config),
             config,
             speaker_map,
+            encoder_input_slots,
             encoder_model: Mutex::new(encoder_model),
             decoder_model: Arc::new(Mutex::new(decoder_model)),
             engines,
         })
     }
 
-    fn infer_with_values(&self, input_phonemes: Vec<i64>) -> DengjenAudioResult {
+    fn infer_with_values(&self, phonemes: &str, input_phonemes: Vec<i64>) -> DengjenAudioResult {
         let started_at = std::time::Instant::now();
-        let encoder_outputs = self.infer_encoder(input_phonemes)?;
+        let encoder_outputs = self.infer_encoder(phonemes, input_phonemes)?;
         let samples = encoder_outputs.infer_decoder(&self.decoder_model)?;
         let inference_ms = started_at.elapsed().as_millis() as f32;
         Ok(Audio::new(
@@ -73,13 +82,18 @@ impl VitsStreamingModel {
         ))
     }
 
-    fn infer_encoder(&self, input_phonemes: Vec<i64>) -> DengjenResult<EncoderOutputs> {
-        let (scales, speaker) = snapshot_scales_and_speaker(
+    fn infer_encoder(
+        &self,
+        phonemes: &str,
+        input_phonemes: Vec<i64>,
+    ) -> DengjenResult<EncoderOutputs> {
+        let inputs = prepare_vits_session_inputs(
+            &self.config,
             &self.synth_config,
-            self.config.num_speakers,
-            resolve_default_speaker_id(&self.config),
-        );
-        let inputs = build_vits_inputs(input_phonemes, scales, speaker)?;
+            &self.encoder_input_slots,
+            phonemes,
+            input_phonemes,
+        )?;
 
         let mut session = lock_ignoring_poison(&self.encoder_model);
         let outputs = session.run(inputs.as_slice()).map_err(inference_error)?;
@@ -103,6 +117,8 @@ impl VitsModelCommons for VitsStreamingModel {
 }
 
 impl DengjenModel for VitsStreamingModel {
+    /// Phonemizes `text` into per-sentence strings (appending `"\t{a1},{a2},{a3};..."` inline
+    /// prosody trailers for `openjtalk` voices whose encoder graph declares `prosody_features`).
     #[tracing::instrument(skip(self, text), fields(text_len = text.len()), err)]
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         self.do_phonemize_text(text)
@@ -115,7 +131,7 @@ impl DengjenModel for VitsStreamingModel {
             .into_iter()
             .map(|phonemes| {
                 let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
-                self.infer_with_values(ids)
+                self.infer_with_values(&phonemes, ids)
             })
             .collect()
     }
@@ -123,7 +139,8 @@ impl DengjenModel for VitsStreamingModel {
     #[tracing::instrument(skip(self, phonemes), fields(phonemes_len = phonemes.len()), err)]
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult {
         let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
-        self.infer_with_values(self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id))
+        let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
+        self.infer_with_values(&phonemes, ids)
     }
     fn get_default_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
         Ok(Some(SynthesisConfig::from(
@@ -176,8 +193,8 @@ impl DengjenModel for VitsStreamingModel {
             return Ok(Box::new(std::iter::empty()));
         }
         let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
-        let encoder_outputs =
-            self.infer_encoder(self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id))?;
+        let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
+        let encoder_outputs = self.infer_encoder(&phonemes, ids)?;
         Ok(Box::new(SpeechStreamer::new(
             Arc::clone(&self.decoder_model),
             encoder_outputs,

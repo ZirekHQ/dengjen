@@ -27,9 +27,9 @@ this engine's neural-ONNX pipeline and isn't planned.
 | Speakers | Manifest speaker map | Presets from the manifest's `voices` list | Manifest speaker map |
 | Rate, pitch, volume, silence | Yes | Yes | Yes |
 | Tunable inference knobs | `noise_scale`, `length_scale`, `noise_w` | None | `noise_scale`, `length_scale`, `noise_scale_w` |
-| Phonemizers | eSpeak-ng, raw text, Hebrew, pinyin, Kurmanji; Arabic diacritization via `libtashkeel` | eSpeak-ng, fixed to `en-US` | eSpeak-ng (`en`, `es`, `fr`, `ja`, `ko`) or pinyin (`zh`) |
+| Phonemizers | eSpeak-ng, raw text, Hebrew, pinyin, Kurmanji, Japanese OpenJTalk; Arabic diacritization via `libtashkeel` | eSpeak-ng, fixed to `en-US` (plus Japanese via `japanese`) | eSpeak-ng (`en`, `es`, `fr`, `ja`, `ko`) or pinyin (`zh`) |
 
-The Hebrew and pinyin phonemizers are opt-in Cargo features (`hebrew`, `pinyin`) that no frontend in this repository enables by default, so the prebuilt `dengjen-tts-grpc` server and the `pydengjen` wheels do not include them; embedding the Rust crates lets you enable them. The `kurmanji` feature is on by default in the `capi`, `cli`, `grpc` and `python` frontends: voices whose espeak voice is `ku` use the built-in phonemizer instead of eSpeak-ng unless the voice config sets `"kurmanji_use_espeak": true`. Arabic diacritization (the `tashkeel` feature) is enabled by default in every frontend this repository publishes.
+The Hebrew and pinyin phonemizers are opt-in Cargo features (`hebrew`, `pinyin`) that no frontend in this repository enables by default, so the prebuilt `dengjen-tts-grpc` server and the `pydengjen` wheels do not include them; embedding the Rust crates lets you enable them. The `japanese` Cargo feature enables `jpreprocess`-based Japanese phonemization for Piper (`"phoneme_type": "openjtalk"`) and Kokoro (`j*` presets) when `DENGJEN_JA_DICT_DIR` points at a `jpreprocess` `v0.17.0` NAIST-jdic directory, and is enabled in the prebuilt `dengjen-tts-grpc` server. The `kurmanji` feature is on by default in the `capi`, `cli`, `grpc` and `python` frontends: voices whose espeak voice is `ku` use the built-in phonemizer instead of eSpeak-ng unless the voice config sets `"kurmanji_use_espeak": true`. Arabic diacritization (the `tashkeel` feature) is enabled by default in every frontend this repository publishes.
 
 ## Documentation
 

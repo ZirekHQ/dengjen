@@ -253,3 +253,169 @@ fn from_config_path_logs_the_load_error_via_tracing() {
     assert!(result.is_err(), "loading a missing config file should fail");
     assert!(logs_contain("from_config_path"));
 }
+
+fn push_varint(out: &mut Vec<u8>, mut val: u64) {
+    loop {
+        let mut byte = (val & 0x7F) as u8;
+        val >>= 7;
+        if val != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if val == 0 {
+            break;
+        }
+    }
+}
+
+fn push_len_field(out: &mut Vec<u8>, field_num: u64, payload: &[u8]) {
+    push_varint(out, (field_num << 3) | 2);
+    push_varint(out, payload.len() as u64);
+    out.extend_from_slice(payload);
+}
+
+fn make_onnx_value_info(name: &str, elem_type: u64, dims: &[Option<u64>]) -> Vec<u8> {
+    let mut shape_bytes = Vec::new();
+    for dim in dims {
+        let mut dim_bytes = Vec::new();
+        if let Some(d) = dim {
+            push_varint(&mut dim_bytes, 1 << 3);
+            push_varint(&mut dim_bytes, *d);
+        }
+        push_len_field(&mut shape_bytes, 1, &dim_bytes);
+    }
+
+    let mut tensor_type = Vec::new();
+    push_varint(&mut tensor_type, 1 << 3);
+    push_varint(&mut tensor_type, elem_type);
+    push_len_field(&mut tensor_type, 2, &shape_bytes);
+
+    let mut type_proto = Vec::new();
+    push_len_field(&mut type_proto, 1, &tensor_type);
+
+    let mut value_info = Vec::new();
+    push_len_field(&mut value_info, 1, name.as_bytes());
+    push_len_field(&mut value_info, 2, &type_proto);
+    value_info
+}
+
+/// Extends `synthetic_piper_batch.onnx`'s `GraphProto` with the five optional Piper-Plus inputs
+/// (`sid`, `lid`, `prosody_features`, `speaker_embedding`, `speaker_embedding_mask`) so `ort`
+/// validates all eight input tensor types and shapes at runtime.
+fn build_synthetic_piper_plus_onnx() -> Vec<u8> {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let base = std::fs::read(manifest_dir.join("tests/fixtures/synthetic_piper_batch.onnx"))
+        .expect("read base synthetic onnx");
+
+    let read_varint = |buf: &[u8], mut pos: usize| -> (u64, usize) {
+        let mut val = 0_u64;
+        let mut shift = 0;
+        loop {
+            let b = buf[pos];
+            pos += 1;
+            val |= u64::from(b & 0x7F) << shift;
+            if b & 0x80 == 0 {
+                return (val, pos);
+            }
+            shift += 7;
+        }
+    };
+
+    let mut rebuilt = Vec::with_capacity(base.len() + 256);
+    let mut pos = 0;
+    while pos < base.len() {
+        let field_start = pos;
+        let (tag, next_pos) = read_varint(&base, pos);
+        pos = next_pos;
+        let field_num = tag >> 3;
+        let wire_type = tag & 7;
+        match wire_type {
+            0 => {
+                let (_, after_val) = read_varint(&base, pos);
+                rebuilt.extend_from_slice(&base[field_start..after_val]);
+                pos = after_val;
+            }
+            2 => {
+                let (len, after_len) = read_varint(&base, pos);
+                let end = after_len + len as usize;
+                if field_num == 7 {
+                    let mut graph = base[after_len..end].to_vec();
+                    for extra_input in [
+                        make_onnx_value_info("sid", 7, &[Some(1)]),
+                        make_onnx_value_info("lid", 7, &[Some(1)]),
+                        make_onnx_value_info("prosody_features", 7, &[Some(1), None, Some(3)]),
+                        make_onnx_value_info("speaker_embedding", 1, &[Some(1), Some(256)]),
+                        make_onnx_value_info("speaker_embedding_mask", 7, &[Some(1), Some(1)]),
+                    ] {
+                        push_len_field(&mut graph, 11, &extra_input);
+                    }
+                    push_len_field(&mut rebuilt, 7, &graph);
+                } else {
+                    rebuilt.extend_from_slice(&base[field_start..end]);
+                }
+                pos = end;
+            }
+            other => panic!("unexpected protobuf wire type {other}"),
+        }
+    }
+    rebuilt
+}
+
+#[test]
+fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
+    let dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_plus_eight_input_openjtalk_test_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("model.onnx"), build_synthetic_piper_plus_onnx()).unwrap();
+    let config_path = dir.join("model.onnx.json");
+    let config_json = r#"{
+        "dataset": "tsukuyomi_zs",
+        "language": {"code": "ja_JP"},
+        "audio": {"sample_rate": 22050, "quality": "medium"},
+        "num_speakers": 1,
+        "speaker_id_map": {"tsukuyomi": 0},
+        "language_id_map": {"ja": 0, "en": 1},
+        "piper_plus": {"language_id": 0, "language_family": "ja"},
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "openjtalk",
+        "phoneme_id_map": {
+            "_": [0], "^": [1], "$": [2], "?": [3], "[": [8], "]": [9],
+            "k": [32], "o": [14], "N": [25], "n": [45], "i": [11], "h": [42], "a": [10]
+        }
+    }"#;
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic Piper-Plus 8-input model");
+    std::fs::remove_dir_all(&dir).ok();
+
+    assert_eq!(model.get_language().unwrap(), Some("ja_JP".to_string()));
+    let audio = model
+        .speak_one_sentence("^k[o\u{E01A}niha$".to_string())
+        .expect("8-input Piper-Plus synthesis should succeed");
+    assert_eq!(audio.info.sample_rate, 22050);
+    assert!(!audio.samples.into_vec().is_empty());
+
+    let batch = model
+        .speak_batch(vec![
+            "^ko$\t0,0,0;-1,1,2;0,2,2;0,0,0".to_string(),
+            "^ko$\t0,0,0;0,1,2;1,2,2;0,0,0".to_string(),
+            "^ha?".to_string(),
+        ])
+        .expect("8-input Piper-Plus batch synthesis with inline prosody should succeed");
+    assert_eq!(batch.len(), 3);
+
+    if std::env::var_os("DENGJEN_JA_DICT_DIR").is_none() {
+        let err = model
+            .phonemize_text("こんにちは。")
+            .err()
+            .expect("openjtalk phonemize without DENGJEN_JA_DICT_DIR or feature should error")
+            .to_string();
+        #[cfg(feature = "japanese")]
+        assert!(err.contains("DENGJEN_JA_DICT_DIR"), "got: {err}");
+        #[cfg(not(feature = "japanese"))]
+        assert!(err.contains("japanese"), "got: {err}");
+    }
+}

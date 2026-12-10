@@ -1,14 +1,17 @@
-use crate::config::{load_model_config, resolve_default_speaker_id, ModelConfig};
-use crate::phonemize::PhonemeEngines;
+use crate::config::{
+    load_model_config, resolve_default_language_id, resolve_default_speaker_id, ModelConfig,
+    PhonemeType,
+};
+use crate::phonemize::{split_inline_prosody, PhonemeEngines};
 use crate::synth_config::PiperSynthesisConfig;
 use crate::VitsModelCommons;
 use dengjen_tts_core::{
     lock_ignoring_poison, read_ignoring_poison, Audio, AudioInfo, DengjenAudioResult, DengjenError,
     DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
 };
-use ndarray::{Array1, Array2};
+use ndarray::{Array1, Array2, Array3};
 use ort::session::{RunOptions, Session, SessionInputValue};
-use ort::value::Tensor;
+use ort::value::{Tensor, ValueType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -48,33 +51,331 @@ pub(crate) fn first_output<'a>(
         .ok_or_else(|| inference_error("model returned no outputs"))
 }
 
+pub(crate) const DEFAULT_SPEAKER_EMBEDDING_DIM: usize = 256;
+pub(crate) const MAX_SPEAKER_EMBEDDING_DIM: usize = 16_384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VitsInputSlot {
+    PhonemeIds,
+    InputLengths,
+    Scales,
+    SpeakerId,
+    LanguageId,
+    ProsodyFeatures,
+    SpeakerEmbedding(usize),
+    SpeakerEmbeddingMask,
+}
+
+pub(crate) struct VitsInferenceParams<'a> {
+    pub(crate) phoneme_ids: Vec<i64>,
+    pub(crate) scales: [f32; 3],
+    pub(crate) speaker: Option<i64>,
+    pub(crate) default_speaker_id: i64,
+    pub(crate) default_language_id: i64,
+    pub(crate) prosody_features: Option<&'a [[i64; 3]]>,
+}
+
+fn parse_speaker_embedding_dim(shape: Option<&[i64]>) -> DengjenResult<usize> {
+    match shape.and_then(|dims| dims.get(1).copied()) {
+        None => Ok(DEFAULT_SPEAKER_EMBEDDING_DIM),
+        Some(dim) if dim <= 0 => Ok(DEFAULT_SPEAKER_EMBEDDING_DIM),
+        Some(dim) => usize::try_from(dim)
+            .ok()
+            .filter(|&d| d <= MAX_SPEAKER_EMBEDDING_DIM)
+            .ok_or_else(|| {
+                DengjenError::InvalidConfiguration(format!(
+                    "Unsupported speaker_embedding dimension `{dim}` (must be in 1..={MAX_SPEAKER_EMBEDDING_DIM})"
+                ))
+            }),
+    }
+}
+
+fn is_known_named_input(name: &str) -> bool {
+    matches!(
+        name,
+        "input"
+            | "input_lengths"
+            | "scales"
+            | "sid"
+            | "lid"
+            | "prosody_features"
+            | "speaker_embedding"
+            | "speaker_embedding_mask"
+    )
+}
+
+fn is_piper_plus_only_input(name: &str) -> bool {
+    matches!(
+        name,
+        "lid" | "prosody_features" | "speaker_embedding" | "speaker_embedding_mask"
+    )
+}
+
+fn count_matching_slots(slots: &[VitsInputSlot], pred: fn(VitsInputSlot) -> bool) -> usize {
+    slots.iter().copied().filter(|&s| pred(s)).count()
+}
+
+fn require_single_slot(
+    slots: &[VitsInputSlot],
+    label: &str,
+    pred: fn(VitsInputSlot) -> bool,
+) -> DengjenResult<()> {
+    let n = count_matching_slots(slots, pred);
+    (n == 1).then_some(()).ok_or_else(|| {
+        DengjenError::InvalidConfiguration(format!(
+            "VITS ONNX graph must declare `{label}` exactly once, found {n}"
+        ))
+    })
+}
+
+fn reject_duplicate_slot(
+    slots: &[VitsInputSlot],
+    label: &str,
+    pred: fn(VitsInputSlot) -> bool,
+) -> DengjenResult<()> {
+    (count_matching_slots(slots, pred) <= 1)
+        .then_some(())
+        .ok_or_else(|| {
+            DengjenError::InvalidConfiguration(format!(
+                "VITS ONNX graph declares duplicate optional input `{label}`"
+            ))
+        })
+}
+
+fn validate_slot_cardinality(slots: &[VitsInputSlot]) -> DengjenResult<()> {
+    require_single_slot(slots, "input", |s| s == VitsInputSlot::PhonemeIds)?;
+    require_single_slot(slots, "input_lengths", |s| s == VitsInputSlot::InputLengths)?;
+    require_single_slot(slots, "scales", |s| s == VitsInputSlot::Scales)?;
+    reject_duplicate_slot(slots, "sid", |s| s == VitsInputSlot::SpeakerId)?;
+    reject_duplicate_slot(slots, "lid", |s| s == VitsInputSlot::LanguageId)?;
+    reject_duplicate_slot(slots, "prosody_features", |s| {
+        s == VitsInputSlot::ProsodyFeatures
+    })?;
+    reject_duplicate_slot(slots, "speaker_embedding", |s| {
+        matches!(s, VitsInputSlot::SpeakerEmbedding(_))
+    })?;
+    reject_duplicate_slot(slots, "speaker_embedding_mask", |s| {
+        s == VitsInputSlot::SpeakerEmbeddingMask
+    })
+}
+
+fn map_named_slot(name: &str, shape: Option<&[i64]>) -> DengjenResult<VitsInputSlot> {
+    match name {
+        "input" => Ok(VitsInputSlot::PhonemeIds),
+        "input_lengths" => Ok(VitsInputSlot::InputLengths),
+        "scales" => Ok(VitsInputSlot::Scales),
+        "sid" => Ok(VitsInputSlot::SpeakerId),
+        "lid" => Ok(VitsInputSlot::LanguageId),
+        "prosody_features" => Ok(VitsInputSlot::ProsodyFeatures),
+        "speaker_embedding" => Ok(VitsInputSlot::SpeakerEmbedding(
+            parse_speaker_embedding_dim(shape)?,
+        )),
+        "speaker_embedding_mask" => Ok(VitsInputSlot::SpeakerEmbeddingMask),
+        _ => Err(DengjenError::InvalidConfiguration(format!(
+            "Unsupported VITS ONNX input `{name}`"
+        ))),
+    }
+}
+
+fn has_misplaced_canonical_name(idx: usize, name: &str) -> bool {
+    is_piper_plus_only_input(name)
+        || (name == "input" && idx != 0)
+        || (name == "input_lengths" && idx != 1)
+        || (name == "scales" && idx != 2)
+        || (name == "sid" && idx != 3)
+}
+
+fn default_positional_slots(with_speaker: bool) -> Vec<VitsInputSlot> {
+    let mut slots = vec![
+        VitsInputSlot::PhonemeIds,
+        VitsInputSlot::InputLengths,
+        VitsInputSlot::Scales,
+    ];
+    if with_speaker {
+        slots.push(VitsInputSlot::SpeakerId);
+    }
+    slots
+}
+
+fn ensure_speaker_slot_for_multi_speaker(
+    slots: &[VitsInputSlot],
+    num_speakers: u32,
+) -> DengjenResult<()> {
+    if num_speakers > 1 && !slots.contains(&VitsInputSlot::SpeakerId) {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "Multi-speaker voice config (`num_speakers = {num_speakers}`) requires a `sid` speaker input in the VITS ONNX graph"
+        )));
+    }
+    Ok(())
+}
+
+fn parse_legacy_positional_slots(
+    raw_inputs: &[(&str, Option<&[i64]>)],
+    num_speakers: u32,
+) -> DengjenResult<Vec<VitsInputSlot>> {
+    if raw_inputs
+        .iter()
+        .enumerate()
+        .any(|(idx, &(name, _))| has_misplaced_canonical_name(idx, name))
+    {
+        return Err(DengjenError::InvalidConfiguration(
+            "Ambiguous VITS ONNX input signature mixing custom and canonical input names"
+                .to_string(),
+        ));
+    }
+    match raw_inputs.len() {
+        3 if num_speakers <= 1 => Ok(default_positional_slots(false)),
+        4 if num_speakers > 1 => Ok(default_positional_slots(true)),
+        3 => Err(DengjenError::InvalidConfiguration(format!(
+            "Multi-speaker voice config (`num_speakers = {num_speakers}`) requires a 4-input VITS ONNX graph with a speaker input"
+        ))),
+        len => Err(DengjenError::InvalidConfiguration(format!(
+            "Unsupported legacy VITS ONNX input signature of length {len}"
+        ))),
+    }
+}
+
+pub(crate) fn parse_input_slots(
+    raw_inputs: &[(&str, Option<&[i64]>)],
+    num_speakers: u32,
+) -> DengjenResult<Vec<VitsInputSlot>> {
+    if raw_inputs.is_empty() {
+        return Ok(default_positional_slots(num_speakers > 1));
+    }
+    if raw_inputs
+        .iter()
+        .all(|&(name, _)| is_known_named_input(name))
+    {
+        let slots: Vec<VitsInputSlot> = raw_inputs
+            .iter()
+            .map(|&(name, shape)| map_named_slot(name, shape))
+            .collect::<DengjenResult<_>>()?;
+        validate_slot_cardinality(&slots)?;
+        ensure_speaker_slot_for_multi_speaker(&slots, num_speakers)?;
+        return Ok(slots);
+    }
+    parse_legacy_positional_slots(raw_inputs, num_speakers)
+}
+
+pub(crate) fn detect_input_slots(
+    session: &Session,
+    num_speakers: u32,
+) -> DengjenResult<Vec<VitsInputSlot>> {
+    let raw: Vec<(&str, Option<&[i64]>)> = session
+        .inputs()
+        .iter()
+        .map(|outlet| {
+            let shape = match outlet.dtype() {
+                ValueType::Tensor { shape, .. } => Some(&**shape),
+                _ => None,
+            };
+            (outlet.name(), shape)
+        })
+        .collect();
+    parse_input_slots(&raw, num_speakers)
+}
+
+fn scalar_i64_input(value: i64) -> DengjenResult<SessionInputValue<'static>> {
+    Ok(Tensor::from_array(Array1::<i64>::from_iter([value]))
+        .map_err(inference_error)?
+        .into())
+}
+
+fn build_prosody_input(
+    phoneme_count: usize,
+    rows: Option<&[[i64; 3]]>,
+) -> DengjenResult<SessionInputValue<'static>> {
+    let flat: Vec<i64> = match rows.filter(|r| r.len() == phoneme_count) {
+        Some(matched) => matched.iter().flat_map(|row| row.iter().copied()).collect(),
+        None => vec![0_i64; phoneme_count.saturating_mul(3)],
+    };
+    let tensor =
+        Array3::<i64>::from_shape_vec((1, phoneme_count, 3), flat).map_err(inference_error)?;
+    Ok(Tensor::from_array(tensor).map_err(inference_error)?.into())
+}
+
+fn build_speaker_embedding_input(dim: usize) -> DengjenResult<SessionInputValue<'static>> {
+    if dim == 0 || dim > MAX_SPEAKER_EMBEDDING_DIM {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "Unsupported speaker_embedding dimension `{dim}` (must be in 1..={MAX_SPEAKER_EMBEDDING_DIM})"
+        )));
+    }
+    let emb = Array2::<f32>::zeros((1, dim));
+    Ok(Tensor::from_array(emb).map_err(inference_error)?.into())
+}
+
+fn build_slot_value(
+    slot: VitsInputSlot,
+    phoneme_count: usize,
+    params: &mut VitsInferenceParams<'_>,
+) -> DengjenResult<SessionInputValue<'static>> {
+    match slot {
+        VitsInputSlot::PhonemeIds => {
+            let raw_ids = std::mem::take(&mut params.phoneme_ids);
+            let ids = Array2::<i64>::from_shape_vec((1, raw_ids.len()), raw_ids)
+                .map_err(inference_error)?;
+            Ok(Tensor::from_array(ids).map_err(inference_error)?.into())
+        }
+        VitsInputSlot::InputLengths => scalar_i64_input(phoneme_count as i64),
+        VitsInputSlot::Scales => Ok(Tensor::from_array(Array1::<f32>::from_iter(params.scales))
+            .map_err(inference_error)?
+            .into()),
+        VitsInputSlot::SpeakerId => {
+            scalar_i64_input(params.speaker.unwrap_or(params.default_speaker_id))
+        }
+        VitsInputSlot::LanguageId => scalar_i64_input(params.default_language_id),
+        VitsInputSlot::ProsodyFeatures => {
+            build_prosody_input(phoneme_count, params.prosody_features)
+        }
+        VitsInputSlot::SpeakerEmbedding(dim) => build_speaker_embedding_input(dim),
+        VitsInputSlot::SpeakerEmbeddingMask => Ok(Tensor::from_array(Array2::<i64>::zeros((1, 1)))
+            .map_err(inference_error)?
+            .into()),
+    }
+}
+
+pub(crate) fn build_vits_inputs_for_slots(
+    slots: &[VitsInputSlot],
+    mut params: VitsInferenceParams<'_>,
+) -> DengjenResult<Vec<SessionInputValue<'static>>> {
+    let phoneme_count = params.phoneme_ids.len();
+    slots
+        .iter()
+        .map(|&slot| build_slot_value(slot, phoneme_count, &mut params))
+        .collect()
+}
+
+#[cfg(test)]
 pub(crate) fn build_vits_inputs(
     phoneme_ids: Vec<i64>,
     scales: [f32; 3],
     speaker: Option<i64>,
 ) -> DengjenResult<Vec<SessionInputValue<'static>>> {
-    let phoneme_count = phoneme_ids.len();
-    let ids =
-        Array2::<i64>::from_shape_vec((1, phoneme_count), phoneme_ids).map_err(inference_error)?;
-    let lengths = Array1::<i64>::from_iter([phoneme_count as i64]);
-    let scales = Array1::<f32>::from_iter(scales);
-
-    let mut inputs: Vec<SessionInputValue<'static>> = vec![
-        Tensor::from_array(ids).map_err(inference_error)?.into(),
-        Tensor::from_array(lengths).map_err(inference_error)?.into(),
-        Tensor::from_array(scales).map_err(inference_error)?.into(),
+    let mut slots = vec![
+        VitsInputSlot::PhonemeIds,
+        VitsInputSlot::InputLengths,
+        VitsInputSlot::Scales,
     ];
-    if let Some(speaker_id) = speaker {
-        let speaker_tensor =
-            Tensor::from_array(Array1::<i64>::from_iter([speaker_id])).map_err(inference_error)?;
-        inputs.push(speaker_tensor.into());
+    if speaker.is_some() {
+        slots.push(VitsInputSlot::SpeakerId);
     }
-    Ok(inputs)
+    build_vits_inputs_for_slots(
+        &slots,
+        VitsInferenceParams {
+            phoneme_ids,
+            scales,
+            speaker,
+            default_speaker_id: 0,
+            default_language_id: 0,
+            prosody_features: None,
+        },
+    )
 }
 
 pub(crate) fn snapshot_scales_and_speaker(
     synth_config: &RwLock<PiperSynthesisConfig>,
     num_speakers: u32,
+    has_speaker_slot: bool,
     default_speaker_id: i64,
 ) -> ([f32; 3], Option<i64>) {
     let synth_config = read_ignoring_poison(synth_config);
@@ -83,14 +384,58 @@ pub(crate) fn snapshot_scales_and_speaker(
         synth_config.length_scale,
         synth_config.noise_w,
     ];
-    let speaker = (num_speakers > 1).then(|| synth_config.speaker.unwrap_or(default_speaker_id));
+    let speaker = (num_speakers > 1 || has_speaker_slot)
+        .then(|| synth_config.speaker.unwrap_or(default_speaker_id));
     (scales, speaker)
 }
 
+/// Assembles the ONNX Runtime input tensor list shared by one-shot [`VitsModel`] and streaming
+/// [`crate::VitsStreamingModel`] encoder runs so scale snapshotting, speaker resolution, language
+/// selection, and OpenJTalk inline prosody extraction cannot diverge between the two modes.
+pub(crate) fn prepare_vits_session_inputs(
+    config: &ModelConfig,
+    synth_config: &RwLock<PiperSynthesisConfig>,
+    input_slots: &[VitsInputSlot],
+    phonemes: &str,
+    input_phonemes: Vec<i64>,
+) -> DengjenResult<Vec<SessionInputValue<'static>>> {
+    let default_speaker_id = resolve_default_speaker_id(config);
+    let has_speaker_slot = input_slots.contains(&VitsInputSlot::SpeakerId);
+    let (scales, speaker) = snapshot_scales_and_speaker(
+        synth_config,
+        config.num_speakers,
+        has_speaker_slot,
+        default_speaker_id,
+    );
+    let inline_prosody = (config.effective_phoneme_type() == PhonemeType::Openjtalk
+        && input_slots.contains(&VitsInputSlot::ProsodyFeatures))
+    .then(|| split_inline_prosody(phonemes).1)
+    .flatten();
+    build_vits_inputs_for_slots(
+        input_slots,
+        VitsInferenceParams {
+            phoneme_ids: input_phonemes,
+            scales,
+            speaker,
+            default_speaker_id,
+            default_language_id: resolve_default_language_id(config),
+            prosody_features: inline_prosody.as_deref(),
+        },
+    )
+}
+
+/// Non-streaming Piper / Piper-Plus VITS synthesis model.
+///
+/// For `openjtalk` voices whose ONNX graph declares a `prosody_features` input, sentences returned
+/// by [`DengjenModel::phonemize_text`] carry an inline tab-separated Kurihara prosody trailer
+/// (`"{phonemes}\t{a1},{a2},{a3};..."`, one triple per phoneme token) so per-occurrence prosody
+/// travels with each sentence across batch and parallel synthesis; `speak_one_sentence` and
+/// `speak_batch` also accept plain untagged OpenJTalk phoneme strings (defaulting prosody to zero).
 pub struct VitsModel {
     synth_config: RwLock<PiperSynthesisConfig>,
     config: ModelConfig,
     speaker_map: HashMap<i64, String>,
+    input_slots: Vec<VitsInputSlot>,
     session: Mutex<Session>,
     /// The options of the inference running now, so [`DengjenModel::interrupt`] can stop it
     /// from another thread.
@@ -110,12 +455,15 @@ impl VitsModel {
         onnx_path: &Path,
     ) -> DengjenResult<Self> {
         let session = create_inference_session(onnx_path).map_err(session_init_error)?;
+        let input_slots = detect_input_slots(&session, config.num_speakers)?;
+        let records_prosody = input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         let speaker_map = reversed_mapping(&config.speaker_id_map);
-        let engines = PhonemeEngines::load(&config, config_path)?;
+        let engines = PhonemeEngines::load(&config, config_path, records_prosody)?;
         Ok(Self {
             synth_config: RwLock::new(synth_config),
             config,
             speaker_map,
+            input_slots,
             session: Mutex::new(session),
             running: Mutex::new(None),
             engines,
@@ -123,13 +471,14 @@ impl VitsModel {
     }
     /// Runs the model on `input_phonemes` and returns the samples, with run options that
     /// [`DengjenModel::interrupt`] can terminate while the run is in progress.
-    fn infer_with_values(&self, input_phonemes: Vec<i64>) -> DengjenAudioResult {
-        let (scales, speaker) = snapshot_scales_and_speaker(
+    fn infer_with_values(&self, phonemes: &str, input_phonemes: Vec<i64>) -> DengjenAudioResult {
+        let inputs = prepare_vits_session_inputs(
+            &self.config,
             &self.synth_config,
-            self.config.num_speakers,
-            resolve_default_speaker_id(&self.config),
-        );
-        let inputs = build_vits_inputs(input_phonemes, scales, speaker)?;
+            &self.input_slots,
+            phonemes,
+            input_phonemes,
+        )?;
 
         let options = Arc::new(RunOptions::new().map_err(inference_error)?);
         let mut session = lock_ignoring_poison(&self.session);
@@ -166,6 +515,11 @@ impl VitsModelCommons for VitsModel {
 }
 
 impl DengjenModel for VitsModel {
+    /// Phonemizes `text` into per-sentence strings.
+    ///
+    /// For `openjtalk` voices whose ONNX graph declares `prosody_features`, each returned sentence
+    /// appends a tab-separated `[a1, a2, a3]` prosody trailer (`"{phonemes}\t{a1},{a2},{a3};..."`);
+    /// voices without `prosody_features` emit plain phoneme strings.
     #[tracing::instrument(skip(self, text), fields(text_len = text.len()), err)]
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         self.do_phonemize_text(text)
@@ -178,7 +532,7 @@ impl DengjenModel for VitsModel {
             .into_iter()
             .map(|phonemes| {
                 let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
-                self.infer_with_values(ids)
+                self.infer_with_values(&phonemes, ids)
             })
             .collect()
     }
@@ -186,7 +540,8 @@ impl DengjenModel for VitsModel {
     #[tracing::instrument(skip(self, phonemes), fields(phonemes_len = phonemes.len()), err)]
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult {
         let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
-        self.infer_with_values(self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id))
+        let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
+        self.infer_with_values(&phonemes, ids)
     }
     fn get_default_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
         Ok(Some(SynthesisConfig::from(
@@ -243,17 +598,244 @@ mod tests {
     #[test]
     fn unset_speaker_resolves_to_the_voice_default_speaker_for_multi_speaker_voices() {
         let synth_config = RwLock::new(PiperSynthesisConfig::default());
-        let (_, speaker) = snapshot_scales_and_speaker(&synth_config, 4, 3);
+        let (_, speaker) = snapshot_scales_and_speaker(&synth_config, 4, false, 3);
         assert_eq!(speaker, Some(3));
     }
 
     #[test]
-    fn explicit_speaker_overrides_the_default_and_single_speaker_voices_send_none() {
+    fn explicit_speaker_overrides_the_default_and_single_speaker_voices_respect_sid_slot() {
         let synth_config = RwLock::new(PiperSynthesisConfig {
             speaker: Some(1),
             ..Default::default()
         });
-        assert_eq!(snapshot_scales_and_speaker(&synth_config, 4, 3).1, Some(1));
-        assert_eq!(snapshot_scales_and_speaker(&synth_config, 1, 3).1, None);
+        assert_eq!(
+            snapshot_scales_and_speaker(&synth_config, 4, false, 3).1,
+            Some(1)
+        );
+        assert_eq!(
+            snapshot_scales_and_speaker(&synth_config, 1, false, 3).1,
+            None
+        );
+        assert_eq!(
+            snapshot_scales_and_speaker(&synth_config, 1, true, 3).1,
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn parse_input_slots_validates_named_and_legacy_positional_contracts() {
+        let zs_inputs: &[(&str, Option<&[i64]>)] = &[
+            ("input", Some(&[1, -1])),
+            ("input_lengths", Some(&[1])),
+            ("scales", Some(&[3])),
+            ("sid", Some(&[1])),
+            ("lid", Some(&[1])),
+            ("prosody_features", Some(&[1, -1, 3])),
+            ("speaker_embedding", Some(&[1, 192])),
+            ("speaker_embedding_mask", Some(&[1, 1])),
+        ];
+        let slots = parse_input_slots(zs_inputs, 1).unwrap();
+        assert_eq!(
+            slots,
+            vec![
+                VitsInputSlot::PhonemeIds,
+                VitsInputSlot::InputLengths,
+                VitsInputSlot::Scales,
+                VitsInputSlot::SpeakerId,
+                VitsInputSlot::LanguageId,
+                VitsInputSlot::ProsodyFeatures,
+                VitsInputSlot::SpeakerEmbedding(192),
+                VitsInputSlot::SpeakerEmbeddingMask,
+            ]
+        );
+
+        let reordered_dynamic: &[(&str, Option<&[i64]>)] = &[
+            ("scales", Some(&[3])),
+            ("input", Some(&[1, -1])),
+            ("input_lengths", Some(&[1])),
+            ("speaker_embedding", Some(&[-1, -1])),
+        ];
+        assert_eq!(
+            parse_input_slots(reordered_dynamic, 1).unwrap(),
+            vec![
+                VitsInputSlot::Scales,
+                VitsInputSlot::PhonemeIds,
+                VitsInputSlot::InputLengths,
+                VitsInputSlot::SpeakerEmbedding(DEFAULT_SPEAKER_EMBEDDING_DIM),
+            ]
+        );
+
+        let legacy_custom: &[(&str, Option<&[i64]>)] = &[
+            ("tokens", None),
+            ("lengths", None),
+            ("scales", None),
+            ("speaker", None),
+        ];
+        assert_eq!(
+            parse_input_slots(legacy_custom, 2).unwrap(),
+            vec![
+                VitsInputSlot::PhonemeIds,
+                VitsInputSlot::InputLengths,
+                VitsInputSlot::Scales,
+                VitsInputSlot::SpeakerId,
+            ]
+        );
+
+        for invalid in [
+            &[("tokens", None), ("input", None), ("scales", None)][..],
+            &[("input_lengths", None), ("tokens", None), ("scales", None)][..],
+            &[("input", None), ("input_lengths", None)][..],
+            &[("input", None), ("input", None), ("scales", None)][..],
+            &[
+                ("input", None),
+                ("input_lengths", None),
+                ("scales", None),
+                ("mystery_tensor", None),
+            ][..],
+            &[
+                ("input", None),
+                ("input_lengths", None),
+                ("scales", None),
+                (
+                    "speaker_embedding",
+                    Some(&[1, (MAX_SPEAKER_EMBEDDING_DIM as i64) + 1][..]),
+                ),
+            ][..],
+        ] {
+            assert!(
+                matches!(
+                    parse_input_slots(invalid, 1),
+                    Err(DengjenError::InvalidConfiguration(_))
+                ),
+                "expected InvalidConfiguration for {invalid:?}"
+            );
+        }
+
+        // Multi-speaker configs must be rejected when the ONNX graph omits a speaker input slot.
+        for missing_sid in [
+            &[("input", None), ("input_lengths", None), ("scales", None)][..],
+            &[("tokens", None), ("lengths", None), ("scales", None)][..],
+        ] {
+            assert!(
+                matches!(
+                    parse_input_slots(missing_sid, 2),
+                    Err(DengjenError::InvalidConfiguration(_))
+                ),
+                "expected multi-speaker config without sid to fail for {missing_sid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_vits_inputs_for_slots_populates_prosody_and_rejects_oversized_embeddings() {
+        let slots = [
+            VitsInputSlot::PhonemeIds,
+            VitsInputSlot::InputLengths,
+            VitsInputSlot::Scales,
+            VitsInputSlot::SpeakerId,
+            VitsInputSlot::LanguageId,
+            VitsInputSlot::ProsodyFeatures,
+            VitsInputSlot::SpeakerEmbedding(256),
+            VitsInputSlot::SpeakerEmbeddingMask,
+        ];
+        let prosody = [[0, 0, 0], [-1, 1, 2], [0, 0, 0]];
+        let values = build_vits_inputs_for_slots(
+            &slots,
+            VitsInferenceParams {
+                phoneme_ids: vec![1, 10, 2],
+                scales: [0.667, 1.0, 0.8],
+                speaker: None,
+                default_speaker_id: 0,
+                default_language_id: 2,
+                prosody_features: Some(&prosody),
+            },
+        )
+        .unwrap();
+        assert_eq!(values.len(), 8);
+
+        let extract_prosody = |val: &SessionInputValue<'static>| -> (Vec<i64>, Vec<i64>) {
+            let view: &ort::value::ValueRef<'_> = match val {
+                SessionInputValue::ViewMut(v) => panic!("expected owned value, got {v:?}"),
+                SessionInputValue::View(v) => v,
+                SessionInputValue::Owned(v) => {
+                    let (shape, data) = v.try_extract_tensor::<i64>().unwrap();
+                    return (shape.to_vec(), data.to_vec());
+                }
+            };
+            let (shape, data) = view.try_extract_tensor::<i64>().unwrap();
+            (shape.to_vec(), data.to_vec())
+        };
+        let (shape, matched_data) = extract_prosody(&values[5]);
+        assert_eq!(shape, vec![1, 3, 3]);
+        assert_eq!(matched_data, vec![0, 0, 0, -1, 1, 2, 0, 0, 0]);
+
+        // Mismatched row count falls back to an all-zero [1, 3, 3] prosody tensor.
+        let mismatched = [[1, 2, 3]];
+        let fallback_values = build_vits_inputs_for_slots(
+            &slots,
+            VitsInferenceParams {
+                phoneme_ids: vec![1, 10, 2],
+                scales: [0.667, 1.0, 0.8],
+                speaker: None,
+                default_speaker_id: 0,
+                default_language_id: 2,
+                prosody_features: Some(&mismatched),
+            },
+        )
+        .unwrap();
+        let (fb_shape, fb_data) = extract_prosody(&fallback_values[5]);
+        assert_eq!(fb_shape, vec![1, 3, 3]);
+        assert_eq!(fb_data, vec![0; 9]);
+        assert_ne!(fb_data, matched_data);
+
+        // Oversized embedding dimension fails gracefully before allocation.
+        let oversized = [VitsInputSlot::SpeakerEmbedding(
+            MAX_SPEAKER_EMBEDDING_DIM + 1,
+        )];
+        assert!(matches!(
+            build_vits_inputs_for_slots(
+                &oversized,
+                VitsInferenceParams {
+                    phoneme_ids: vec![1],
+                    scales: [0.667, 1.0, 0.8],
+                    speaker: None,
+                    default_speaker_id: 0,
+                    default_language_id: 0,
+                    prosody_features: None,
+                },
+            ),
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
+
+        // Same-key OpenJTalk sentences synthesized out of order or after abandoning an earlier
+        // occurrence still pass each occurrence's exact prosody rows into the ONNX input tensor.
+        let vocab = HashMap::from([
+            ("^".to_string(), vec![1]),
+            ("$".to_string(), vec![2]),
+            ("k".to_string(), vec![32]),
+            ("o".to_string(), vec![14]),
+        ]);
+        let abandoned_a = "^ko$\t0,0,0;0,1,2;1,2,2;0,0,0";
+        let out_of_order_b = "^ko$\t0,0,0;-1,1,2;0,2,2;0,0,0";
+        let ids_b = crate::config::encode_openjtalk(&vocab, out_of_order_b, 1, 2);
+        let ids_a = crate::config::encode_openjtalk(&vocab, abandoned_a, 1, 2);
+        assert_eq!(ids_b, vec![1, 32, 14, 2]);
+        assert_eq!(ids_a, ids_b);
+        let (_, prosody_b) = split_inline_prosody(out_of_order_b);
+        let b_values = build_vits_inputs_for_slots(
+            &slots,
+            VitsInferenceParams {
+                phoneme_ids: ids_b,
+                scales: [0.667, 1.0, 0.8],
+                speaker: None,
+                default_speaker_id: 0,
+                default_language_id: 0,
+                prosody_features: prosody_b.as_deref(),
+            },
+        )
+        .unwrap();
+        let (b_shape, b_data) = extract_prosody(&b_values[5]);
+        assert_eq!(b_shape, vec![1, 4, 3]);
+        assert_eq!(b_data, vec![0, 0, 0, -1, 1, 2, 0, 2, 2, 0, 0, 0]);
     }
 }

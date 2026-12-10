@@ -28,6 +28,10 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |`phoneme_type: "pinyin"`
 |Mandarin Chinese only.
 
+|Piper
+|`phoneme_type: "openjtalk"`
+|Japanese only (`jpreprocess` OpenJTalk fullcontext labels + Kurihara pitch-accent marks and Piper-Plus PUA tokens; needs the `japanese` Cargo feature and `DENGJEN_JA_DICT_DIR`).
+
 |Kokoro
 |Derived from the selected voice's name prefix, not manifest-configurable
 |`en-US`, `en-GB`, Japanese, Mandarin, Spanish, French, Hindi, Italian or Brazilian Portuguese.
@@ -41,8 +45,8 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |Mandarin Chinese, with real tone extraction (needs the `pinyin` Cargo feature).
 |===
 
-MeloTTS's pinyin path and Piper's `hebrew`/`pinyin` paths are the only ones with dedicated,
-tone- or diacritic-aware handling; espeak-backed paths get IPA phonemes only.
+MeloTTS's pinyin path and Piper's `hebrew`/`pinyin`/`openjtalk` paths are the ones with dedicated,
+tone-, pitch-accent-, or diacritic-aware handling; espeak-backed paths get IPA phonemes only.
 
 == espeak-ng's full language list
 
@@ -72,22 +76,32 @@ language's phoneme set — actually produces intelligible speech from that phone
 untested by this project and depends entirely on the voice model itself.
 ====
 
-== Japanese phonemizer for Kokoro (optional)
+== Japanese phonemizer for Kokoro and Piper (optional)
 
-Kokoro was trained on misaki phonemes, and eSpeak's Japanese output approximates them poorly. The
-`japanese` Cargo feature on `dengjen-tts-kokoro` (forwarded as `--features japanese` by the CLI,
-gRPC, C API and Python frontends) phonemizes `j*` presets with jpreprocess, a Rust rewrite of
-OpenJTalk, and misaki's katakana-to-phoneme table. Without the feature, `j*` presets use eSpeak.
+The `japanese` Cargo feature on `dengjen-tts-kokoro` and `dengjen-tts-piper` (forwarded as
+`--features japanese` by the CLI, gRPC, C API and Python frontends) enables Japanese G2P backed by
+`jpreprocess`, a Rust rewrite of OpenJTalk:
+
+* **Kokoro**: Kokoro was trained on misaki phonemes, and eSpeak's Japanese output approximates them
+  poorly. With `japanese` enabled, `j*` presets phonemize with `jpreprocess` and misaki's
+  katakana-to-phoneme table; without the feature, `j*` presets use eSpeak.
+* **Piper (`phoneme_type: "openjtalk"`)**: Piper-Plus Japanese VITS voices extract OpenJTalk
+  fullcontext labels via `jpreprocess`, apply Kurihara pitch-accent boundary markers (`[`, `]`,
+  `#`), place-assimilated moraic nasal variants, and Private Use Area (`U+E000..U+E01C`) token
+  mappings, and feed aligned `[a1, a2, a3]` prosody tensors when the ONNX graph declares
+  `prosody_features`.
 
 The feature needs a jpreprocess-format NAIST-jdic dictionary, which the binary does not bundle.
 Download `naist-jdic-jpreprocess.tar.gz` from the jpreprocess `v0.17.0` release (the dictionary
 version must match the crate version, so a `v0.15.0` dictionary no longer loads), extract it, and
-set `DENGJEN_JA_DICT_DIR` to the extracted directory. With the variable unset, a Kokoro config that lists `j*` voices still loads, and
-synthesizing with a `j*` preset fails with an error naming the variable; other presets are
-unaffected. A variable pointing at a directory that is not a valid, matching dictionary fails the
-load with an error naming the variable.
+set `DENGJEN_JA_DICT_DIR` to the extracted directory. With the variable unset, loading a Kokoro
+config with `j*` voices or a Piper `openjtalk` voice still succeeds, and synthesizing Japanese text
+fails with an error naming `DENGJEN_JA_DICT_DIR`; other voices and presets are unaffected. A
+variable pointing at a directory that is not a valid, matching dictionary fails the load with an
+error naming `DENGJEN_JA_DICT_DIR`.
 
-Symbols that Kokoro's vocabulary lacks are remapped (`g` to `ɡ`, palatalized consonants to
+For Kokoro, symbols that Kokoro's vocabulary lacks are remapped (`g` to `ɡ`, palatalized consonants to
 consonant + `ʲ`, labialized `kw`/`gw` to `kᵝ`/`ɡᵝ`), because the tokenizer drops unknown symbols
-silently. Pitch accent is not
-encoded in the phonemes, matching misaki.
+silently, and pitch accent is not encoded in the phonemes, matching misaki. For Piper `openjtalk`
+voices, legacy 53-symbol (`v1.0`) vocabularies fall back automatically from extended `N` variants,
+compound question markers, and uppercase devoiced vowels to plain `N`, `?`, and lowercase vowels.

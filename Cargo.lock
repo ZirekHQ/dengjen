@@ -987,6 +987,7 @@ version = "5.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-core",
+ "jpreprocess",
  "once_cell",
  "workspace-hack",
 ]
@@ -1026,7 +1027,6 @@ version = "5.0.0"
 dependencies = [
  "dengjen-espeak-phonemizer",
  "dengjen-tts-core",
- "jpreprocess",
  "ndarray",
  "ort",
  "serde",

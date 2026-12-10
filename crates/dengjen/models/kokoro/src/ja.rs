@@ -1,22 +1,14 @@
 use crate::ja_map::{fit_to_vocab, is_tail, moras_to_phonemes, pron_to_moras};
+pub(crate) use dengjen_tts_core::japanese::NjdWord as Word;
+use dengjen_tts_core::japanese::{
+    catch_phonemization, unset_dictionary_message, JapaneseTokenizer,
+};
 use dengjen_tts_core::{DengjenError, DengjenResult};
-use jpreprocess::{JPreprocess, SystemDictionaryConfig};
-use std::panic::AssertUnwindSafe;
-use std::path::{Path, PathBuf};
 
-pub(crate) const JAPANESE_DICT_ENV: &str = "DENGJEN_JA_DICT_DIR";
-const UNUSABLE_DICTIONARY: &str = "the dictionary is corrupt or from another jpreprocess version";
-
+const SUBJECT: &str = "Japanese presets";
 const PUNCT_STARTS: &str = "(“";
 const PUNCT_STOPS: &str = "!),.:;?”";
 const PUNCT_VALUES: &str = "!\"(),.:;?—“”…";
-
-pub(crate) struct Word {
-    pub surface: String,
-    pub pron: String,
-    pub mora_size: usize,
-    pub chain_flag: bool,
-}
 
 struct Token {
     phonemes: Option<String>,
@@ -136,16 +128,7 @@ pub(crate) fn split_sentences(text: &str) -> Vec<&str> {
 }
 
 pub(crate) struct JapaneseG2p {
-    // Keeps KokoroModel UnwindSafe: lindera's boxed filters are not, but text_to_njd only reads the engine, so a panic leaves no torn state.
-    engine: AssertUnwindSafe<JPreprocess<jpreprocess::DefaultTokenizer>>,
-}
-
-fn catch_phonemization<T>(f: impl FnOnce() -> DengjenResult<T>) -> DengjenResult<T> {
-    std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
-        Err(DengjenError::PhonemizationError(
-            "the Japanese phonemizer panicked on this text".to_string(),
-        ))
-    })
+    tokenizer: JapaneseTokenizer,
 }
 
 pub(crate) enum JapaneseDictionary {
@@ -155,61 +138,27 @@ pub(crate) enum JapaneseDictionary {
 
 impl JapaneseDictionary {
     pub(crate) fn from_env() -> DengjenResult<Self> {
-        match std::env::var_os(JAPANESE_DICT_ENV) {
+        match JapaneseTokenizer::from_env(SUBJECT)? {
             None => Ok(Self::Unset),
-            value => JapaneseG2p::from_env_value(value).map(|g2p| Self::Loaded(Box::new(g2p))),
+            Some(tokenizer) => Ok(Self::Loaded(Box::new(JapaneseG2p { tokenizer }))),
         }
     }
 
     pub(crate) fn phonemize(&self, text: &str) -> DengjenResult<Vec<String>> {
         match self {
             Self::Loaded(g2p) => g2p.phonemize(text),
-            Self::Unset => Err(DengjenError::PhonemizationError(unset_dictionary_message())),
+            Self::Unset => Err(DengjenError::PhonemizationError(unset_dictionary_message(
+                SUBJECT,
+            ))),
         }
     }
 }
 
-fn unset_dictionary_message() -> String {
-    format!(
-        "Japanese presets need a jpreprocess dictionary: set {JAPANESE_DICT_ENV} to its directory"
-    )
-}
-
-fn dictionary_error(path: &Path, cause: impl std::fmt::Display) -> DengjenError {
-    DengjenError::FailedToLoadResource(format!(
-        "Failed to load the Japanese dictionary at `{}` (set by {JAPANESE_DICT_ENV}): {cause}",
-        path.display()
-    ))
-}
-
-fn load_engine(dir: &Path) -> Result<JPreprocess<jpreprocess::DefaultTokenizer>, String> {
-    let dictionary = SystemDictionaryConfig::File(dir.to_path_buf())
-        .load()
-        .map_err(|e| e.to_string())?;
-    let engine = JPreprocess::with_dictionaries(dictionary, None);
-    let probe = engine.text_to_njd("日本").map_err(|e| e.to_string())?;
-    // jpreprocess loads an unreadable word list without an error and then pronounces nothing.
-    if probe
-        .nodes
-        .iter()
-        .all(|node| node.get_pron().mora_size() == 0)
-    {
-        return Err(UNUSABLE_DICTIONARY.to_string());
-    }
-    Ok(engine)
-}
-
 impl JapaneseG2p {
+    #[cfg(test)]
     pub(crate) fn from_env_value(value: Option<std::ffi::OsString>) -> DengjenResult<Self> {
-        let dir = value
-            .map(PathBuf::from)
-            .ok_or_else(|| DengjenError::FailedToLoadResource(unset_dictionary_message()))?;
-        let engine = std::panic::catch_unwind(|| load_engine(&dir))
-            .unwrap_or_else(|_| Err(UNUSABLE_DICTIONARY.to_string()))
-            .map_err(|cause| dictionary_error(&dir, cause))?;
-        Ok(Self {
-            engine: AssertUnwindSafe(engine),
-        })
+        let tokenizer = JapaneseTokenizer::from_env_value(value, SUBJECT)?;
+        Ok(Self { tokenizer })
     }
 
     pub(crate) fn phonemize(&self, text: &str) -> DengjenResult<Vec<String>> {
@@ -221,21 +170,7 @@ impl JapaneseG2p {
     }
 
     fn phonemize_sentence(&self, sentence: &str) -> DengjenResult<String> {
-        let mut njd = self
-            .engine
-            .text_to_njd(sentence)
-            .map_err(|e| DengjenError::PhonemizationError(e.to_string()))?;
-        njd.preprocess();
-        let words: Vec<Word> = njd
-            .nodes
-            .iter()
-            .map(|node| Word {
-                surface: node.get_string().to_string(),
-                pron: node.get_pron().to_pure_string(),
-                mora_size: node.get_pron().mora_size(),
-                chain_flag: node.get_chain_flag().unwrap_or(false),
-            })
-            .collect();
+        let words = self.tokenizer.extract_words(sentence)?;
         Ok(fit_to_vocab(&assemble(&words)))
     }
 }
@@ -243,6 +178,9 @@ impl JapaneseG2p {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dengjen_tts_core::japanese::JAPANESE_DICT_ENV;
+    #[cfg(unix)]
+    use std::path::PathBuf;
 
     fn word(surface: &str, pron: &str, mora_size: usize, chain_flag: bool) -> Word {
         Word {
