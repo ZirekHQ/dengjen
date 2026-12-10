@@ -11,7 +11,7 @@ use dengjen_tts_core::{
 };
 use ndarray::{Array1, Array2, Array3};
 use ort::session::{RunOptions, Session, SessionInputValue};
-use ort::value::{Tensor, ValueType};
+use ort::value::{Tensor, TensorElementType, ValueType};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -66,6 +66,13 @@ pub(crate) enum VitsInputSlot {
     SpeakerEmbeddingMask,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawGraphInput<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) elem_type: Option<TensorElementType>,
+    pub(crate) shape: Option<&'a [i64]>,
+}
+
 pub(crate) struct VitsInferenceParams<'a> {
     pub(crate) phoneme_ids: Vec<i64>,
     pub(crate) scales: [f32; 3],
@@ -100,6 +107,7 @@ fn is_known_named_input(name: &str) -> bool {
             | "lid"
             | "prosody_features"
             | "speaker_embedding"
+            | "speaker_embeddings"
             | "speaker_embedding_mask"
     )
 }
@@ -107,7 +115,11 @@ fn is_known_named_input(name: &str) -> bool {
 fn is_piper_plus_only_input(name: &str) -> bool {
     matches!(
         name,
-        "lid" | "prosody_features" | "speaker_embedding" | "speaker_embedding_mask"
+        "lid"
+            | "prosody_features"
+            | "speaker_embedding"
+            | "speaker_embeddings"
+            | "speaker_embedding_mask"
     )
 }
 
@@ -159,30 +171,107 @@ fn validate_slot_cardinality(slots: &[VitsInputSlot]) -> DengjenResult<()> {
     })
 }
 
-fn map_named_slot(name: &str, shape: Option<&[i64]>) -> DengjenResult<VitsInputSlot> {
-    match name {
+fn validate_prosody_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
+    if input
+        .elem_type
+        .is_some_and(|ty| ty != TensorElementType::Int64)
+    {
+        return Err(DengjenError::InvalidConfiguration(
+            "`prosody_features` input must have element type int64".to_string(),
+        ));
+    }
+    if let Some(dims) = input.shape {
+        let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+        let time_ok = dims.get(1).copied().is_some_and(|t| t != 0);
+        let width_ok = dims.get(2).copied() == Some(3);
+        if dims.len() != 3 || !batch_ok || !time_ok || !width_ok {
+            return Err(DengjenError::InvalidConfiguration(format!(
+                "`prosody_features` input must have shape [1, T, 3], found {dims:?}"
+            )));
+        }
+    }
+    Ok(VitsInputSlot::ProsodyFeatures)
+}
+
+fn validate_speaker_embedding_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
+    if input
+        .elem_type
+        .is_some_and(|ty| ty != TensorElementType::Float32)
+    {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "`{}` input must have element type float32",
+            input.name
+        )));
+    }
+    if let Some(dims) = input.shape {
+        let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+        if dims.len() != 2 || !batch_ok {
+            return Err(DengjenError::InvalidConfiguration(format!(
+                "`{}` input must have rank-2 shape [1, D], found {dims:?}",
+                input.name
+            )));
+        }
+    }
+    Ok(VitsInputSlot::SpeakerEmbedding(
+        parse_speaker_embedding_dim(input.shape)?,
+    ))
+}
+
+fn map_named_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
+    match input.name {
         "input" => Ok(VitsInputSlot::PhonemeIds),
         "input_lengths" => Ok(VitsInputSlot::InputLengths),
         "scales" => Ok(VitsInputSlot::Scales),
         "sid" => Ok(VitsInputSlot::SpeakerId),
         "lid" => Ok(VitsInputSlot::LanguageId),
-        "prosody_features" => Ok(VitsInputSlot::ProsodyFeatures),
-        "speaker_embedding" => Ok(VitsInputSlot::SpeakerEmbedding(
-            parse_speaker_embedding_dim(shape)?,
-        )),
+        "prosody_features" => validate_prosody_slot(input),
+        "speaker_embedding" | "speaker_embeddings" => validate_speaker_embedding_slot(input),
         "speaker_embedding_mask" => Ok(VitsInputSlot::SpeakerEmbeddingMask),
-        _ => Err(DengjenError::InvalidConfiguration(format!(
+        name => Err(DengjenError::InvalidConfiguration(format!(
             "Unsupported VITS ONNX input `{name}`"
         ))),
     }
 }
 
+fn slot_matches_legacy_type(idx: usize, input: RawGraphInput<'_>) -> bool {
+    let (Some(ty), Some(dims)) = (input.elem_type, input.shape) else {
+        return false;
+    };
+    match idx {
+        0 => ty == TensorElementType::Int64 && dims.len() == 2,
+        1 | 3 => ty == TensorElementType::Int64 && dims.len() == 1,
+        2 => {
+            ty == TensorElementType::Float32
+                && dims.len() == 1
+                && dims.first().copied().is_some_and(|n| n <= 0 || n == 3)
+        }
+        _ => false,
+    }
+}
+
 fn has_misplaced_canonical_name(idx: usize, name: &str) -> bool {
-    is_piper_plus_only_input(name)
-        || (name == "input" && idx != 0)
+    (name == "input" && idx != 0)
         || (name == "input_lengths" && idx != 1)
         || (name == "scales" && idx != 2)
         || (name == "sid" && idx != 3)
+}
+
+fn has_ambiguous_legacy_signature(raw_inputs: &[RawGraphInput<'_>]) -> bool {
+    if raw_inputs
+        .iter()
+        .any(|inp| is_piper_plus_only_input(inp.name))
+    {
+        return true;
+    }
+    let any_misplaced = raw_inputs
+        .iter()
+        .enumerate()
+        .any(|(idx, inp)| has_misplaced_canonical_name(idx, inp.name));
+    any_misplaced
+        && !raw_inputs
+            .iter()
+            .enumerate()
+            .all(|(idx, &inp)| slot_matches_legacy_type(idx, inp))
 }
 
 fn default_positional_slots(with_speaker: bool) -> Vec<VitsInputSlot> {
@@ -210,14 +299,10 @@ fn ensure_speaker_slot_for_multi_speaker(
 }
 
 fn parse_legacy_positional_slots(
-    raw_inputs: &[(&str, Option<&[i64]>)],
+    raw_inputs: &[RawGraphInput<'_>],
     num_speakers: u32,
 ) -> DengjenResult<Vec<VitsInputSlot>> {
-    if raw_inputs
-        .iter()
-        .enumerate()
-        .any(|(idx, &(name, _))| has_misplaced_canonical_name(idx, name))
-    {
+    if has_ambiguous_legacy_signature(raw_inputs) {
         return Err(DengjenError::InvalidConfiguration(
             "Ambiguous VITS ONNX input signature mixing custom and canonical input names"
                 .to_string(),
@@ -236,19 +321,17 @@ fn parse_legacy_positional_slots(
 }
 
 pub(crate) fn parse_input_slots(
-    raw_inputs: &[(&str, Option<&[i64]>)],
+    raw_inputs: &[RawGraphInput<'_>],
     num_speakers: u32,
 ) -> DengjenResult<Vec<VitsInputSlot>> {
     if raw_inputs.is_empty() {
         return Ok(default_positional_slots(num_speakers > 1));
     }
-    if raw_inputs
-        .iter()
-        .all(|&(name, _)| is_known_named_input(name))
-    {
+    if raw_inputs.iter().all(|inp| is_known_named_input(inp.name)) {
         let slots: Vec<VitsInputSlot> = raw_inputs
             .iter()
-            .map(|&(name, shape)| map_named_slot(name, shape))
+            .copied()
+            .map(map_named_slot)
             .collect::<DengjenResult<_>>()?;
         validate_slot_cardinality(&slots)?;
         ensure_speaker_slot_for_multi_speaker(&slots, num_speakers)?;
@@ -261,15 +344,19 @@ pub(crate) fn detect_input_slots(
     session: &Session,
     num_speakers: u32,
 ) -> DengjenResult<Vec<VitsInputSlot>> {
-    let raw: Vec<(&str, Option<&[i64]>)> = session
+    let raw: Vec<RawGraphInput<'_>> = session
         .inputs()
         .iter()
         .map(|outlet| {
-            let shape = match outlet.dtype() {
-                ValueType::Tensor { shape, .. } => Some(&**shape),
-                _ => None,
+            let (elem_type, shape) = match outlet.dtype() {
+                ValueType::Tensor { ty, shape, .. } => (Some(*ty), Some(&**shape)),
+                _ => (None, None),
             };
-            (outlet.name(), shape)
+            RawGraphInput {
+                name: outlet.name(),
+                elem_type,
+                shape,
+            }
         })
         .collect();
     parse_input_slots(&raw, num_speakers)
@@ -622,19 +709,33 @@ mod tests {
         );
     }
 
+    fn raw<'a>(
+        name: &'a str,
+        elem_type: Option<TensorElementType>,
+        shape: Option<&'a [i64]>,
+    ) -> RawGraphInput<'a> {
+        RawGraphInput {
+            name,
+            elem_type,
+            shape,
+        }
+    }
+
     #[test]
     fn parse_input_slots_validates_named_and_legacy_positional_contracts() {
-        let zs_inputs: &[(&str, Option<&[i64]>)] = &[
-            ("input", Some(&[1, -1])),
-            ("input_lengths", Some(&[1])),
-            ("scales", Some(&[3])),
-            ("sid", Some(&[1])),
-            ("lid", Some(&[1])),
-            ("prosody_features", Some(&[1, -1, 3])),
-            ("speaker_embedding", Some(&[1, 192])),
-            ("speaker_embedding_mask", Some(&[1, 1])),
+        use TensorElementType::{Float32, Int64};
+
+        let zs_inputs = [
+            raw("input", Some(Int64), Some(&[1, -1])),
+            raw("input_lengths", Some(Int64), Some(&[1])),
+            raw("scales", Some(Float32), Some(&[3])),
+            raw("sid", Some(Int64), Some(&[1])),
+            raw("lid", Some(Int64), Some(&[1])),
+            raw("prosody_features", Some(Int64), Some(&[1, -1, 3])),
+            raw("speaker_embedding", Some(Float32), Some(&[1, 192])),
+            raw("speaker_embedding_mask", Some(Int64), Some(&[1, 1])),
         ];
-        let slots = parse_input_slots(zs_inputs, 1).unwrap();
+        let slots = parse_input_slots(&zs_inputs, 1).unwrap();
         assert_eq!(
             slots,
             vec![
@@ -649,14 +750,30 @@ mod tests {
             ]
         );
 
-        let reordered_dynamic: &[(&str, Option<&[i64]>)] = &[
-            ("scales", Some(&[3])),
-            ("input", Some(&[1, -1])),
-            ("input_lengths", Some(&[1])),
-            ("speaker_embedding", Some(&[-1, -1])),
+        let streaming_plural_embedding = [
+            raw("input", Some(Int64), Some(&[1, -1])),
+            raw("input_lengths", Some(Int64), Some(&[1])),
+            raw("scales", Some(Float32), Some(&[3])),
+            raw("speaker_embeddings", Some(Float32), Some(&[1, 256])),
         ];
         assert_eq!(
-            parse_input_slots(reordered_dynamic, 1).unwrap(),
+            parse_input_slots(&streaming_plural_embedding, 1).unwrap(),
+            vec![
+                VitsInputSlot::PhonemeIds,
+                VitsInputSlot::InputLengths,
+                VitsInputSlot::Scales,
+                VitsInputSlot::SpeakerEmbedding(256),
+            ]
+        );
+
+        let reordered_dynamic = [
+            raw("scales", Some(Float32), Some(&[3])),
+            raw("input", Some(Int64), Some(&[1, -1])),
+            raw("input_lengths", Some(Int64), Some(&[1])),
+            raw("speaker_embedding", Some(Float32), Some(&[-1, -1])),
+        ];
+        assert_eq!(
+            parse_input_slots(&reordered_dynamic, 1).unwrap(),
             vec![
                 VitsInputSlot::Scales,
                 VitsInputSlot::PhonemeIds,
@@ -665,14 +782,30 @@ mod tests {
             ]
         );
 
-        let legacy_custom: &[(&str, Option<&[i64]>)] = &[
-            ("tokens", None),
-            ("lengths", None),
-            ("scales", None),
-            ("speaker", None),
+        // A legacy positional graph naming its 1-D length tensor `input` still loads when all
+        // positional tensor types and ranks match `(int64[B, T], int64[B], float32[3])`.
+        let typed_legacy_with_input_at_1 = [
+            raw("tokens", Some(Int64), Some(&[1, -1])),
+            raw("input", Some(Int64), Some(&[1])),
+            raw("scales", Some(Float32), Some(&[3])),
         ];
         assert_eq!(
-            parse_input_slots(legacy_custom, 2).unwrap(),
+            parse_input_slots(&typed_legacy_with_input_at_1, 1).unwrap(),
+            vec![
+                VitsInputSlot::PhonemeIds,
+                VitsInputSlot::InputLengths,
+                VitsInputSlot::Scales,
+            ]
+        );
+
+        let legacy_custom = [
+            raw("tokens", None, None),
+            raw("lengths", None, None),
+            raw("scales", None, None),
+            raw("speaker", None, None),
+        ];
+        assert_eq!(
+            parse_input_slots(&legacy_custom, 2).unwrap(),
             vec![
                 VitsInputSlot::PhonemeIds,
                 VitsInputSlot::InputLengths,
@@ -682,22 +815,52 @@ mod tests {
         );
 
         for invalid in [
-            &[("tokens", None), ("input", None), ("scales", None)][..],
-            &[("input_lengths", None), ("tokens", None), ("scales", None)][..],
-            &[("input", None), ("input_lengths", None)][..],
-            &[("input", None), ("input", None), ("scales", None)][..],
             &[
-                ("input", None),
-                ("input_lengths", None),
-                ("scales", None),
-                ("mystery_tensor", None),
+                raw("tokens", None, None),
+                raw("input", None, None),
+                raw("scales", None, None),
             ][..],
             &[
-                ("input", None),
-                ("input_lengths", None),
-                ("scales", None),
-                (
+                raw("tokens", Some(Int64), Some(&[1])),
+                raw("input", Some(Int64), Some(&[1, -1])),
+                raw("scales", Some(Float32), Some(&[3])),
+            ][..],
+            &[
+                raw("input_lengths", None, None),
+                raw("tokens", None, None),
+                raw("scales", None, None),
+            ][..],
+            &[raw("input", None, None), raw("input_lengths", None, None)][..],
+            &[
+                raw("input", None, None),
+                raw("input", None, None),
+                raw("scales", None, None),
+            ][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+                raw("mystery_tensor", None, None),
+            ][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+                raw("prosody_features", Some(Int64), Some(&[1, -1, 4])),
+            ][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+                raw("prosody_features", Some(Float32), Some(&[1, -1, 3])),
+            ][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+                raw(
                     "speaker_embedding",
+                    Some(Float32),
                     Some(&[1, (MAX_SPEAKER_EMBEDDING_DIM as i64) + 1][..]),
                 ),
             ][..],
@@ -713,8 +876,16 @@ mod tests {
 
         // Multi-speaker configs must be rejected when the ONNX graph omits a speaker input slot.
         for missing_sid in [
-            &[("input", None), ("input_lengths", None), ("scales", None)][..],
-            &[("tokens", None), ("lengths", None), ("scales", None)][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+            ][..],
+            &[
+                raw("tokens", None, None),
+                raw("lengths", None, None),
+                raw("scales", None, None),
+            ][..],
         ] {
             assert!(
                 matches!(

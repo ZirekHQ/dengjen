@@ -393,31 +393,26 @@ pub(crate) mod kurihara {
         sentences
     }
 
+    fn ascii_question_punct(c: char) -> char {
+        match c {
+            '\u{FF1F}' => '?',
+            '\u{FF01}' => '!',
+            '\u{3002}' => '.',
+            '\u{FF5E}' => '~',
+            other => other,
+        }
+    }
+
     /// Detects the Piper-Plus end-of-sentence marker from the sentence's trailing punctuation.
     pub(crate) fn get_question_type(text: &str) -> &'static str {
-        let stripped = text.trim();
-        if stripped.ends_with("?!")
-            || stripped.ends_with("\u{FF01}\u{FF1F}")
-            || stripped.ends_with("\u{FF1F}\u{FF01}")
-        {
-            return "?!";
+        let mut rev = text.trim().chars().rev().map(ascii_question_punct);
+        match (rev.next(), rev.next()) {
+            (Some('!'), Some('?')) | (Some('?'), Some('!')) => "?!",
+            (Some('.'), Some('?')) | (Some('?'), Some('.')) => "?.",
+            (Some('~'), Some('?')) | (Some('?'), Some('~')) => "?~",
+            (Some('?'), _) => "?",
+            _ => "$",
         }
-        if stripped.ends_with("?.")
-            || stripped.ends_with("\u{3002}\u{FF1F}")
-            || stripped.ends_with("\u{FF1F}\u{3002}")
-        {
-            return "?.";
-        }
-        if stripped.ends_with("?~")
-            || stripped.ends_with("\u{FF5E}\u{FF1F}")
-            || stripped.ends_with("\u{FF1F}\u{FF5E}")
-        {
-            return "?~";
-        }
-        if stripped.ends_with('?') || stripped.ends_with('\u{FF1F}') {
-            return "?";
-        }
-        "$"
     }
 
     /// Replaces moraic nasal `"N"` with place-assimilated variants (`N_m`, `N_n`, `N_ng`,
@@ -774,12 +769,16 @@ mod tests {
         assert_eq!(get_question_type("本当?!"), "?!");
         assert_eq!(get_question_type("本当！？"), "?!");
         assert_eq!(get_question_type("本当？！"), "?!");
+        assert_eq!(get_question_type("本当？!"), "?!");
+        assert_eq!(get_question_type("本当!？"), "?!");
         assert_eq!(get_question_type("そう?."), "?.");
         assert_eq!(get_question_type("そう。？"), "?.");
         assert_eq!(get_question_type("そう？。"), "?.");
+        assert_eq!(get_question_type("そう？."), "?.");
         assert_eq!(get_question_type("行くよね?~"), "?~");
         assert_eq!(get_question_type("行くよね～？"), "?~");
         assert_eq!(get_question_type("行くよね？～"), "?~");
+        assert_eq!(get_question_type("行くよね？~"), "?~");
     }
 
     #[test]
