@@ -172,23 +172,23 @@ fn validate_slot_cardinality(slots: &[VitsInputSlot]) -> DengjenResult<()> {
 }
 
 fn validate_prosody_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
-    if input
-        .elem_type
-        .is_some_and(|ty| ty != TensorElementType::Int64)
-    {
+    let (Some(ty), Some(dims)) = (input.elem_type, input.shape) else {
+        return Err(DengjenError::InvalidConfiguration(
+            "`prosody_features` input must be a tensor of shape int64[1, T, 3]".to_string(),
+        ));
+    };
+    if ty != TensorElementType::Int64 {
         return Err(DengjenError::InvalidConfiguration(
             "`prosody_features` input must have element type int64".to_string(),
         ));
     }
-    if let Some(dims) = input.shape {
-        let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
-        let time_ok = dims.get(1).copied().is_some_and(|t| t != 0);
-        let width_ok = dims.get(2).copied() == Some(3);
-        if dims.len() != 3 || !batch_ok || !time_ok || !width_ok {
-            return Err(DengjenError::InvalidConfiguration(format!(
-                "`prosody_features` input must have shape [1, T, 3], found {dims:?}"
-            )));
-        }
+    let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+    let time_ok = dims.get(1).copied().is_some_and(|t| t != 0);
+    let width_ok = dims.get(2).copied() == Some(3);
+    if dims.len() != 3 || !batch_ok || !time_ok || !width_ok {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "`prosody_features` input must have shape [1, T, 3], found {dims:?}"
+        )));
     }
     Ok(VitsInputSlot::ProsodyFeatures)
 }
@@ -841,6 +841,12 @@ mod tests {
                 raw("input_lengths", None, None),
                 raw("scales", None, None),
                 raw("mystery_tensor", None, None),
+            ][..],
+            &[
+                raw("input", None, None),
+                raw("input_lengths", None, None),
+                raw("scales", None, None),
+                raw("prosody_features", None, None),
             ][..],
             &[
                 raw("input", None, None),
