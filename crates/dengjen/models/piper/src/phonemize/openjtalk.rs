@@ -115,8 +115,48 @@ pub(crate) mod kurihara {
 
     fn is_counter_char(c: char) -> bool {
         ('\u{30A1}'..='\u{30FC}').contains(&c)
-            || ('\u{4E00}'..='\u{9FFF}').contains(&c)
-            || matches!(c, 'ヶ' | '箇' | 'つ')
+            || matches!(
+                c,
+                'ヶ' | '箇'
+                    | 'つ'
+                    | '時'
+                    | '分'
+                    | '秒'
+                    | '円'
+                    | '銭'
+                    | '度'
+                    | '日'
+                    | '月'
+                    | '年'
+                    | '週'
+                    | '個'
+                    | '人'
+                    | '名'
+                    | '回'
+                    | '件'
+                    | '本'
+                    | '枚'
+                    | '冊'
+                    | '台'
+                    | '階'
+                    | '番'
+                    | '号'
+                    | '歳'
+                    | '才'
+                    | '倍'
+                    | '割'
+                    | '章'
+                    | '節'
+                    | '巻'
+                    | '話'
+                    | '泊'
+                    | '室'
+                    | '席'
+                    | '点'
+                    | '位'
+                    | '級'
+                    | '段'
+            )
     }
 
     fn is_unit_symbol(c: char) -> bool {
@@ -894,6 +934,14 @@ mod tests {
         assert_eq!(
             normalize_numbers_and_currency("前年比-3.2%"),
             "前年比マイナス3.2%"
+        );
+        assert_eq!(
+            normalize_numbers_and_currency("2023年比-3.2%"),
+            "2023年比マイナス3.2%"
+        );
+        assert_eq!(
+            normalize_numbers_and_currency("第3四半期-5%"),
+            "第3四半期マイナス5%"
         );
         assert_eq!(
             normalize_numbers_and_currency("約-100円"),
