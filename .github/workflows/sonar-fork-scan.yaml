@@ -1,0 +1,43 @@
+name: Sonar fork scan
+
+on: # zizmor: ignore[dangerous-triggers] the reusable workflow never executes fork code
+  workflow_run:
+    workflows: ["Sonar fork coverage"]
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  # Non-/sonar comments get a per-comment-id group so an unrelated comment can't cancel a scan.
+  # workflow_run.pull_requests is empty for forks, so those runs group by SHA.
+  group: >-
+    ${{ github.event_name == 'workflow_run'
+    && format('sonar-fork-scan-run-{0}', github.event.workflow_run.head_sha)
+    || format('sonar-fork-scan-{0}-{1}', github.event.issue.number,
+    startsWith(github.event.comment.body, '/sonar')
+    && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    && 'sonar' || github.event.comment.id) }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      statuses: write
+    uses: ZirekHQ/.github/.github/workflows/sonar-fork-scan.yaml@9bda4e01378177695b72574c53a9e6f166438f13 # v1.4.1
+    with:
+      project-key: ZirekHQ_dengjen
+      reports: |
+        bindings/java/build/reports/jacoco/test/jacocoTestReport.xml
+        bindings/go/coverage.out
+      binaries: |
+        bindings/java/build/classes/java/main
+        bindings/java/build/classes/java/test
+        bindings/java/build/classes/java/integrationTest
+        bindings/java/build/classes/java/e2e
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

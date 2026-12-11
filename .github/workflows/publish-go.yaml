@@ -26,6 +26,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -113,12 +117,13 @@ jobs:
         with:
           apt-packages: clang libclang-dev llvm-dev cmake protobuf-compiler
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-      # dtolnay/rust-toolchain's own `targets:` input installs for its `toolchain` input, not the one
-      # cargo below runs under: rust-toolchain.toml's pinned version via rustup's
-      # directory override, so the target has to be added there instead.
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      # A `--target` on the install above adds it to `stable`, not to rust-toolchain.toml's pinned
+      # version that cargo below runs under through rustup's directory override.
       - run: rustup target add ${{ matrix.platform.rust-target }}
       - if: matrix.platform.target != 'x86_64'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -186,10 +191,11 @@ jobs:
         with:
           arch: x64
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: x86_64-pc-windows-msvc
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          rustup default stable
       - name: cargo build (release)
         run: cargo build --release --locked -p libdengjen --target x86_64-pc-windows-msvc
       - name: assert no unbundled runtime dependency
@@ -237,10 +243,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: aarch64-apple-darwin
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin
+          rustup default stable
       - name: cargo build (release)
         env:
           RUSTFLAGS: "-C link-args=-Wl,-install_name,@rpath/liblibdengjen.dylib"

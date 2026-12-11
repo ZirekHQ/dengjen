@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   assemble:
     runs-on: ${{ matrix.platform.runner }}
@@ -62,10 +66,13 @@ jobs:
           brew install llvm protobuf
           echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: ${{ matrix.platform.target }}
+      - name: Install Rust toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
+          rustup default stable
       - name: Build the server and libdengjen-stt
         run: >-
           cargo build --release --locked --target ${{ matrix.platform.target }}
