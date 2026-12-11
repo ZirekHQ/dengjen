@@ -21,6 +21,10 @@ on:
 
 permissions: {}
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   # Normal path: compute the next version and open the PR. Merging it is the release gate --
   # nothing here needs approval of its own. Skipped when new_tag selects the override path below.
@@ -44,9 +48,11 @@ jobs:
         timeout-minutes: 15
         with:
           apt-packages: clang libclang-dev llvm-dev cmake protobuf-compiler
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: "1.100.0"
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          rustup default 1.100.0
 
       - name: Compute next version
         id: next

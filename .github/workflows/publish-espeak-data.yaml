@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   guard:
     runs-on: ubuntu-latest
@@ -45,9 +49,11 @@ jobs:
         timeout-minutes: 15
         with:
           apt-packages: llvm llvm-dev llvm-runtime libclang-dev cmake
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
       - name: Build the data from the pinned espeak-ng source
         run: bash scripts/stage-espeak-data.sh "$RUNNER_TEMP/espeak" --release
       - name: Name the archive after the version and checksum it

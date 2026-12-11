@@ -24,6 +24,8 @@ permissions:
   contents: read
 
 env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
   ORT_VERSION: "1.31.0"
   # Change these hashes together with ORT_VERSION and VOICE_REVISION; the build fails on a mismatch.
   ORT_NUPKG_SHA256: 7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b
@@ -77,10 +79,11 @@ jobs:
         with:
           python-version: "3.14"
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: x86_64-pc-windows-msvc
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          rustup default stable
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64

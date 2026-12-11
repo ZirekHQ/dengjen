@@ -31,6 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
   # The Microsoft.ML.OnnxRuntime NuGet package carries both win-x64 and win-x86 builds; ort's
   # api-27 feature needs 1.27 or later.
   ORT_VERSION: "1.31.0"
@@ -67,10 +69,13 @@ jobs:
         with:
           python-version: "3.14"
       # cargo uses the channel in rust-toolchain.toml, not the one this step installs
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: ${{ matrix.platform.target }}
+      - name: Install Rust toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
+          rustup default stable
       # The eSpeak-ng data is the same for every architecture, so it is built for the runner's
       # own x64 toolchain before the developer prompt switches to the target's.
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0

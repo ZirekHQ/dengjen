@@ -14,6 +14,10 @@ concurrency:
   group: apple-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   xcframework:
     runs-on: macos-latest
