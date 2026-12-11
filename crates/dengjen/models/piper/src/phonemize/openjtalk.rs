@@ -1,20 +1,36 @@
-fn parse_prosody_row(item: &str) -> Option<[i64; 3]> {
+use dengjen_tts_core::{DengjenError, DengjenResult};
+
+fn parse_prosody_triplet(item: &str) -> Option<[i64; 3]> {
     let (a1, rest) = item.split_once(',')?;
     let (a2, a3) = rest.split_once(',')?;
     Some([a1.parse().ok()?, a2.parse().ok()?, a3.parse().ok()?])
 }
 
+fn parse_prosody_row(item: &str) -> DengjenResult<[i64; 3]> {
+    parse_prosody_triplet(item).ok_or_else(|| {
+        DengjenError::PhonemizationError(format!("Malformed OpenJTalk inline prosody row `{item}`"))
+    })
+}
+
 /// Splits an OpenJTalk phoneme string into its visible phoneme prefix and optional inline
 /// `[a1, a2, a3]` Kurihara prosody trailer (`"{phonemes}\t{a1},{a2},{a3};..."`).
-pub(crate) fn split_inline_prosody(phonemes: &str) -> (&str, Option<Vec<[i64; 3]>>) {
+///
+/// Untagged strings (without `\t`) return `Ok(None)`; strings carrying an empty or unparseable
+/// trailer return `Err(DengjenError::PhonemizationError(_))`.
+pub(crate) fn split_inline_prosody(phonemes: &str) -> (&str, DengjenResult<Option<Vec<[i64; 3]>>>) {
     let Some((clean, raw)) = phonemes.split_once('\t') else {
-        return (phonemes, None);
+        return (phonemes, Ok(None));
     };
     if raw.is_empty() {
-        return (clean, Some(Vec::new()));
+        return (
+            clean,
+            Err(DengjenError::PhonemizationError(
+                "Empty OpenJTalk inline prosody trailer".to_string(),
+            )),
+        );
     }
-    let rows = raw.split(';').map(parse_prosody_row).collect();
-    (clean, rows)
+    let rows: DengjenResult<Vec<[i64; 3]>> = raw.split(';').map(parse_prosody_row).collect();
+    (clean, rows.map(Some))
 }
 
 #[cfg(any(test, feature = "japanese"))]
@@ -911,10 +927,10 @@ mod tests {
         // Out-of-order synthesis: consuming B before A still yields B's prosody, then A's.
         let (clean_b, parsed_b) = split_inline_prosody(&occ_b);
         assert_eq!(clean_b, "^hasi$");
-        assert_eq!(parsed_b, Some(rows_b.clone()));
+        assert_eq!(parsed_b.unwrap(), Some(rows_b.clone()));
         let (clean_a, parsed_a) = split_inline_prosody(&occ_a);
         assert_eq!(clean_a, "^hasi$");
-        assert_eq!(parsed_a, Some(rows_a.clone()));
+        assert_eq!(parsed_a.unwrap(), Some(rows_a.clone()));
         assert_eq!(
             crate::config::encode_openjtalk(&vocab, &occ_a, 1, 2),
             crate::config::encode_openjtalk(&vocab, &occ_b, 1, 2)
@@ -924,9 +940,9 @@ mod tests {
         let abandoned = format_sentence_output("^hasi$".to_string(), &rows_a, true);
         let kept = format_sentence_output("^hasi$".to_string(), &rows_b, true);
         drop(abandoned);
-        assert_eq!(split_inline_prosody(&kept).1, Some(rows_b.clone()));
+        assert_eq!(split_inline_prosody(&kept).1.unwrap(), Some(rows_b.clone()));
         // Repeated replay of the same occurrence remains deterministic.
-        assert_eq!(split_inline_prosody(&kept).1, Some(rows_b));
+        assert_eq!(split_inline_prosody(&kept).1.unwrap(), Some(rows_b));
 
         // Long multi-hundred-sentence batches carry each occurrence's prosody without eviction.
         let batch: Vec<String> = (0..200)
@@ -935,16 +951,35 @@ mod tests {
             })
             .collect();
         for (i, item) in batch.iter().enumerate().rev() {
+            let (clean, parsed) = split_inline_prosody(item);
+            assert_eq!(clean, "^ka$");
             assert_eq!(
-                split_inline_prosody(item),
-                ("^ka$", Some(vec![[0, 0, 0], [i as i64, 1, 2], [0, 0, 0]]))
+                parsed.unwrap(),
+                Some(vec![[0, 0, 0], [i as i64, 1, 2], [0, 0, 0]])
             );
         }
 
         // Voices without `prosody_features` emit plain phoneme strings without a trailer.
         let plain = format_sentence_output("^hasi$".to_string(), &rows_a, false);
         assert_eq!(plain, "^hasi$");
-        assert_eq!(split_inline_prosody(&plain), ("^hasi$", None));
+        let (plain_clean, plain_rows) = split_inline_prosody(&plain);
+        assert_eq!(plain_clean, "^hasi$");
+        assert_eq!(plain_rows.unwrap(), None);
+
+        // Malformed inline trailers return a PhonemizationError rather than silently dropping pitch accent.
+        for bad in [
+            "^hasi$\t",
+            "^hasi$\t0,1",
+            "^hasi$\t0,1,2,3",
+            "^hasi$\tx,1,2",
+        ] {
+            let (clean, err) = split_inline_prosody(bad);
+            assert_eq!(clean, "^hasi$");
+            assert!(
+                matches!(err, Err(DengjenError::PhonemizationError(_))),
+                "expected PhonemizationError for `{bad}`"
+            );
+        }
     }
 
     #[test]
@@ -1123,7 +1158,9 @@ mod tests {
             .to_vec();
         assert_eq!(tagged.len(), 1);
         let (clean, rows) = split_inline_prosody(&tagged[0]);
-        let rows = rows.expect("records_prosody=true should attach inline prosody rows");
+        let rows = rows
+            .unwrap()
+            .expect("records_prosody=true should attach inline prosody rows");
         let ids = crate::config::encode_openjtalk(&vocab, &tagged[0], 1, 2);
         assert_eq!(clean.chars().count(), rows.len());
         assert_eq!(ids.len(), rows.len());

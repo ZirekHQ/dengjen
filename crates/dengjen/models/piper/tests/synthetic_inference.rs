@@ -407,6 +407,16 @@ fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
         .expect("8-input Piper-Plus batch synthesis with inline prosody should succeed");
     assert_eq!(batch.len(), 3);
 
+    for bad_prosody in ["^ko$\t0,0,0", "^ko$\tbad"] {
+        assert!(
+            matches!(
+                model.speak_one_sentence(bad_prosody.to_string()),
+                Err(dengjen_tts_core::DengjenError::PhonemizationError(_))
+            ),
+            "expected PhonemizationError for `{bad_prosody}`"
+        );
+    }
+
     if std::env::var_os("DENGJEN_JA_DICT_DIR").is_none() {
         let err = model
             .phonemize_text("こんにちは。")

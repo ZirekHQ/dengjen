@@ -372,9 +372,17 @@ fn build_prosody_input(
     phoneme_count: usize,
     rows: Option<&[[i64; 3]]>,
 ) -> DengjenResult<SessionInputValue<'static>> {
-    let flat: Vec<i64> = match rows.filter(|r| r.len() == phoneme_count) {
-        Some(matched) => matched.iter().flat_map(|row| row.iter().copied()).collect(),
+    let flat: Vec<i64> = match rows {
         None => vec![0_i64; phoneme_count.saturating_mul(3)],
+        Some(matched) if matched.len() == phoneme_count => {
+            matched.iter().flat_map(|row| row.iter().copied()).collect()
+        }
+        Some(mismatched) => {
+            return Err(DengjenError::PhonemizationError(format!(
+                "OpenJTalk prosody row count ({}) does not match phoneme ID count ({phoneme_count})",
+                mismatched.len()
+            )));
+        }
     };
     let tensor =
         Array3::<i64>::from_shape_vec((1, phoneme_count, 3), flat).map_err(inference_error)?;
@@ -494,10 +502,13 @@ pub(crate) fn prepare_vits_session_inputs(
         has_speaker_slot,
         default_speaker_id,
     );
-    let inline_prosody = (config.effective_phoneme_type() == PhonemeType::Openjtalk
-        && input_slots.contains(&VitsInputSlot::ProsodyFeatures))
-    .then(|| split_inline_prosody(phonemes).1)
-    .flatten();
+    let inline_prosody = if config.effective_phoneme_type() == PhonemeType::Openjtalk
+        && input_slots.contains(&VitsInputSlot::ProsodyFeatures)
+    {
+        split_inline_prosody(phonemes).1?
+    } else {
+        None
+    };
     build_vits_inputs_for_slots(
         input_slots,
         VitsInferenceParams {
@@ -946,9 +957,9 @@ mod tests {
         assert_eq!(shape, vec![1, 3, 3]);
         assert_eq!(matched_data, vec![0, 0, 0, -1, 1, 2, 0, 0, 0]);
 
-        // Mismatched row count falls back to an all-zero [1, 3, 3] prosody tensor.
-        let mismatched = [[1, 2, 3]];
-        let fallback_values = build_vits_inputs_for_slots(
+        // Untagged phoneme strings (`prosody_features: None`) use an all-zero [1, 3, 3] tensor,
+        // while a present but misaligned prosody row slice fails with `PhonemizationError`.
+        let untagged_values = build_vits_inputs_for_slots(
             &slots,
             VitsInferenceParams {
                 phoneme_ids: vec![1, 10, 2],
@@ -956,14 +967,30 @@ mod tests {
                 speaker: None,
                 default_speaker_id: 0,
                 default_language_id: 2,
-                prosody_features: Some(&mismatched),
+                prosody_features: None,
             },
         )
         .unwrap();
-        let (fb_shape, fb_data) = extract_prosody(&fallback_values[5]);
+        let (fb_shape, fb_data) = extract_prosody(&untagged_values[5]);
         assert_eq!(fb_shape, vec![1, 3, 3]);
         assert_eq!(fb_data, vec![0; 9]);
         assert_ne!(fb_data, matched_data);
+
+        let mismatched = [[1, 2, 3]];
+        assert!(matches!(
+            build_vits_inputs_for_slots(
+                &slots,
+                VitsInferenceParams {
+                    phoneme_ids: vec![1, 10, 2],
+                    scales: [0.667, 1.0, 0.8],
+                    speaker: None,
+                    default_speaker_id: 0,
+                    default_language_id: 2,
+                    prosody_features: Some(&mismatched),
+                },
+            ),
+            Err(DengjenError::PhonemizationError(_))
+        ));
 
         // Oversized embedding dimension fails gracefully before allocation.
         let oversized = [VitsInputSlot::SpeakerEmbedding(
@@ -999,6 +1026,7 @@ mod tests {
         assert_eq!(ids_b, vec![1, 32, 14, 2]);
         assert_eq!(ids_a, ids_b);
         let (_, prosody_b) = split_inline_prosody(out_of_order_b);
+        let prosody_b = prosody_b.unwrap();
         let b_values = build_vits_inputs_for_slots(
             &slots,
             VitsInferenceParams {
