@@ -400,32 +400,29 @@ fn parse_required_language_tag(tag: &str, field: &str) -> DengjenResult<Multilin
     })
 }
 
-fn selected_multilingual_tag(config: &ModelConfig) -> DengjenResult<Option<MultilingualLanguage>> {
-    if let Some(family) = config
+fn family_language(config: &ModelConfig) -> DengjenResult<Option<MultilingualLanguage>> {
+    let Some(family) = config
         .piper_plus
         .as_ref()
         .and_then(|p| p.language_family.as_deref())
         .filter(|s| !s.trim().is_empty())
-    {
-        return parse_required_language_tag(family, "piper_plus.language_family").map(Some);
-    }
-    if let Some(code) = config
-        .language
-        .as_ref()
-        .map(|l| l.code.as_str())
-        .filter(|s| !s.trim().is_empty() && !is_composite_language_tag(s))
-    {
-        return parse_required_language_tag(code, "language.code").map(Some);
-    }
-    Ok(None)
+    else {
+        return Ok(None);
+    };
+    parse_required_language_tag(family, "piper_plus.language_family").map(Some)
 }
 
 /// Resolves a consistent `(MultilingualLanguage, Option<lid>)` pair for a `Multilingual` voice.
 pub(crate) fn resolve_multilingual_selection(
     config: &ModelConfig,
 ) -> DengjenResult<(MultilingualLanguage, Option<i64>)> {
-    let tag_lang = selected_multilingual_tag(config)?;
+    let family_lang = family_language(config)?;
     let explicit_id = config.piper_plus.as_ref().and_then(|p| p.language_id);
+    let fallback_code = config
+        .language
+        .as_ref()
+        .map(|l| l.code.as_str())
+        .filter(|s| !s.trim().is_empty());
 
     if let Some(id) = explicit_id {
         if !config.language_id_map.is_empty() {
@@ -435,36 +432,50 @@ pub(crate) fn resolve_multilingual_selection(
                 )));
             };
             let id_lang = parse_required_language_tag(id_tag, "language_id_map")?;
-            if let Some(tl) = tag_lang.filter(|&tl| tl != id_lang) {
+            if let Some(fl) = family_lang.filter(|&fl| fl != id_lang) {
                 return Err(DengjenError::InvalidConfiguration(format!(
-                    "Configured `piper_plus.language_id` ({id}, `{}`) conflicts with selected language `{}`",
+                    "Configured `piper_plus.language_id` ({id}, `{}`) conflicts with `piper_plus.language_family` (`{}`)",
                     id_lang.as_code(),
-                    tl.as_code()
+                    fl.as_code()
                 )));
             }
             return Ok((id_lang, Some(id)));
         }
-        if let Some(tl) = tag_lang {
-            return Ok((tl, Some(id)));
+        if let Some(lang) =
+            family_lang.or_else(|| fallback_code.and_then(MultilingualLanguage::from_tag))
+        {
+            return Ok((lang, Some(id)));
         }
-    } else if let Some(tl) = tag_lang {
+    }
+
+    if let Some(lang) =
+        family_lang.or_else(|| fallback_code.and_then(MultilingualLanguage::from_tag))
+    {
         if config.language_id_map.is_empty() {
-            return Ok((tl, None));
+            return Ok((lang, None));
         }
-        let lid = lookup_multilingual_map_id(&config.language_id_map, tl).ok_or_else(|| {
+        let lid = lookup_multilingual_map_id(&config.language_id_map, lang).ok_or_else(|| {
             DengjenError::InvalidConfiguration(format!(
                 "Selected multilingual language `{}` is not present in `language_id_map`",
-                tl.as_code()
+                lang.as_code()
             ))
         })?;
-        return Ok((tl, Some(lid)));
-    } else if config.language_id_map.len() == 1 {
+        return Ok((lang, Some(lid)));
+    }
+
+    if config.language_id_map.len() == 1 {
         if let Some((tag, &id)) = config.language_id_map.iter().next() {
             return Ok((
                 parse_required_language_tag(tag, "language_id_map")?,
                 Some(id),
             ));
         }
+    }
+
+    if let Some(code) = fallback_code.filter(|s| !is_composite_language_tag(s)) {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "Unsupported Piper-Plus multilingual language `{code}` in `language.code`; expected one of `ja`, `en`, `zh`, `es`, `fr`, `pt`"
+        )));
     }
 
     Err(DengjenError::InvalidConfiguration(
@@ -1131,23 +1142,26 @@ mod tests {
         assert_eq!(resolve_default_language_id(&normalized_family), 4);
         assert!(require_language_id(&normalized_family).is_ok());
 
-        let composite_with_id = ModelConfig {
-            phoneme_type: Some(PhonemeType::Multilingual),
-            language: Some(Language {
-                code: "ja-en-zh-es-fr-pt".to_string(),
-            }),
-            language_id_map: base_map.clone(),
-            piper_plus: Some(PiperPlusConfig {
-                language_id: Some(4),
-                language_family: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(
-            resolve_multilingual_language(&composite_with_id).unwrap(),
-            MultilingualLanguage::Fr
-        );
-        assert_eq!(resolve_default_language_id(&composite_with_id), 4);
+        for placeholder in ["ja-en-zh-es-fr-pt", "mul", "multilingual", "ja-x-6lang"] {
+            let with_placeholder = ModelConfig {
+                phoneme_type: Some(PhonemeType::Multilingual),
+                language: Some(Language {
+                    code: placeholder.to_string(),
+                }),
+                language_id_map: base_map.clone(),
+                piper_plus: Some(PiperPlusConfig {
+                    language_id: Some(4),
+                    language_family: None,
+                }),
+                ..Default::default()
+            };
+            assert_eq!(
+                resolve_multilingual_language(&with_placeholder).unwrap(),
+                MultilingualLanguage::Fr
+            );
+            assert_eq!(resolve_default_language_id(&with_placeholder), 4);
+            assert!(require_language_id(&with_placeholder).is_ok());
+        }
 
         let conflicting_id = ModelConfig {
             phoneme_type: Some(PhonemeType::Multilingual),
