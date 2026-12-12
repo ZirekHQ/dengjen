@@ -201,9 +201,9 @@ pub(crate) struct SourcePatch {
 // byte as its operand, so a buffer filled to its end is read past it. Drop once `espeak-ng.lock`
 // pins a commit that terminates the buffer itself.
 //
-// `espeak_ng_Initialize` calls `setlocale`. On Windows the first call that leaves the "C" locale
-// switches the whole process, onnxruntime included, onto the slow locale-aware C runtime paths,
-// and a later `setlocale("C")` does not undo it. That doubles every later model load.
+// `espeak_ng_Initialize` calls `setlocale`. On Windows that moves the whole process, onnxruntime
+// included, onto slow locale-aware paths that restoring "C" does not undo, so model loads slow
+// down. See `espeak-phonemizer/tests/process_locale.rs`.
 pub(crate) const SOURCE_PATCHES: &[SourcePatch] = &[
     SourcePatch {
         file: "src/libespeak-ng/translate.c",
