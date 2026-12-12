@@ -113,6 +113,63 @@ fn stream_synthesis_raises_small_padding_and_chunk_size_to_the_decoder_context()
     }
 }
 
+/// Loads an OpenJTalk streaming voice whose encoder reads `prosody_features`.
+fn load_synthetic_prosody_streaming_model(
+    dir_name: &str,
+) -> Arc<dyn dengjen_tts_core::DengjenModel + Send + Sync> {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = std::env::temp_dir().join(format!("{dir_name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (fixture, name) in [
+        ("synthetic_piper_prosody_encoder.onnx", "encoder.onnx"),
+        ("synthetic_piper_upsampling_decoder.onnx", "decoder.onnx"),
+    ] {
+        std::fs::copy(fixtures.join(fixture), dir.join(name)).unwrap();
+    }
+    let config_path = dir.join("model.onnx.json");
+    let config_json = r#"{
+        "language": {"code": "ja_JP"},
+        "audio": {"sample_rate": 22050, "quality": null},
+        "num_speakers": 1,
+        "speaker_id_map": {},
+        "streaming": true,
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "openjtalk",
+        "phoneme_id_map": {"_": [0], "^": [1], "$": [2], "k": [32], "o": [14]}
+    }"#;
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic prosody streaming Piper model");
+    std::fs::remove_dir_all(&dir).ok();
+    model
+}
+
+#[test]
+fn streamed_audio_matches_one_shot_audio_for_a_voice_with_prosody_features() {
+    let model = load_synthetic_prosody_streaming_model("dengjen_piper_prosody_streaming_test");
+    let phonemes = "^ko$\t0,0,0;-1,1,2;0,2,2;0,0,0".to_string();
+
+    let one_shot = model
+        .speak_one_sentence(phonemes.clone())
+        .expect("one-shot synthesis with prosody should succeed")
+        .samples
+        .into_vec();
+    let chunks: Vec<Vec<f32>> = model
+        .stream_synthesis(phonemes, 20, 3, dengjen_tts_core::CancellationToken::new())
+        .expect("stream_synthesis should start")
+        .map(|chunk| chunk.expect("chunk should decode").into_vec())
+        .collect();
+
+    // Frame `i` of the fixture holds `i` plus the sum of the prosody rows in `phonemes`.
+    let expected: Vec<f32> = (0..200)
+        .flat_map(|frame| std::iter::repeat_n((frame + 6) as f32, 256))
+        .collect();
+    assert!(chunks.len() > 1, "the sentence must be streamed in chunks");
+    assert!(one_shot == expected, "one-shot audio ignores the prosody");
+    assert!(chunks.concat() == expected, "streamed audio differs");
+}
+
 #[traced_test]
 #[test]
 fn speak_one_sentence_synthesizes_against_the_synthetic_fixture() {
@@ -252,4 +309,82 @@ fn from_config_path_logs_the_load_error_via_tracing() {
 
     assert!(result.is_err(), "loading a missing config file should fail");
     assert!(logs_contain("from_config_path"));
+}
+
+#[test]
+fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
+    let dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_plus_eight_input_openjtalk_test_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic_piper_plus.onnx"),
+        dir.join("model.onnx"),
+    )
+    .unwrap();
+    let config_path = dir.join("model.onnx.json");
+    let config_json = r#"{
+        "dataset": "tsukuyomi_zs",
+        "language": {"code": "ja_JP"},
+        "audio": {"sample_rate": 22050, "quality": "medium"},
+        "num_speakers": 1,
+        "speaker_id_map": {"tsukuyomi": 0},
+        "language_id_map": {"ja": 0, "en": 1},
+        "piper_plus": {"language_id": 0, "language_family": "ja"},
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "openjtalk",
+        "phoneme_id_map": {
+            "_": [0], "^": [1], "$": [2], "?": [3], "[": [8], "]": [9],
+            "k": [32], "o": [14], "N": [25], "n": [45], "i": [11], "h": [42], "a": [10]
+        }
+    }"#;
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic Piper-Plus 8-input model");
+    std::fs::remove_dir_all(&dir).ok();
+
+    assert_eq!(model.get_language().unwrap(), Some("ja_JP".to_string()));
+    let audio = model
+        .speak_one_sentence("^k[o\u{E01A}niha$".to_string())
+        .expect("8-input Piper-Plus synthesis should succeed");
+    assert_eq!(audio.info.sample_rate, 22050);
+    assert!(!audio.samples.into_vec().is_empty());
+
+    let batch = model
+        .speak_batch(vec![
+            "^ko$\t0,0,0;-1,1,2;0,2,2;0,0,0".to_string(),
+            "^ko$\t0,0,0;0,1,2;1,2,2;0,0,0".to_string(),
+            "^ha?".to_string(),
+        ])
+        .expect("8-input Piper-Plus batch synthesis with inline prosody should succeed");
+    let samples: Vec<Vec<f32>> = batch
+        .into_iter()
+        .map(|audio| audio.samples.into_vec())
+        .collect();
+    // The fixture graph outputs `sum(prosody_features) / 8`.
+    assert_eq!(samples, [vec![0.75; 4], vec![1.0; 4], vec![0.0; 4]]);
+
+    for bad_prosody in ["^ko$\t0,0,0", "^ko$\tbad"] {
+        assert!(
+            matches!(
+                model.speak_one_sentence(bad_prosody.to_string()),
+                Err(dengjen_tts_core::DengjenError::PhonemizationError(_))
+            ),
+            "expected PhonemizationError for `{bad_prosody}`"
+        );
+    }
+
+    if std::env::var_os("DENGJEN_JA_DICT_DIR").is_none() {
+        let err = model
+            .phonemize_text("こんにちは。")
+            .err()
+            .expect("openjtalk phonemize without DENGJEN_JA_DICT_DIR or feature should error")
+            .to_string();
+        #[cfg(feature = "japanese")]
+        assert!(err.contains("DENGJEN_JA_DICT_DIR"), "got: {err}");
+        #[cfg(not(feature = "japanese"))]
+        assert!(err.contains("japanese"), "got: {err}");
+    }
 }

@@ -19,7 +19,10 @@ mod phonemize;
 mod streaming;
 pub mod synth_config;
 
-use config::{encode_between, ends_pinyin_group, load_model_config, resolve_default_speaker_id};
+use config::{
+    encode_between, encode_openjtalk, ends_pinyin_group, load_model_config,
+    resolve_default_speaker_id,
+};
 pub use config::{
     map_phonemes_to_ids, AudioConfig, ESpeakConfig, InferenceConfig, Language, ModelConfig,
     PhonemeType,
@@ -138,9 +141,12 @@ trait VitsModelCommons {
         eos_id: i64,
     ) -> Vec<i64> {
         let config = self.get_config();
+        let effective = config.effective_phoneme_type();
+        if effective == PhonemeType::Openjtalk {
+            return encode_openjtalk(&config.phoneme_id_map, phonemes, bos_id, eos_id);
+        }
         // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
-        let (prefix, pads_after): (&[i64], fn(&str) -> bool) = match config.effective_phoneme_type()
-        {
+        let (prefix, pads_after): (&[i64], fn(&str) -> bool) = match effective {
             PhonemeType::Pinyin => (&[bos_id], ends_pinyin_group),
             _ => (&[bos_id, pad_id], |_| true),
         };
@@ -156,9 +162,12 @@ trait VitsModelCommons {
     #[cfg(feature = "espeak")]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         let config = self.get_config();
-        if let Some(handled) =
-            phonemize_dispatch(config.effective_phoneme_type(), text, self.get_engines())
-        {
+        if let Some(handled) = phonemize_dispatch(
+            config.effective_phoneme_type(),
+            text,
+            &config.phoneme_id_map,
+            self.get_engines(),
+        ) {
             return handled;
         }
         let voice = &config.espeak.voice;
@@ -175,7 +184,12 @@ trait VitsModelCommons {
     #[cfg(not(feature = "espeak"))]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         let config = self.get_config();
-        phonemize_dispatch(config.effective_phoneme_type(), text, self.get_engines())
+        phonemize_dispatch(
+            config.effective_phoneme_type(),
+            text,
+            &config.phoneme_id_map,
+            self.get_engines(),
+        )
         .unwrap_or_else(|| {
             Err(DengjenError::PhonemizationError(
                 "This voice requires espeak-based phonemization, but the `espeak` feature (GPL-3.0-or-later, via espeak-ng) is disabled".to_string(),
@@ -328,6 +342,28 @@ mod tests {
     #[test]
     fn input_ids_have_no_pad_after_bos_for_pinyin() {
         assert_eq!(input_ids_for(PhonemeType::Pinyin), vec![1, 4, 2]);
+    }
+
+    #[test]
+    fn input_ids_omit_inter_phoneme_pad_for_openjtalk() {
+        assert_eq!(input_ids_for(PhonemeType::Openjtalk), vec![1, 4, 2]);
+    }
+
+    #[test]
+    fn public_models_preserve_send_and_sync_auto_traits() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VitsModel>();
+        assert_send_sync::<VitsStreamingModel>();
+    }
+
+    // `dengjen-tashkeel`'s `Box<dyn InferenceEngine>` is `!UnwindSafe`; without it, every other
+    // phonemizer engine (including `jpreprocess` under `japanese`) keeps the public models `UnwindSafe`.
+    #[cfg(not(all(feature = "espeak", feature = "tashkeel")))]
+    #[test]
+    fn public_models_stay_unwind_safe_without_tashkeel_dyn_engine() {
+        fn assert_unwind_safe<T: std::panic::UnwindSafe>() {}
+        assert_unwind_safe::<VitsModel>();
+        assert_unwind_safe::<VitsStreamingModel>();
     }
 
     #[test]

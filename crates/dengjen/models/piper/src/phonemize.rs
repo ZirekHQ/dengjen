@@ -1,16 +1,20 @@
 use crate::config::{ModelConfig, PhonemeType};
-#[cfg(not(feature = "kurmanji"))]
+#[cfg(any(test, not(feature = "kurmanji")))]
 use dengjen_tts_core::DengjenError;
 use dengjen_tts_core::{DengjenResult, Phonemes};
+use std::collections::HashMap;
 use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 
 mod hebrew;
+mod openjtalk;
 mod pinyin;
 #[cfg(feature = "espeak")]
 mod tashkeel;
 
 use hebrew::Hebrew;
+use openjtalk::Openjtalk;
+pub(crate) use openjtalk::{split_inline_prosody, strip_inline_prosody};
 use pinyin::Pinyin;
 #[cfg(feature = "espeak")]
 use tashkeel::Tashkeel;
@@ -28,15 +32,21 @@ pub(crate) struct PhonemeEngines {
     tashkeel: Tashkeel,
     hebrew: Hebrew,
     pinyin: Pinyin,
+    openjtalk: Openjtalk,
 }
 
 impl PhonemeEngines {
-    pub(crate) fn load(config: &ModelConfig, config_path: &Path) -> DengjenResult<Self> {
+    pub(crate) fn load(
+        config: &ModelConfig,
+        config_path: &Path,
+        records_prosody: bool,
+    ) -> DengjenResult<Self> {
         Ok(Self {
             #[cfg(feature = "espeak")]
             tashkeel: Tashkeel::load(config)?,
             hebrew: Hebrew::load(config, config_path)?,
             pinyin: Pinyin::load(config, config_path)?,
+            openjtalk: Openjtalk::load(config, config_path, records_prosody)?,
         })
     }
 
@@ -53,6 +63,7 @@ impl PhonemeEngines {
 pub(crate) fn phonemize_dispatch(
     phoneme_type: PhonemeType,
     text: &str,
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
     engines: &PhonemeEngines,
 ) -> Option<DengjenResult<Phonemes>> {
     match phoneme_type {
@@ -61,6 +72,7 @@ pub(crate) fn phonemize_dispatch(
         PhonemeType::Text => Some(Ok(vec![text.nfd().collect::<String>()].into())),
         PhonemeType::Hebrew => Some(engines.hebrew.phonemize(text)),
         PhonemeType::Pinyin => Some(engines.pinyin.phonemize(text)),
+        PhonemeType::Openjtalk => Some(engines.openjtalk.phonemize(text, phoneme_id_map)),
         #[cfg(feature = "kurmanji")]
         PhonemeType::Kurmanji => Some(dengjen_kurmanji_phonemizer::text_to_kurmanji_phonemes(text)),
         #[cfg(not(feature = "kurmanji"))]
@@ -75,7 +87,12 @@ mod tests {
     use super::*;
 
     fn dispatch(phoneme_type: PhonemeType, text: &str) -> Option<DengjenResult<Phonemes>> {
-        phonemize_dispatch(phoneme_type, text, &PhonemeEngines::default())
+        phonemize_dispatch(
+            phoneme_type,
+            text,
+            &HashMap::new(),
+            &PhonemeEngines::default(),
+        )
     }
 
     #[test]
@@ -145,6 +162,24 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "japanese")]
+    #[test]
+    fn phonemize_dispatch_errors_on_openjtalk_when_dict_env_is_unset_in_default_engine() {
+        let result = dispatch(PhonemeType::Openjtalk, "こんにちは").unwrap();
+        assert!(
+            matches!(result, Err(DengjenError::PhonemizationError(msg)) if msg.contains("DENGJEN_JA_DICT_DIR"))
+        );
+    }
+
+    #[cfg(not(feature = "japanese"))]
+    #[test]
+    fn phonemize_dispatch_reports_missing_japanese_feature_on_openjtalk() {
+        let result = dispatch(PhonemeType::Openjtalk, "こんにちは").unwrap();
+        assert!(
+            matches!(result, Err(DengjenError::PhonemizationError(msg)) if msg.contains("japanese"))
+        );
+    }
+
     #[cfg(all(feature = "tashkeel", not(feature = "espeak")))]
     #[test]
     fn an_arabic_voice_loads_no_diacritization_model_without_espeak() {
@@ -152,11 +187,12 @@ mod tests {
             espeak: crate::config::ESpeakConfig { voice: "ar".into() },
             ..Default::default()
         };
-        let engines = PhonemeEngines::load(&config, Path::new("voice.onnx.json")).unwrap();
+        let engines = PhonemeEngines::load(&config, Path::new("voice.onnx.json"), false).unwrap();
         // The pattern is exhaustive, so a diacritizer field breaks the build.
         let PhonemeEngines {
             hebrew: _,
             pinyin: _,
+            openjtalk: _,
         } = engines;
     }
 

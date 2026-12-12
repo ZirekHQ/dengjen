@@ -18,6 +18,7 @@ pinyin = ["dep:dengjen-pinyin-phonemizer"]
 kurmanji = ["dep:dengjen-kurmanji-phonemizer"]
 
 espeak = ["dep:dengjen-espeak-phonemizer"]
+japanese = ["dengjen-tts-core/japanese"]
 
 
 cuda = ["ort/cuda", "dengjen-tts-core/cuda"]

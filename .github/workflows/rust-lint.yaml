@@ -55,6 +55,8 @@ jobs:
             | clippy-sarif | tee clippy-results.sarif | sarif-fmt
       - name: cargo clippy (dengjen-tts-kokoro, japanese feature)
         run: cargo clippy -p dengjen-tts-kokoro --features japanese --lib -- -D warnings
+      - name: cargo clippy (dengjen-tts-piper, japanese feature)
+        run: cargo clippy -p dengjen-tts-piper --features japanese --lib -- -D warnings
       - name: upload clippy SARIF
         # Fork and Dependabot PRs get a read-only token, which the SARIF upload rejects.
         if: always() && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'))
@@ -432,6 +434,18 @@ jobs:
         run: cargo llvm-cov --no-report -p dengjen-tts-piper --no-default-features --features espeak,tashkeel,hebrew,pinyin,kurmanji
       - name: cargo llvm-cov (dengjen-tts-piper, espeak feature disabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-piper --no-default-features --features tashkeel
+      - name: download the jpreprocess Japanese dictionary
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/naist-jdic-jpreprocess.tar.gz"
+          curl --fail --location --proto '=https' --retry 3 --output "$archive" \
+            https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz
+          echo "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+      - name: cargo llvm-cov (dengjen-tts-piper, japanese feature)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
+        run: cargo llvm-cov --no-report -p dengjen-tts-piper --features japanese
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature enabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak and japanese features enabled)
