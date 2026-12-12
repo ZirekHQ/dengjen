@@ -24,7 +24,7 @@ fn ctype_locale() -> String {
 fn phonemizing_leaves_the_process_locale_unchanged() {
     let before = ctype_locale();
     match text_to_phonemes("caf\u{e9}", "fr", None, true, false) {
-        Ok(phonemes) => assert!(!phonemes.is_empty()),
+        Ok(phonemes) => assert_eq!(phonemes, ["kaf\u{2c8}e."]),
         Err(error) if test_may_skip_without_data(&error.to_string()) => return,
         Err(error) => panic!("phonemizing failed: {error}"),
     }
