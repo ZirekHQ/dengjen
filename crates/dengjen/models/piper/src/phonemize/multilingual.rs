@@ -244,15 +244,45 @@ const TITLE_ABBREVS: &[&str] = &[
     "mt", "vs", "mme", "mmes", "mlle", "mlles", "mgr", "lt", "sgt", "cpl", "supt", "cf", "approx",
 ];
 
+const HONORIFIC_ABBREVS: &[&str] = &[
+    "gen", "col", "rep", "rev", "hon", "maj", "capt", "gov", "sen", "pres",
+];
+
 const NUMBER_ABBREVS: &[&str] = &[
-    "no", "nos", "art", "sec", "vol", "vols", "ch", "fig", "figs", "pp", "ca", "ft", "gen", "col",
-    "rep", "rev", "hon", "maj", "capt", "gov", "sen", "pres",
+    "no", "nos", "art", "sec", "vol", "vols", "ch", "fig", "figs", "pp", "ca", "ft",
 ];
 
 const CONTEXT_ABBREVS: &[&str] = &[
     "etc", "inc", "ltd", "corp", "co", "dept", "est", "ave", "blvd", "rd", "jan", "feb", "mar",
     "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
 ];
+
+fn matches_known_abbreviation(token: &str, lower: &str, next_word_ch: char) -> bool {
+    if lower.contains('.')
+        && lower
+            .split('.')
+            .all(|p| (1..=3).contains(&p.chars().count()))
+    {
+        return matches!(lower, "e.g" | "i.e" | "c.f" | "q.v" | "viz")
+            || next_word_ch.is_lowercase()
+            || is_decimal_digit(next_word_ch);
+    }
+    if TITLE_ABBREVS.contains(&lower) {
+        return next_word_ch.is_alphanumeric();
+    }
+    if HONORIFIC_ABBREVS.contains(&lower) {
+        return (token.chars().next().is_some_and(char::is_uppercase)
+            && next_word_ch.is_uppercase())
+            || is_decimal_digit(next_word_ch);
+    }
+    if NUMBER_ABBREVS.contains(&lower) {
+        return is_decimal_digit(next_word_ch);
+    }
+    if CONTEXT_ABBREVS.contains(&lower) {
+        return next_word_ch.is_lowercase() || is_decimal_digit(next_word_ch);
+    }
+    false
+}
 
 fn is_non_terminal_period(text: &str, dot_idx: usize) -> bool {
     let after = text.get(dot_idx + 1..).unwrap_or("");
@@ -283,25 +313,7 @@ fn is_non_terminal_period(text: &str, dot_idx: usize) -> bool {
             && next_word_ch.is_alphabetic();
     }
     let lower = token.to_lowercase();
-    if lower.contains('.')
-        && lower
-            .split('.')
-            .all(|p| (1..=3).contains(&p.chars().count()))
-    {
-        return matches!(lower.as_str(), "e.g" | "i.e" | "c.f" | "q.v" | "viz")
-            || next_word_ch.is_lowercase()
-            || is_decimal_digit(next_word_ch);
-    }
-    if TITLE_ABBREVS.contains(&lower.as_str()) {
-        return next_word_ch.is_alphanumeric();
-    }
-    if NUMBER_ABBREVS.contains(&lower.as_str()) {
-        return is_decimal_digit(next_word_ch);
-    }
-    if CONTEXT_ABBREVS.contains(&lower.as_str()) {
-        return next_word_ch.is_lowercase() || is_decimal_digit(next_word_ch);
-    }
-    false
+    matches_known_abbreviation(token, &lower, next_word_ch)
 }
 
 fn is_decimal_digit(ch: char) -> bool {
@@ -1248,6 +1260,16 @@ mod tests {
                 "I love art.",
                 "Neither did I.",
                 "Then we left."
+            ]
+        );
+        assert_eq!(
+            split_multilingual_sentences(
+                "Sen. Warren and Capt. Kirk spoke. Do one more rep. Then rest."
+            ),
+            vec![
+                "Sen. Warren and Capt. Kirk spoke.",
+                "Do one more rep.",
+                "Then rest."
             ]
         );
         assert_eq!(
