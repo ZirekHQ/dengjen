@@ -33,9 +33,10 @@ fn effective_chunk_padding(requested: usize) -> usize {
 
 /// Streaming (`encoder.onnx` + `decoder.onnx`) Piper / Piper-Plus VITS synthesis model.
 ///
-/// Like [`crate::VitsModel`], `openjtalk` voices whose encoder graph declares `prosody_features`
-/// emit tab-separated inline prosody trailers (`"{phonemes}\t{a1},{a2},{a3};..."`) from
-/// [`DengjenModel::phonemize_text`] and also accept plain untagged phoneme strings during synthesis.
+/// Like [`crate::VitsModel`], `openjtalk` and `multilingual` voices whose encoder graph declares
+/// `prosody_features` emit tab-separated inline prosody trailers (`"{phonemes}\t{a1},{a2},{a3};..."`)
+/// from [`DengjenModel::phonemize_text`] and also accept plain untagged phoneme strings during
+/// synthesis.
 pub struct VitsStreamingModel {
     synth_config: RwLock<PiperSynthesisConfig>,
     config: ModelConfig,
@@ -120,7 +121,8 @@ impl VitsModelCommons for VitsStreamingModel {
 
 impl DengjenModel for VitsStreamingModel {
     /// Phonemizes `text` into per-sentence strings (appending `"\t{a1},{a2},{a3};..."` inline
-    /// prosody trailers for `openjtalk` voices whose encoder graph declares `prosody_features`).
+    /// prosody trailers for `openjtalk` and `multilingual` voices whose encoder graph declares
+    /// `prosody_features`).
     #[tracing::instrument(skip(self, text), fields(text_len = text.len()), err)]
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         self.do_phonemize_text(text)

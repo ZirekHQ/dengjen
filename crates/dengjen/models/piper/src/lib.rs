@@ -20,7 +20,7 @@ mod streaming;
 pub mod synth_config;
 
 use config::{
-    encode_between, encode_openjtalk, ends_pinyin_group, load_model_config,
+    encode_between, encode_multilingual, encode_openjtalk, ends_pinyin_group, load_model_config,
     resolve_default_speaker_id,
 };
 pub use config::{
@@ -142,8 +142,20 @@ trait VitsModelCommons {
     ) -> Vec<i64> {
         let config = self.get_config();
         let effective = config.effective_phoneme_type();
-        if effective == PhonemeType::Openjtalk {
-            return encode_openjtalk(&config.phoneme_id_map, phonemes, bos_id, eos_id);
+        match effective {
+            PhonemeType::Openjtalk => {
+                return encode_openjtalk(&config.phoneme_id_map, phonemes, bos_id, eos_id);
+            }
+            PhonemeType::Multilingual => {
+                return encode_multilingual(
+                    &config.phoneme_id_map,
+                    phonemes,
+                    pad_id,
+                    bos_id,
+                    eos_id,
+                );
+            }
+            _ => {}
         }
         // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
         let (prefix, pads_after): (&[i64], fn(&str) -> bool) = match effective {
@@ -347,6 +359,14 @@ mod tests {
     #[test]
     fn input_ids_omit_inter_phoneme_pad_for_openjtalk() {
         assert_eq!(input_ids_for(PhonemeType::Openjtalk), vec![1, 4, 2]);
+    }
+
+    #[test]
+    fn input_ids_insert_inter_phoneme_pad_for_multilingual() {
+        assert_eq!(
+            input_ids_for(PhonemeType::Multilingual),
+            vec![1, 3, 4, 3, 2]
+        );
     }
 
     #[test]

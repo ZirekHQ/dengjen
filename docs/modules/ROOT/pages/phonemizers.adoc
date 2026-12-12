@@ -32,6 +32,10 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |`phoneme_type: "openjtalk"`
 |Japanese only (`jpreprocess` OpenJTalk fullcontext labels + Kurihara pitch-accent marks and Piper-Plus PUA tokens; needs the `japanese` Cargo feature and `DENGJEN_JA_DICT_DIR`).
 
+|Piper
+|`phoneme_type: "multilingual"`
+|Piper-Plus 6-language voices (`ja`, `en`, `zh`, `es`, `fr`, `pt`): Unicode script segmentation routing `ja` via `jpreprocess` (`japanese` + `DENGJEN_JA_DICT_DIR`), `zh` via `dengjen-pinyin-phonemizer` (`pinyin` + `pinyin_model_dir`), and `en`/`es`/`fr`/`pt` via `dengjen-espeak-phonemizer` (`espeak`), with `U+E000..=U+E064` PUA v2 + `ɔɪ`/`œ̃`/`ɐ̃` raw-alias mapping, `lid` selection, and aligned `[a1, a2, a3]` prosody tensors.
+
 |Kokoro
 |Derived from the selected voice's name prefix, not manifest-configurable
 |`en-US`, `en-GB`, Japanese, Mandarin, Spanish, French, Hindi, Italian or Brazilian Portuguese.
@@ -85,11 +89,11 @@ The `japanese` Cargo feature on `dengjen-tts-kokoro` and `dengjen-tts-piper` (fo
 * **Kokoro**: Kokoro was trained on misaki phonemes, and eSpeak's Japanese output approximates them
   poorly. With `japanese` enabled, `j*` presets phonemize with `jpreprocess` and misaki's
   katakana-to-phoneme table; without the feature, `j*` presets use eSpeak.
-* **Piper (`phoneme_type: "openjtalk"`)**: Piper-Plus Japanese VITS voices extract OpenJTalk
-  fullcontext labels via `jpreprocess`, apply Kurihara pitch-accent boundary markers (`[`, `]`,
-  `#`), place-assimilated moraic nasal variants, and Private Use Area (`U+E000..U+E01C`) token
-  mappings, and feed aligned `[a1, a2, a3]` prosody tensors when the ONNX graph declares
-  `prosody_features`.
+* **Piper (`phoneme_type: "openjtalk"` and Japanese segments of `phoneme_type: "multilingual"`)**:
+  Piper-Plus VITS voices extract OpenJTalk fullcontext labels via `jpreprocess`, apply Kurihara
+  pitch-accent boundary markers (`[`, `]`, `#`), place-assimilated moraic nasal variants, and
+  Private Use Area (`U+E000..U+E01C`) token mappings, and feed aligned `[a1, a2, a3]` prosody
+  tensors when the ONNX graph declares `prosody_features`.
 
 The feature needs a jpreprocess-format NAIST-jdic dictionary, which the binary does not bundle.
 Download `naist-jdic-jpreprocess.tar.gz` from the jpreprocess `v0.17.0` release (the dictionary

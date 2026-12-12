@@ -45,6 +45,51 @@ pub enum PhonemeType {
     Hebrew,
     Kurmanji,
     Openjtalk,
+    Multilingual,
+}
+
+/// Canonical 6-language Piper-Plus `multilingual` language family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum MultilingualLanguage {
+    Ja,
+    En,
+    Zh,
+    Es,
+    Fr,
+    Pt,
+}
+
+impl MultilingualLanguage {
+    pub(crate) const ALL: [Self; 6] = [Self::Ja, Self::En, Self::Zh, Self::Es, Self::Fr, Self::Pt];
+
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
+        let trimmed = tag.trim();
+        let prefix = trimmed.split(['_', '-']).next().unwrap_or(trimmed);
+        match prefix.to_ascii_lowercase().as_str() {
+            "ja" => Some(Self::Ja),
+            "en" => Some(Self::En),
+            "zh" | "cmn" => Some(Self::Zh),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "pt" => Some(Self::Pt),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_latin(self) -> bool {
+        matches!(self, Self::En | Self::Es | Self::Fr | Self::Pt)
+    }
+
+    #[cfg(any(test, feature = "espeak"))]
+    pub(crate) fn espeak_voice(self) -> Option<&'static str> {
+        match self {
+            Self::En => Some("en-US"),
+            Self::Es => Some("es"),
+            Self::Fr => Some("fr"),
+            Self::Pt => Some("pt-BR"),
+            Self::Ja | Self::Zh => None,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -241,8 +286,16 @@ pub(crate) fn resolve_default_language_id(config: &ModelConfig) -> i64 {
     matched_language_id(config).unwrap_or(0)
 }
 
-/// Rejects a voice whose `language_id_map` offers several languages but selects none of them.
+/// Rejects a voice whose `language_id_map` offers several languages without a valid selection.
 pub(crate) fn require_language_id(config: &ModelConfig) -> DengjenResult<()> {
+    if let Some(id) = config.piper_plus.as_ref().and_then(|p| p.language_id) {
+        if !config.language_id_map.is_empty() && !config.language_id_map.values().any(|&v| v == id)
+        {
+            return Err(DengjenError::InvalidConfiguration(format!(
+                "Configured `piper_plus.language_id` ({id}) is not present in `language_id_map`"
+            )));
+        }
+    }
     if config.language_id_map.len() > 1 && matched_language_id(config).is_none() {
         return Err(DengjenError::InvalidConfiguration(
             "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
@@ -250,6 +303,58 @@ pub(crate) fn require_language_id(config: &ModelConfig) -> DengjenResult<()> {
         ));
     }
     Ok(())
+}
+
+fn language_tag_for_id(language_id_map: &HashMap<String, i64>, target_id: i64) -> Option<&str> {
+    language_id_map
+        .iter()
+        .filter(|(_, &id)| id == target_id)
+        .map(|(tag, _)| tag.as_str())
+        .min()
+}
+
+fn parse_required_language_tag(tag: &str, field: &str) -> DengjenResult<MultilingualLanguage> {
+    MultilingualLanguage::from_tag(tag).ok_or_else(|| {
+        DengjenError::InvalidConfiguration(format!(
+            "Unsupported Piper-Plus multilingual language `{tag}` in `{field}`; expected one of `ja`, `en`, `zh`, `es`, `fr`, `pt`"
+        ))
+    })
+}
+
+/// Resolves the active primary language for a `PhonemeType::Multilingual` voice.
+pub(crate) fn resolve_multilingual_language(
+    config: &ModelConfig,
+) -> DengjenResult<MultilingualLanguage> {
+    let piper_plus = config.piper_plus.as_ref();
+    if let Some(family) = piper_plus
+        .and_then(|p| p.language_family.as_deref())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return parse_required_language_tag(family, "piper_plus.language_family");
+    }
+    if let Some(tag) = piper_plus
+        .and_then(|p| p.language_id)
+        .and_then(|id| language_tag_for_id(&config.language_id_map, id))
+    {
+        return parse_required_language_tag(tag, "language_id_map");
+    }
+    if let Some(code) = config
+        .language
+        .as_ref()
+        .map(|l| l.code.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return parse_required_language_tag(code, "language.code");
+    }
+    if config.language_id_map.len() == 1 {
+        if let Some(tag) = config.language_id_map.keys().next() {
+            return parse_required_language_tag(tag, "language_id_map");
+        }
+    }
+    Err(DengjenError::InvalidConfiguration(
+        "Multilingual Piper-Plus voice config selects no language; set `piper_plus.language_family`, `piper_plus.language_id`, or `language.code`"
+            .to_string(),
+    ))
 }
 
 /// Resolves a PUA-mapped OpenJTalk character against `phoneme_id_map`, applying legacy v1.0
@@ -325,6 +430,140 @@ pub(crate) fn encode_openjtalk(
     if !ends_with_eos {
         ids.push(eos_id);
     }
+    ids
+}
+
+fn first_map_id(phoneme_id_map: &HashMap<String, Vec<i64>>, key: &str) -> Option<i64> {
+    phoneme_id_map.get(key).and_then(|ids| ids.first().copied())
+}
+
+fn lookup_char_id(phoneme_id_map: &HashMap<String, Vec<i64>>, ch: char) -> Option<i64> {
+    let mut buf = [0_u8; 4];
+    first_map_id(phoneme_id_map, ch.encode_utf8(&mut buf))
+}
+
+fn resolve_multilingual_char_id(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    ch: char,
+) -> Option<i64> {
+    if let Some(id) = lookup_openjtalk_char(phoneme_id_map, ch) {
+        return Some(id);
+    }
+    if let Some(raw) = crate::phonemize::pua_to_raw_ipa_alias(ch) {
+        if let Some(id) = first_map_id(phoneme_id_map, raw) {
+            return Some(id);
+        }
+    }
+    match ch {
+        '\u{E063}' => lookup_char_id(phoneme_id_map, '\u{E056}')
+            .or_else(|| lookup_char_id(phoneme_id_map, 'œ')),
+        '\u{E064}' => {
+            lookup_char_id(phoneme_id_map, 'ã').or_else(|| lookup_char_id(phoneme_id_map, 'a'))
+        }
+        'ɡ' => lookup_char_id(phoneme_id_map, 'g'),
+        'g' => lookup_char_id(phoneme_id_map, 'ɡ'),
+        'ɐ' => lookup_char_id(phoneme_id_map, 'ə').or_else(|| lookup_char_id(phoneme_id_map, 'a')),
+        'ᵻ' => {
+            lookup_char_id(phoneme_id_map, 'ɪ').or_else(|| lookup_char_id(phoneme_id_map, 'i'))
+        }
+        'ɝ' => lookup_char_id(phoneme_id_map, 'ɚ').or_else(|| lookup_char_id(phoneme_id_map, 'ɜ')),
+        'ɫ' => lookup_char_id(phoneme_id_map, 'l'),
+        'ʝ' => lookup_char_id(phoneme_id_map, 'ʎ').or_else(|| lookup_char_id(phoneme_id_map, 'j')),
+        _ => None,
+    }
+}
+
+fn match_multilingual_token(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    chars: &[char],
+    cursor: usize,
+) -> Option<(usize, i64)> {
+    let remaining = chars.len().saturating_sub(cursor);
+    for width in (2..=remaining.min(8)).rev() {
+        let candidate: String = chars.iter().skip(cursor).take(width).collect();
+        if let Some(id) = first_map_id(phoneme_id_map, &candidate) {
+            return Some((width, id));
+        }
+        if let Some(pua_ch) = crate::phonemize::token_to_pua(&candidate) {
+            if let Some(id) = resolve_multilingual_char_id(phoneme_id_map, pua_ch) {
+                return Some((width, id));
+            }
+        }
+    }
+    let &ch = chars.get(cursor)?;
+    resolve_multilingual_char_id(phoneme_id_map, ch).map(|id| (1, id))
+}
+
+fn encode_preframed_multilingual(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    chars: &[char],
+    bos_id: i64,
+    eos_id: i64,
+) -> Vec<i64> {
+    let ends_with_eos = chars.len() > 1
+        && chars
+            .last()
+            .is_some_and(|&c| matches!(c, '$' | '?' | '\u{E016}' | '\u{E017}' | '\u{E018}'));
+    let mut ids = Vec::with_capacity(chars.len() + 1);
+    ids.push(lookup_char_id(phoneme_id_map, '^').unwrap_or(bos_id));
+    let mut cursor = 1;
+    while cursor < chars.len() {
+        if ends_with_eos && cursor + 1 == chars.len() {
+            let last_id = chars
+                .get(cursor)
+                .and_then(|&c| resolve_multilingual_char_id(phoneme_id_map, c))
+                .unwrap_or(eos_id);
+            ids.push(last_id);
+            break;
+        }
+        if let Some((width, id)) = match_multilingual_token(phoneme_id_map, chars, cursor) {
+            ids.push(id);
+            cursor += width;
+        } else {
+            if let Some(&ch) = chars.get(cursor) {
+                tracing::warn!(phoneme = %ch.escape_unicode(), "dropping a phoneme the voice cannot encode");
+            }
+            cursor += 1;
+        }
+    }
+    if !ends_with_eos {
+        ids.push(eos_id);
+    }
+    ids
+}
+
+/// Encodes a Piper-Plus `multilingual` phoneme string into VITS input IDs.
+///
+/// Pre-framed strings starting with `^` (as emitted by `Multilingual::phonemize`) are encoded
+/// symbol-for-symbol so inline `[a1, a2, a3]` prosody rows remain 1-to-1 aligned; unframed raw
+/// IPA/PUA strings are wrapped with `[BOS, PAD, id, PAD, ..., EOS]` (skipping duplicate `PAD`s).
+pub(crate) fn encode_multilingual(
+    phoneme_id_map: &HashMap<String, Vec<i64>>,
+    phonemes: &str,
+    pad_id: i64,
+    bos_id: i64,
+    eos_id: i64,
+) -> Vec<i64> {
+    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
+    let chars: Vec<char> = phonemes.chars().collect();
+    if chars.first() == Some(&'^') {
+        return encode_preframed_multilingual(phoneme_id_map, &chars, bos_id, eos_id);
+    }
+    let mut ids = Vec::with_capacity(chars.len() * 2 + 3);
+    ids.extend_from_slice(&[bos_id, pad_id]);
+    let mut cursor = 0;
+    while cursor < chars.len() {
+        if let Some((width, id)) = match_multilingual_token(phoneme_id_map, &chars, cursor) {
+            ids.push(id);
+            if id != pad_id {
+                ids.push(pad_id);
+            }
+            cursor += width;
+        } else {
+            cursor += 1;
+        }
+    }
+    ids.push(eos_id);
     ids
 }
 
@@ -642,6 +881,136 @@ mod tests {
             require_language_id(&with_map(&[("ja", 0), ("en", 1)])),
             Err(DengjenError::InvalidConfiguration(message)) if message.contains("language_id_map")
         ));
+
+        let mut out_of_range = with_map(&[("ja", 0), ("en", 1)]);
+        out_of_range.piper_plus = Some(PiperPlusConfig {
+            language_id: Some(9),
+            language_family: Some("en".to_string()),
+        });
+        assert!(matches!(
+            require_language_id(&out_of_range),
+            Err(DengjenError::InvalidConfiguration(message)) if message.contains("9")
+        ));
+    }
+
+    #[test]
+    fn resolve_multilingual_language_supports_family_id_code_and_rejects_unknown_tags() {
+        let base_map = HashMap::from([
+            ("ja".to_string(), 0),
+            ("en".to_string(), 1),
+            ("zh".to_string(), 2),
+            ("es".to_string(), 3),
+            ("fr".to_string(), 4),
+            ("pt".to_string(), 5),
+        ]);
+
+        let by_family = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            language_id_map: base_map.clone(),
+            piper_plus: Some(PiperPlusConfig {
+                language_id: Some(4),
+                language_family: Some("fr".to_string()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_multilingual_language(&by_family).unwrap(),
+            MultilingualLanguage::Fr
+        );
+
+        let by_id = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            language_id_map: base_map.clone(),
+            piper_plus: Some(PiperPlusConfig {
+                language_id: Some(5),
+                language_family: None,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_multilingual_language(&by_id).unwrap(),
+            MultilingualLanguage::Pt
+        );
+
+        let by_code = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            language: Some(Language {
+                code: "zh_CN".to_string(),
+            }),
+            language_id_map: base_map.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_multilingual_language(&by_code).unwrap(),
+            MultilingualLanguage::Zh
+        );
+
+        let single_map = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            language_id_map: HashMap::from([("es".to_string(), 0)]),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_multilingual_language(&single_map).unwrap(),
+            MultilingualLanguage::Es
+        );
+
+        let unsupported = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            piper_plus: Some(PiperPlusConfig {
+                language_id: Some(0),
+                language_family: Some("de".to_string()),
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(
+            resolve_multilingual_language(&unsupported),
+            Err(DengjenError::InvalidConfiguration(msg)) if msg.contains("de")
+        ));
+
+        let unselected = ModelConfig {
+            phoneme_type: Some(PhonemeType::Multilingual),
+            language_id_map: base_map,
+            ..Default::default()
+        };
+        assert!(matches!(
+            resolve_multilingual_language(&unselected),
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
+    }
+
+    #[test]
+    fn encode_multilingual_handles_preframed_unframed_pua_v2_and_raw_ipa_aliases() {
+        let raw_alias_vocab = HashMap::from([
+            ("_".to_string(), vec![0]),
+            ("^".to_string(), vec![1]),
+            ("$".to_string(), vec![2]),
+            ("?".to_string(), vec![3]),
+            ("b".to_string(), vec![44]),
+            ("ˈ".to_string(), vec![87]),
+            ("ɔɪ".to_string(), vec![94]),
+            ("\u{E02B}".to_string(), vec![93]),
+        ]);
+        // Pre-framed input with PUA v2 `\u{E062}` resolves to the v1 raw `"ɔɪ"` entry (94) without double-framing.
+        assert_eq!(
+            encode_multilingual(&raw_alias_vocab, "^_b_ˈ_\u{E062}_$\t0,0,0", 0, 1, 2),
+            vec![1, 0, 44, 0, 87, 0, 94, 0, 2]
+        );
+        // Unframed raw IPA input maps `"ɔɪ"` (94) and `"oʊ"` -> `\u{E02B}` (93) and inserts PADs (skipping duplicate PADs).
+        assert_eq!(
+            encode_multilingual(&raw_alias_vocab, "bˈɔɪ_oʊ", 0, 1, 2),
+            vec![1, 0, 44, 0, 87, 0, 94, 0, 0, 93, 0, 2]
+        );
+    }
+
+    #[test]
+    fn multilingual_language_maps_latin_slots_to_espeak_ng_voice_identifiers() {
+        assert_eq!(MultilingualLanguage::Ja.espeak_voice(), None);
+        assert_eq!(MultilingualLanguage::Zh.espeak_voice(), None);
+        assert_eq!(MultilingualLanguage::En.espeak_voice(), Some("en-US"));
+        assert_eq!(MultilingualLanguage::Es.espeak_voice(), Some("es"));
+        assert_eq!(MultilingualLanguage::Fr.espeak_voice(), Some("fr"));
+        assert_eq!(MultilingualLanguage::Pt.espeak_voice(), Some("pt-BR"));
     }
 
     #[test]

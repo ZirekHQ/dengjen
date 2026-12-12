@@ -15,10 +15,14 @@ mod enabled {
 
     impl Pinyin {
         pub(crate) fn load(config: &ModelConfig, config_path: &Path) -> DengjenResult<Self> {
-            if config.phoneme_type != Some(PhonemeType::Pinyin) {
+            let effective = config.effective_phoneme_type();
+            if !matches!(effective, PhonemeType::Pinyin | PhonemeType::Multilingual) {
                 return Ok(Self(None));
             }
             let Some(model_dir) = config.pinyin_model_dir.as_ref() else {
+                if effective == PhonemeType::Multilingual {
+                    return Ok(Self(None));
+                }
                 return Err(DengjenError::InvalidConfiguration(
                     "This voice's phoneme_type is `pinyin` but no g2pW model directory was configured"
                         .to_string(),
@@ -35,6 +39,19 @@ mod enabled {
                 Some(engine) => dengjen_pinyin_phonemizer::text_to_pinyin_phonemes(engine, text),
                 None => Err(DengjenError::PhonemizationError(
                     "This voice's phoneme_type is `pinyin` but no pinyin engine was initialized"
+                        .to_string(),
+                )),
+            }
+        }
+
+        pub(crate) fn phonemize_tokens(
+            &self,
+            text: &str,
+        ) -> DengjenResult<Vec<Vec<dengjen_pinyin_phonemizer::PinyinToken>>> {
+            match &self.0 {
+                Some(engine) => dengjen_pinyin_phonemizer::text_to_pinyin_tokens(engine, text),
+                None => Err(DengjenError::PhonemizationError(
+                    "Chinese phonemization for phoneme_type `Multilingual` requires `pinyin_model_dir` to point at a g2pW model directory"
                         .to_string(),
                 )),
             }

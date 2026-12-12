@@ -1,5 +1,7 @@
 use dengjen_tts_core::{DengjenError, DengjenResult};
 
+pub(crate) type SegmentPhonemes = (Vec<(String, [i64; 3])>, &'static str);
+
 fn parse_prosody_triplet(item: &str) -> Option<[i64; 3]> {
     let (a1, rest) = item.split_once(',')?;
     let (a2, a3) = rest.split_once(',')?;
@@ -40,7 +42,6 @@ pub(crate) fn split_inline_prosody(phonemes: &str) -> (&str, DengjenResult<Optio
     (clean, rows.map(Some))
 }
 
-#[cfg(any(test, feature = "japanese"))]
 pub(crate) fn attach_inline_prosody(sentence: &str, prosody: &[[i64; 3]]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(sentence.len() + 1 + prosody.len() * 8);
@@ -55,7 +56,6 @@ pub(crate) fn attach_inline_prosody(sentence: &str, prosody: &[[i64; 3]]) -> Str
     out
 }
 
-#[cfg(any(test, feature = "japanese"))]
 pub(crate) fn format_sentence_output(
     sentence: String,
     prosody: &[[i64; 3]],
@@ -81,38 +81,7 @@ pub(crate) mod kurihara {
     /// Maps multi-character Japanese OpenJTalk tokens to Piper-Plus Private Use Area codepoints
     /// (`U+E000..=U+E01C`).
     pub(crate) fn token_to_pua(token: &str) -> Option<char> {
-        match token {
-            "a:" => Some('\u{E000}'),
-            "i:" => Some('\u{E001}'),
-            "u:" => Some('\u{E002}'),
-            "e:" => Some('\u{E003}'),
-            "o:" => Some('\u{E004}'),
-            "cl" => Some('\u{E005}'),
-            "ky" => Some('\u{E006}'),
-            "kw" => Some('\u{E007}'),
-            "gy" => Some('\u{E008}'),
-            "gw" => Some('\u{E009}'),
-            "ty" => Some('\u{E00A}'),
-            "dy" => Some('\u{E00B}'),
-            "py" => Some('\u{E00C}'),
-            "by" => Some('\u{E00D}'),
-            "ch" => Some('\u{E00E}'),
-            "ts" => Some('\u{E00F}'),
-            "sh" => Some('\u{E010}'),
-            "zy" => Some('\u{E011}'),
-            "hy" => Some('\u{E012}'),
-            "ny" => Some('\u{E013}'),
-            "my" => Some('\u{E014}'),
-            "ry" => Some('\u{E015}'),
-            "?!" => Some('\u{E016}'),
-            "?." => Some('\u{E017}'),
-            "?~" => Some('\u{E018}'),
-            "N_m" => Some('\u{E019}'),
-            "N_n" => Some('\u{E01A}'),
-            "N_ng" => Some('\u{E01B}'),
-            "N_uvular" => Some('\u{E01C}'),
-            _ => None,
-        }
+        super::super::pua::japanese_token_to_pua(token)
     }
 
     pub(crate) fn strip_control_chars(text: &str) -> String {
@@ -846,8 +815,8 @@ pub(crate) mod kurihara {
 mod enabled {
     use super::format_sentence_output;
     use super::kurihara::{
-        labels_to_sentence_for_vocab, normalize_numbers_and_currency, require_spoken_sentence,
-        split_sentences, strip_control_chars,
+        get_question_type, labels_to_sentence_for_vocab, normalize_numbers_and_currency,
+        require_spoken_sentence, split_sentences, strip_control_chars,
     };
     use crate::config::{ModelConfig, PhonemeType};
     use dengjen_tts_core::japanese::{
@@ -858,6 +827,26 @@ mod enabled {
     use std::path::Path;
 
     pub(super) const SUBJECT: &str = "Japanese OpenJTalk voices";
+
+    fn strip_boundary_markers(sentence: &str, prosody: Vec<[i64; 3]>) -> Vec<(String, [i64; 3])> {
+        let chars: Vec<char> = sentence.chars().collect();
+        let drop_head = usize::from(chars.first() == Some(&'^'));
+        let has_tail_eos = chars.len() > drop_head
+            && chars
+                .last()
+                .is_some_and(|&c| matches!(c, '$' | '?' | '\u{E016}' | '\u{E017}' | '\u{E018}'));
+        let keep_len = chars
+            .len()
+            .saturating_sub(drop_head)
+            .saturating_sub(usize::from(has_tail_eos));
+        chars
+            .into_iter()
+            .zip(prosody)
+            .skip(drop_head)
+            .take(keep_len)
+            .map(|(ch, feat)| (ch.to_string(), feat))
+            .collect()
+    }
 
     #[derive(Default)]
     enum DictionaryState {
@@ -878,7 +867,10 @@ mod enabled {
             _config_path: &Path,
             records_prosody: bool,
         ) -> DengjenResult<Self> {
-            if config.effective_phoneme_type() != PhonemeType::Openjtalk {
+            if !matches!(
+                config.effective_phoneme_type(),
+                PhonemeType::Openjtalk | PhonemeType::Multilingual
+            ) {
                 return Ok(Self::default());
             }
             let dict = match JapaneseTokenizer::from_env(SUBJECT)? {
@@ -907,6 +899,28 @@ mod enabled {
                 sentences.extend(self.phonemize_sentence(tokenizer, part, phoneme_id_map)?);
             }
             Ok(require_spoken_sentence(&cleaned, sentences)?.into())
+        }
+
+        pub(crate) fn phonemize_segment(
+            &self,
+            segment: &str,
+            phoneme_id_map: &HashMap<String, Vec<i64>>,
+        ) -> DengjenResult<super::SegmentPhonemes> {
+            let DictionaryState::Loaded(tokenizer) = &self.dict else {
+                return Err(DengjenError::PhonemizationError(unset_dictionary_message(
+                    SUBJECT,
+                )));
+            };
+            let normalized = normalize_numbers_and_currency(segment);
+            let spoken = catch_phonemization(|| {
+                let labels = tokenizer.extract_fullcontext(&normalized)?;
+                labels_to_sentence_for_vocab(&labels, segment, phoneme_id_map)
+            })?;
+            let eos_marker = get_question_type(segment);
+            let Some((sentence, prosody)) = spoken else {
+                return Ok((Vec::new(), eos_marker));
+            };
+            Ok((strip_boundary_markers(&sentence, prosody), eos_marker))
         }
 
         fn phonemize_sentence(
@@ -957,6 +971,17 @@ mod disabled {
         ) -> DengjenResult<Phonemes> {
             Err(DengjenError::PhonemizationError(
                 "Phonemization for phoneme_type `Openjtalk` requires the `japanese` feature"
+                    .to_string(),
+            ))
+        }
+
+        pub(crate) fn phonemize_segment(
+            &self,
+            _segment: &str,
+            _phoneme_id_map: &HashMap<String, Vec<i64>>,
+        ) -> DengjenResult<super::SegmentPhonemes> {
+            Err(DengjenError::PhonemizationError(
+                "Japanese phonemization for phoneme_type `Multilingual` requires the `japanese` feature"
                     .to_string(),
             ))
         }
