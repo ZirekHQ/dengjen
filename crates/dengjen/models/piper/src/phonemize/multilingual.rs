@@ -68,9 +68,9 @@ pub(crate) fn normalize_cjk_punctuation_for_latin(text: &str) -> String {
 }
 
 fn is_kana(cp: u32) -> bool {
-    (0x3040..=0x30FF).contains(&cp)
+    ((0x3040..=0x30FF).contains(&cp) && !matches!(cp, 0x30A0 | 0x30FB))
         || (0x31F0..=0x31FF).contains(&cp)
-        || (0xFF65..=0xFF9F).contains(&cp)
+        || (0xFF66..=0xFF9F).contains(&cp)
 }
 
 fn is_cjk_ideograph(cp: u32) -> bool {
@@ -136,6 +136,71 @@ fn detect_char_language(
     None
 }
 
+fn is_number_prefix_sign(ch: char) -> bool {
+    matches!(ch, '+' | '-' | '＋' | '－' | '¥' | '￥')
+}
+
+fn is_internal_numeric_sep(chars: &[(usize, char)], idx: usize, ch: char) -> bool {
+    if !matches!(ch, '.' | '．' | ',') {
+        return false;
+    }
+    let prev = idx
+        .checked_sub(2)
+        .and_then(|p| chars.get(p))
+        .map(|&(_, c)| c);
+    prev.is_some_and(is_decimal_digit) || (ch != ',' && prev.is_some_and(is_number_prefix_sign))
+}
+
+fn split_trailing_cjk_number(buf: &str) -> Option<(&str, &str)> {
+    let chars: Vec<(usize, char)> = buf.char_indices().collect();
+    if !chars.last().is_some_and(|&(_, c)| is_decimal_digit(c)) {
+        return None;
+    }
+    let mut idx = chars.len();
+    while let Some(&(_, ch)) = idx.checked_sub(1).and_then(|p| chars.get(p)) {
+        if is_decimal_digit(ch) || is_internal_numeric_sep(&chars, idx, ch) {
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    while idx
+        .checked_sub(1)
+        .and_then(|p| chars.get(p))
+        .is_some_and(|&(_, c)| is_number_prefix_sign(c))
+    {
+        idx -= 1;
+    }
+    if idx
+        .checked_sub(1)
+        .and_then(|p| chars.get(p))
+        .is_some_and(|&(_, c)| is_latin_letter(c))
+    {
+        return None;
+    }
+    let split_byte = chars.get(idx).map(|&(b, _)| b)?;
+    Some((buf.get(..split_byte)?, buf.get(split_byte..)?))
+}
+
+fn flush_segment_transition(
+    segments: &mut Vec<(MultilingualLanguage, String)>,
+    prev: MultilingualLanguage,
+    next: MultilingualLanguage,
+    current_buf: &mut String,
+) {
+    if prev.is_latin() && matches!(next, MultilingualLanguage::Ja | MultilingualLanguage::Zh) {
+        if let Some((head, num_tail)) = split_trailing_cjk_number(current_buf) {
+            let kept_num = num_tail.to_string();
+            if !head.is_empty() {
+                segments.push((prev, head.to_string()));
+            }
+            *current_buf = kept_num;
+            return;
+        }
+    }
+    segments.push((prev, std::mem::take(current_buf)));
+}
+
 /// Splits a sentence into `(MultilingualLanguage, segment_text)` runs by Unicode script.
 pub(crate) fn segment_sentence(
     text: &str,
@@ -156,7 +221,7 @@ pub(crate) fn segment_sentence(
             detect_char_language(ch, context_has_kana, primary, available, default_latin);
         if let (Some(prev), Some(next)) = (current_lang, detected) {
             if prev != next {
-                segments.push((prev, std::mem::take(&mut current_buf)));
+                flush_segment_transition(&mut segments, prev, next, &mut current_buf);
             }
         }
         if detected.is_some() {
@@ -174,6 +239,64 @@ pub(crate) fn segment_sentence(
     segments
 }
 
+const ALWAYS_ATTACH_ABBREVS: &[&str] = &[
+    "mr", "mrs", "ms", "mx", "dr", "dra", "drs", "prof", "sr", "sra", "srta", "jr", "st", "ste",
+    "mt", "ft", "vs", "mme", "mmes", "mlle", "mlles", "mgr", "rev", "hon", "gen", "col", "maj",
+    "capt", "lt", "sgt", "cpl", "gov", "sen", "rep", "pres", "supt", "no", "nos", "fig", "figs",
+    "vol", "vols", "ch", "sec", "art", "pp", "cf", "approx", "ca",
+];
+
+const CONTEXT_ABBREVS: &[&str] = &[
+    "etc", "inc", "ltd", "corp", "co", "dept", "est", "ave", "blvd", "rd", "jan", "feb", "mar",
+    "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+];
+
+fn is_non_terminal_period(text: &str, dot_idx: usize) -> bool {
+    let after = text.get(dot_idx + 1..).unwrap_or("");
+    let Some(next_word_ch) = after
+        .chars()
+        .take_while(|&c| c != '\n')
+        .find(|c| !c.is_whitespace())
+    else {
+        return false;
+    };
+    let before = text.get(..dot_idx).unwrap_or("");
+    let token_bytes: usize = before
+        .chars()
+        .rev()
+        .take_while(|&c| is_latin_letter(c) || c == '.')
+        .map(char::len_utf8)
+        .sum();
+    let token = before
+        .get(before.len().saturating_sub(token_bytes)..)
+        .unwrap_or("")
+        .trim_start_matches('.');
+    if token.is_empty() {
+        return false;
+    }
+    if token.chars().count() == 1 {
+        return token.chars().next().is_some_and(char::is_uppercase)
+            && next_word_ch.is_alphabetic();
+    }
+    let lower = token.to_lowercase();
+    if lower.contains('.')
+        && lower
+            .split('.')
+            .all(|p| (1..=3).contains(&p.chars().count()))
+    {
+        return matches!(lower.as_str(), "e.g" | "i.e" | "c.f" | "q.v" | "viz")
+            || next_word_ch.is_lowercase()
+            || is_decimal_digit(next_word_ch);
+    }
+    if ALWAYS_ATTACH_ABBREVS.contains(&lower.as_str()) {
+        return next_word_ch.is_alphanumeric();
+    }
+    if CONTEXT_ABBREVS.contains(&lower.as_str()) {
+        return next_word_ch.is_lowercase() || is_decimal_digit(next_word_ch);
+    }
+    false
+}
+
 fn is_decimal_digit(ch: char) -> bool {
     ch.is_ascii_digit() || ('\u{FF10}'..='\u{FF19}').contains(&ch)
 }
@@ -185,10 +308,17 @@ fn is_sentence_closer(ch: char) -> bool {
     )
 }
 
-fn terminates_sentence(ch: char, next_ch: Option<char>) -> bool {
-    matches!(ch, '。' | '！' | '？' | '!' | '?')
-        || (ch == '．' && !next_ch.is_some_and(is_decimal_digit))
-        || (ch == '.' && next_ch.is_none_or(|c| c.is_whitespace() || is_sentence_closer(c)))
+fn terminates_sentence(text: &str, idx: usize, ch: char, next_ch: Option<char>) -> bool {
+    if matches!(ch, '。' | '！' | '？' | '!' | '?') {
+        return true;
+    }
+    if ch == '．' {
+        return !next_ch.is_some_and(is_decimal_digit);
+    }
+    if ch == '.' && next_ch.is_none_or(|c| c.is_whitespace() || is_sentence_closer(c)) {
+        return !(next_ch.is_some_and(char::is_whitespace) && is_non_terminal_period(text, idx));
+    }
+    false
 }
 
 fn push_trimmed_slice<'a>(sentences: &mut Vec<&'a str>, text: &'a str, start: usize, end: usize) {
@@ -230,7 +360,7 @@ pub(crate) fn split_multilingual_sentences(text: &str) -> Vec<&str> {
             start = end;
             continue;
         }
-        if terminates_sentence(ch, iter.peek().map(|&(_, c)| c)) {
+        if terminates_sentence(text, idx, ch, iter.peek().map(|&(_, c)| c)) {
             let end = consume_sentence_closers(&mut iter, idx + ch.len_utf8());
             push_trimmed_slice(&mut sentences, text, start, end);
             start = end;
@@ -632,7 +762,10 @@ pub(crate) mod latin {
         ("e\u{026A}", &["\u{E029}"]),
         ("a\u{028A}", &["\u{E02A}"]),
         ("o\u{028A}", &["\u{E02B}"]),
-        ("\u{0254}\u{026A}", &["\u{E062}", "\u{0254}\u{026A}"]),
+        (
+            "\u{0254}\u{026A}",
+            &["\u{E062}", "\u{0254}\u{026A}", "\u{E053}"],
+        ),
         ("\u{025B}\u{0303}", &["\u{E056}"]),
         ("\u{0251}\u{0303}", &["\u{E057}"]),
         ("\u{0254}\u{0303}", &["\u{E058}"]),
@@ -710,6 +843,13 @@ pub(crate) mod latin {
         None
     }
 
+    fn is_ignored_ipa_diacritic(ch: char) -> bool {
+        matches!(
+            ch,
+            '\u{0329}' | '\u{032F}' | '\u{0361}' | '\u{035C}' | '\u{02B0}' | '\u{0303}'
+        )
+    }
+
     fn resolve_single_char(
         lang: MultilingualLanguage,
         ch: char,
@@ -725,10 +865,17 @@ pub(crate) mod latin {
         }
         let mut buf = [0_u8; 4];
         let literal: &str = ch.encode_utf8(&mut buf);
+        if is_ignored_ipa_diacritic(ch) {
+            return Ok(
+                (!phoneme_id_map.is_empty() && map_has_symbol(phoneme_id_map, literal))
+                    .then(|| literal.to_string()),
+            );
+        }
         let candidates: &[&str] = match (lang, ch) {
             (MultilingualLanguage::Fr, 'y') => &["\u{E01E}", "y"],
             (MultilingualLanguage::Fr, '\u{0265}') => &["\u{0265}", "\u{E01E}"],
             (MultilingualLanguage::Es, 'r') => &["\u{E01D}", "r"],
+            (_, '\u{0294}') => &["\u{0294}", "t"],
             (_, '\u{029D}') => &["\u{029D}", "\u{028E}", "j"],
             (_, '\u{1D7B}') => &["\u{026A}", "i"],
             (_, '\u{0250}') => &["\u{0250}", "\u{0259}", "a"],
@@ -1070,6 +1217,19 @@ mod tests {
             vec!["Pi is 3.14.", "Next sentence!"]
         );
         assert_eq!(
+            split_multilingual_sentences(
+                "Ask Dr. Smith today. Meet J. R. R. Tolkien at St. Louis!"
+            ),
+            vec![
+                "Ask Dr. Smith today.",
+                "Meet J. R. R. Tolkien at St. Louis!"
+            ]
+        );
+        assert_eq!(
+            split_multilingual_sentences("Bring fruit, e.g. apples, on Jan. 5. Next sentence."),
+            vec!["Bring fruit, e.g. apples, on Jan. 5.", "Next sentence."]
+        );
+        assert_eq!(
             split_multilingual_sentences("円周率は３．１４です．次は－．５円です．"),
             vec!["円周率は３．１４です．", "次は－．５円です．"]
         );
@@ -1112,6 +1272,27 @@ mod tests {
         assert_eq!(
             segment_sentence("¡Hola, mundo!", MultilingualLanguage::Es, &all),
             vec![(MultilingualLanguage::Es, "¡Hola, mundo!".to_string())]
+        );
+        // Middle dot U+30FB (`・`) and U+30A0 (`゠`) do not misclassify Chinese text as Japanese.
+        assert_eq!(
+            segment_sentence("卡尔・马克思", MultilingualLanguage::En, &all),
+            vec![(MultilingualLanguage::Zh, "卡尔・马克思".to_string())]
+        );
+        // Standalone numbers/currencies immediately preceding CJK counters route with the CJK segment,
+        // while alphanumeric model names like `MP3` keep their trailing digits with Latin.
+        assert_eq!(
+            segment_sentence("OK、100円です", MultilingualLanguage::Ja, &all),
+            vec![
+                (MultilingualLanguage::En, "OK、".to_string()),
+                (MultilingualLanguage::Ja, "100円です".to_string()),
+            ]
+        );
+        assert_eq!(
+            segment_sentence("MP3は便利です", MultilingualLanguage::Ja, &all),
+            vec![
+                (MultilingualLanguage::En, "MP3".to_string()),
+                (MultilingualLanguage::Ja, "は便利です".to_string()),
+            ]
         );
     }
 
@@ -1298,6 +1479,59 @@ mod tests {
             assert_eq!(prosody[4], [0, 2, 3]); // ˈ
             assert_eq!(prosody[6], [0, 2, 3]); // ɔɪ
             assert_eq!(prosody[8], [0, 0, 0]); // $
+        }
+    }
+
+    fn upstream_multilingual_test_medium_vocab() -> HashMap<String, Vec<i64>> {
+        [
+            "_", "^", "$", "?", "\u{E016}", "\u{E017}", "\u{E018}", "#", "[", "]", "a", "i", "u",
+            "e", "o", "A", "I", "U", "E", "O", "\u{E000}", "\u{E001}", "\u{E002}", "\u{E003}",
+            "\u{E004}", "N", "\u{E019}", "\u{E01A}", "\u{E01B}", "\u{E01C}", "\u{E005}", "q", "k",
+            "\u{E006}", "\u{E007}", "g", "\u{E008}", "\u{E009}", "t", "\u{E00A}", "d", "\u{E00B}",
+            "p", "\u{E00C}", "b", "\u{E00D}", "\u{E00E}", "\u{E00F}", "s", "\u{E010}", "z", "j",
+            "\u{E011}", "f", "h", "\u{E012}", "v", "n", "\u{E013}", "m", "\u{E014}", "r",
+            "\u{E015}", "w", "y", "\u{0251}", "\u{00E6}", "\u{028C}", "\u{0259}", "\u{0254}",
+            "\u{025B}", "\u{025A}", "\u{025C}", "\u{026A}", "\u{028A}", "\u{02D0}", "\u{E053}",
+            "l", "\u{0261}", "\u{014B}", "\u{0279}", "\u{0283}", "\u{0292}", "\u{03B8}",
+            "\u{00F0}", "\u{E054}", "\u{E055}", "\u{02C8}", "\u{02CC}", " ", ",", ".", ";", ":",
+            "!", "-", "'", "\u{E020}", "\u{E021}", "\u{E022}", "\u{E023}", "\u{E024}", "\u{0255}",
+            "\u{E025}", "\u{E026}", "\u{0282}", "\u{027B}", "\u{E027}", "x", "\u{0264}",
+            "\u{E01E}", "\u{E028}", "\u{E029}", "\u{E02A}", "\u{E02B}", "\u{E02C}", "\u{E02D}",
+            "\u{E02E}", "\u{E02F}", "\u{E030}", "\u{E031}", "\u{E032}", "\u{E033}", "\u{E034}",
+            "\u{E035}", "\u{E036}", "\u{E037}", "\u{E038}", "\u{E039}", "\u{E03A}", "\u{E03B}",
+            "\u{E03C}", "\u{E03D}", "\u{E03E}", "\u{E03F}", "\u{E040}", "\u{E041}", "\u{E042}",
+            "\u{E043}", "\u{E044}", "\u{E045}", "\u{0268}", "\u{E046}", "\u{E047}", "\u{E048}",
+            "\u{E049}", "\u{E04A}", "\u{0272}", "\u{027E}", "\u{E01D}", "\u{03B2}", "\u{0263}",
+            "\u{029D}", "\u{00A1}", "\u{00BF}", "\u{E056}", "\u{E057}", "\u{E058}", "\u{00F8}",
+            "\u{0153}", "\u{0265}", "\u{0281}", "\u{2014}", "\u{2013}", "\u{2026}", "\u{00AB}",
+            "\u{00BB}", "\u{00E3}", "\u{1EBD}", "\u{0129}", "\u{00F5}", "\u{0169}", "\u{028E}",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(idx, sym)| (sym.to_string(), vec![idx as i64]))
+        .collect()
+    }
+
+    #[test]
+    fn upstream_multilingual_test_medium_inventory_maps_glottal_stop_and_syllabic_nasal() {
+        let vocab = upstream_multilingual_test_medium_vocab();
+        assert_eq!(vocab.len(), 173);
+
+        // espeak-ng emits `ʔ` (`U+0294`) and syllabic `̩` (`U+0329`) for `button`, `kitten`,
+        // `certain`, `mountain`, and `cotton`.
+        let tokens = tokenize_espeak_ipa(
+            MultilingualLanguage::En,
+            "bˈʌʔn\u{0329}. kˈɪʔn\u{0329} sˈɜːʔn\u{0329} mˈaʊnʔn\u{0329} kˈɑːʔn\u{0329}",
+            &vocab,
+        )
+        .unwrap();
+        let syms: Vec<&str> = tokens.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(&syms[..6], &["b", "\u{02C8}", "\u{028C}", "t", "n", "."]);
+        for sym in &syms {
+            assert!(
+                vocab.contains_key(*sym),
+                "symbol `{sym}` missing from multilingual-test-medium inventory"
+            );
         }
     }
 }

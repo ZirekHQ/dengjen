@@ -513,17 +513,21 @@ fn piper_plus_multilingual_voices_pass_distinct_language_ids_and_aligned_prosody
     #[cfg(feature = "espeak")]
     {
         let en_model = load_synthetic_multilingual_model("en_espeak", "en_US", "en", 1);
-        match en_model.phonemize_text("Hello boy!") {
+        match en_model.phonemize_text(
+            "Hello boy! Ask Dr. Smith about the button, kitten, certain, mountain, and cotton.",
+        ) {
             Ok(phonemes) => {
-                assert_eq!(phonemes.num_sentences(), 1);
-                let out = en_model
-                    .speak_one_sentence(phonemes.sentences()[0].clone())
-                    .expect("espeak-backed English multilingual synthesis should succeed")
-                    .samples
-                    .into_vec();
-                assert_eq!(out[1], 1.0, "expected lid=1 for en");
-                assert!(out[0] > 0.0, "expected non-zero stress/word-length prosody");
-                assert!(out[3] >= 7.0, "expected BOS/PAD-framed sequence");
+                assert_eq!(phonemes.num_sentences(), 2);
+                let audios = en_model
+                    .speak_batch(phonemes.sentences().clone())
+                    .expect("espeak-backed English multilingual synthesis should succeed");
+                assert_eq!(audios.len(), 2);
+                for audio in audios {
+                    let out = audio.samples.into_vec();
+                    assert_eq!(out[1], 1.0, "expected lid=1 for en");
+                    assert!(out[0] > 0.0, "expected non-zero stress/word-length prosody");
+                    assert!(out[3] >= 7.0, "expected BOS/PAD-framed sequence");
+                }
             }
             Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
                 if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) => {}
