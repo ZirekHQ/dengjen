@@ -219,30 +219,37 @@ pub(crate) fn resolve_default_speaker_id(config: &ModelConfig) -> i64 {
     config.default_speaker_id.unwrap_or(0)
 }
 
+fn matched_language_id(config: &ModelConfig) -> Option<i64> {
+    let piper_plus = config.piper_plus.as_ref();
+    let code = config.language.as_ref().map(|lang| lang.code.as_str());
+    let prefix = code
+        .and_then(|c| c.split_once(['_', '-']))
+        .map(|(prefix, _)| prefix);
+    piper_plus.and_then(|p| p.language_id).or_else(|| {
+        [
+            piper_plus.and_then(|p| p.language_family.as_deref()),
+            code,
+            prefix,
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|key| config.language_id_map.get(key).copied())
+    })
+}
+
 pub(crate) fn resolve_default_language_id(config: &ModelConfig) -> i64 {
-    if let Some(lid) = config.piper_plus.as_ref().and_then(|p| p.language_id) {
-        return lid;
+    matched_language_id(config).unwrap_or(0)
+}
+
+/// Rejects a voice whose `language_id_map` offers several languages but selects none of them.
+pub(crate) fn require_language_id(config: &ModelConfig) -> DengjenResult<()> {
+    if config.language_id_map.len() > 1 && matched_language_id(config).is_none() {
+        return Err(DengjenError::InvalidConfiguration(
+            "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
+                .to_string(),
+        ));
     }
-    if let Some(family) = config
-        .piper_plus
-        .as_ref()
-        .and_then(|p| p.language_family.as_deref())
-    {
-        if let Some(&lid) = config.language_id_map.get(family) {
-            return lid;
-        }
-    }
-    if let Some(lang) = config.language.as_ref() {
-        if let Some(&lid) = config.language_id_map.get(lang.code.as_str()) {
-            return lid;
-        }
-        if let Some((prefix, _)) = lang.code.split_once(['_', '-']) {
-            if let Some(&lid) = config.language_id_map.get(prefix) {
-                return lid;
-            }
-        }
-    }
-    0
+    Ok(())
 }
 
 /// Resolves a PUA-mapped OpenJTalk character against `phoneme_id_map`, applying legacy v1.0
@@ -311,6 +318,8 @@ pub(crate) fn encode_openjtalk(
             ids.push(lookup_openjtalk_char(phoneme_id_map, ch).unwrap_or(eos_id));
         } else if let Some(id) = lookup_openjtalk_char(phoneme_id_map, ch) {
             ids.push(id);
+        } else {
+            tracing::warn!(phoneme = %ch.escape_unicode(), "dropping a phoneme the voice cannot encode");
         }
     }
     if !ends_with_eos {
@@ -616,6 +625,23 @@ mod tests {
 
         // Bare phoneme string without ^ / $ gets wrapped in bos_id and eos_id
         assert_eq!(encode_openjtalk(&v10_map, "ko", 1, 2), vec![1, 20, 11, 2]);
+    }
+
+    #[test]
+    fn an_unmatched_language_is_an_error_only_when_the_map_offers_a_choice() {
+        let with_map = |entries: &[(&str, i64)]| ModelConfig {
+            language_id_map: entries
+                .iter()
+                .map(|&(code, id)| (code.to_string(), id))
+                .collect(),
+            ..Default::default()
+        };
+        assert!(require_language_id(&with_map(&[])).is_ok());
+        assert!(require_language_id(&with_map(&[("ja", 0)])).is_ok());
+        assert!(matches!(
+            require_language_id(&with_map(&[("ja", 0), ("en", 1)])),
+            Err(DengjenError::InvalidConfiguration(message)) if message.contains("language_id_map")
+        ));
     }
 
     #[test]

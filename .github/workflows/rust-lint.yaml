@@ -438,7 +438,7 @@ jobs:
         shell: bash
         run: |
           archive="$RUNNER_TEMP/naist-jdic-jpreprocess.tar.gz"
-          curl --fail --location --retry 3 --output "$archive" \
+          curl --fail --location --proto '=https' --retry 3 --output "$archive" \
             https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz
           echo "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP"

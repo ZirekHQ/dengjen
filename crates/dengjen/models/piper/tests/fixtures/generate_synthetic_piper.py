@@ -178,6 +178,71 @@ def build_decoder_model(path):
         f.write(model.SerializeToString())
 
 
+def build_prosody_encoder_model(path):
+    """Encoder whose frame `i` holds `i + sum(prosody_features)`."""
+    int64, float32 = TensorProto.INT64, TensorProto.FLOAT
+    inputs = [
+        helper.make_tensor_value_info(name, elem_type, shape)
+        for name, elem_type, shape in [
+            ("input", int64, [1, None]),
+            ("input_lengths", int64, [1]),
+            ("scales", float32, [3]),
+            ("prosody_features", int64, [1, None, 3]),
+        ]
+    ]
+    frames = [1, ENCODER_CHANNELS, ENCODER_NUM_FRAMES]
+    outputs = [
+        helper.make_tensor_value_info("z", float32, frames),
+        helper.make_tensor_value_info("y_mask", float32, [1, 1, ENCODER_NUM_FRAMES]),
+    ]
+    ramp = np.arange(ENCODER_NUM_FRAMES, dtype=np.float32).reshape(frames)
+    constants = [
+        numpy_helper.from_array(ramp, name="ramp"),
+        numpy_helper.from_array(np.ones(frames, dtype=np.float32), name="ones"),
+    ]
+    nodes = [
+        helper.make_node("ReduceSum", inputs=["prosody_features"], outputs=["total"]),
+        helper.make_node("Cast", inputs=["total"], outputs=["total_float"], to=float32),
+        helper.make_node("Add", inputs=["ramp", "total_float"], outputs=["z"]),
+        helper.make_node("Identity", inputs=["ones"], outputs=["y_mask"]),
+    ]
+    graph = helper.make_graph(
+        nodes, "synthetic_piper_prosody_encoder", inputs, outputs, initializer=constants
+    )
+    opsets = [helper.make_opsetid("", 17)]
+    model = helper.make_model(graph, opset_imports=opsets, ir_version=13)
+    with open(path, "wb") as f:
+        f.write(model.SerializeToString())
+
+
+def build_upsampling_decoder_model(path):
+    """Decoder that masks `z` with `y_mask` and repeats each frame for `HOP_LENGTH` samples."""
+    float32 = TensorProto.FLOAT
+    inputs = [
+        helper.make_tensor_value_info("z", float32, [1, ENCODER_CHANNELS, None]),
+        helper.make_tensor_value_info("y_mask", float32, [1, 1, None]),
+    ]
+    output = helper.make_tensor_value_info("output", float32, [1, 1, None])
+    constants = [
+        numpy_helper.from_array(np.array([3], dtype=np.int64), name="sample_axis"),
+        numpy_helper.from_array(np.array([1, 1, 1, HOP_LENGTH], dtype=np.int64), name="repeats"),
+        numpy_helper.from_array(np.array([1, 1, -1], dtype=np.int64), name="out_shape"),
+    ]
+    nodes = [
+        helper.make_node("Mul", inputs=["z", "y_mask"], outputs=["masked"]),
+        helper.make_node("Unsqueeze", inputs=["masked", "sample_axis"], outputs=["framed"]),
+        helper.make_node("Expand", inputs=["framed", "repeats"], outputs=["repeated"]),
+        helper.make_node("Reshape", inputs=["repeated", "out_shape"], outputs=["output"]),
+    ]
+    graph = helper.make_graph(
+        nodes, "synthetic_piper_upsampling_decoder", inputs, [output], initializer=constants
+    )
+    opsets = [helper.make_opsetid("", 17)]
+    model = helper.make_model(graph, opset_imports=opsets, ir_version=13)
+    with open(path, "wb") as f:
+        f.write(model.SerializeToString())
+
+
 if __name__ == "__main__":
     import pathlib
 
@@ -186,4 +251,9 @@ if __name__ == "__main__":
     build_encoder_model(fixtures_dir / "synthetic_piper_encoder.onnx")
     build_decoder_model(fixtures_dir / "synthetic_piper_decoder.onnx")
     build_piper_plus_model(fixtures_dir / "synthetic_piper_plus.onnx")
-    print("Wrote the synthetic_piper_{batch,encoder,decoder,plus}.onnx fixtures")
+    build_prosody_encoder_model(fixtures_dir / "synthetic_piper_prosody_encoder.onnx")
+    build_upsampling_decoder_model(fixtures_dir / "synthetic_piper_upsampling_decoder.onnx")
+    print(
+        "Wrote the synthetic_piper_"
+        "{batch,encoder,decoder,plus,prosody_encoder,upsampling_decoder}.onnx fixtures"
+    )

@@ -1,6 +1,6 @@
 use crate::config::{
-    load_model_config, resolve_default_language_id, resolve_default_speaker_id, ModelConfig,
-    PhonemeType,
+    load_model_config, require_language_id, resolve_default_language_id,
+    resolve_default_speaker_id, ModelConfig, PhonemeType,
 };
 use crate::phonemize::{split_inline_prosody, PhonemeEngines};
 use crate::synth_config::PiperSynthesisConfig;
@@ -85,10 +85,10 @@ pub(crate) struct VitsInferenceParams<'a> {
 fn parse_speaker_embedding_dim(shape: Option<&[i64]>) -> DengjenResult<usize> {
     match shape.and_then(|dims| dims.get(1).copied()) {
         None => Ok(DEFAULT_SPEAKER_EMBEDDING_DIM),
-        Some(dim) if dim <= 0 => Ok(DEFAULT_SPEAKER_EMBEDDING_DIM),
+        Some(dim) if dim < 0 => Ok(DEFAULT_SPEAKER_EMBEDDING_DIM),
         Some(dim) => usize::try_from(dim)
             .ok()
-            .filter(|&d| d <= MAX_SPEAKER_EMBEDDING_DIM)
+            .filter(|d| (1..=MAX_SPEAKER_EMBEDDING_DIM).contains(d))
             .ok_or_else(|| {
                 DengjenError::InvalidConfiguration(format!(
                     "Unsupported speaker_embedding dimension `{dim}` (must be in 1..={MAX_SPEAKER_EMBEDDING_DIM})"
@@ -182,7 +182,7 @@ fn validate_prosody_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlo
             "`prosody_features` input must have element type int64".to_string(),
         ));
     }
-    let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+    let batch_ok = dims.first().copied().is_some_and(accepts_one);
     let time_ok = dims.get(1).copied().is_some_and(|t| t != 0);
     let width_ok = dims.get(2).copied() == Some(3);
     if dims.len() != 3 || !batch_ok || !time_ok || !width_ok {
@@ -200,7 +200,7 @@ fn validate_speaker_embedding_slot(input: RawGraphInput<'_>) -> DengjenResult<Vi
             input.name
         )));
     };
-    let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+    let batch_ok = dims.first().copied().is_some_and(accepts_one);
     if dims.len() != 2 || !batch_ok {
         return Err(DengjenError::InvalidConfiguration(format!(
             "`{}` input must have rank-2 shape [1, D], found {dims:?}",
@@ -235,11 +235,11 @@ fn map_named_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
             require_core_signature(1, input, VitsInputSlot::InputLengths, "int64[B]")
         }
         "scales" => require_core_signature(2, input, VitsInputSlot::Scales, "float32[3]"),
-        "sid" => Ok(VitsInputSlot::SpeakerId),
-        "lid" => Ok(VitsInputSlot::LanguageId),
+        "sid" => require_core_signature(3, input, VitsInputSlot::SpeakerId, "int64[B]"),
+        "lid" => require_core_signature(3, input, VitsInputSlot::LanguageId, "int64[B]"),
         "prosody_features" => validate_prosody_slot(input),
         "speaker_embedding" | "speaker_embeddings" => validate_speaker_embedding_slot(input),
-        "speaker_embedding_mask" => Ok(VitsInputSlot::SpeakerEmbeddingMask),
+        "speaker_embedding_mask" => validate_speaker_mask_slot(input),
         name => Err(DengjenError::InvalidConfiguration(format!(
             "Unsupported VITS ONNX input `{name}`"
         ))),
@@ -251,14 +251,43 @@ fn slot_matches_legacy_type(idx: usize, input: RawGraphInput<'_>) -> bool {
         return false;
     };
     match idx {
-        0 => ty == TensorElementType::Int64 && dims.len() == 2,
-        1 | 3 => ty == TensorElementType::Int64 && dims.len() == 1,
-        2 => {
-            ty == TensorElementType::Float32
-                && dims.len() == 1
-                && dims.first().copied().is_some_and(|n| n <= 0 || n == 3)
+        0 => {
+            ty == TensorElementType::Int64
+                && matches!(dims, [batch, time] if accepts_one(*batch) && *time != 0)
         }
+        1 | 3 => ty == TensorElementType::Int64 && matches!(dims, [batch] if accepts_one(*batch)),
+        2 => ty == TensorElementType::Float32 && matches!(dims, [n] if *n < 0 || *n == 3),
         _ => false,
+    }
+}
+
+/// Whether a graph dimension is symbolic (negative) or fixed at one.
+fn accepts_one(dim: i64) -> bool {
+    dim < 0 || dim == 1
+}
+
+fn validate_speaker_mask_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
+    let is_int64 = input.elem_type == Some(TensorElementType::Int64);
+    let fits =
+        matches!(input.shape, Some([batch, width]) if accepts_one(*batch) && accepts_one(*width));
+    (is_int64 && fits)
+        .then_some(VitsInputSlot::SpeakerEmbeddingMask)
+        .ok_or_else(|| {
+            DengjenError::InvalidConfiguration(format!(
+                "`{}` input must be a tensor of type int64[1, 1]",
+                input.name
+            ))
+        })
+}
+
+fn warn_if_embedding_has_no_mask(slots: &[VitsInputSlot]) {
+    let has_embedding = slots
+        .iter()
+        .any(|s| matches!(s, VitsInputSlot::SpeakerEmbedding(_)));
+    if has_embedding && !slots.contains(&VitsInputSlot::SpeakerEmbeddingMask) {
+        tracing::warn!(
+            "VITS ONNX graph takes a speaker embedding without a mask; a zero embedding is used"
+        );
     }
 }
 
@@ -338,7 +367,9 @@ pub(crate) fn parse_input_slots(
     num_speakers: u32,
 ) -> DengjenResult<Vec<VitsInputSlot>> {
     if raw_inputs.is_empty() {
-        return Ok(default_positional_slots(num_speakers > 1));
+        return Err(DengjenError::InvalidConfiguration(
+            "VITS ONNX graph reports no inputs".to_string(),
+        ));
     }
     if raw_inputs.iter().all(|inp| is_known_named_input(inp.name)) {
         let slots: Vec<VitsInputSlot> = raw_inputs
@@ -348,6 +379,7 @@ pub(crate) fn parse_input_slots(
             .collect::<DengjenResult<_>>()?;
         validate_slot_cardinality(&slots)?;
         ensure_speaker_slot_for_multi_speaker(&slots, num_speakers)?;
+        warn_if_embedding_has_no_mask(&slots);
         return Ok(slots);
     }
     parse_legacy_positional_slots(raw_inputs, num_speakers)
@@ -373,6 +405,16 @@ pub(crate) fn detect_input_slots(
         })
         .collect();
     parse_input_slots(&raw, num_speakers)
+}
+
+pub(crate) fn ensure_language_id_resolvable(
+    config: &ModelConfig,
+    slots: &[VitsInputSlot],
+) -> DengjenResult<()> {
+    if slots.contains(&VitsInputSlot::LanguageId) {
+        require_language_id(config)?;
+    }
+    Ok(())
 }
 
 fn scalar_i64_input(value: i64) -> DengjenResult<SessionInputValue<'static>> {
@@ -567,6 +609,7 @@ impl VitsModel {
     ) -> DengjenResult<Self> {
         let session = create_inference_session(onnx_path).map_err(session_init_error)?;
         let input_slots = detect_input_slots(&session, config.num_speakers)?;
+        ensure_language_id_resolvable(&config, &input_slots)?;
         let records_prosody = input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         let speaker_map = reversed_mapping(&config.speaker_id_map);
         let engines = PhonemeEngines::load(&config, config_path, records_prosody)?;
@@ -792,6 +835,91 @@ mod tests {
         }
     }
 
+    fn with_input(extra: RawGraphInput<'static>) -> Vec<RawGraphInput<'static>> {
+        let mut inputs = core_inputs().to_vec();
+        inputs.push(extra);
+        inputs
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_core_inputs_with_unfillable_fixed_shapes() {
+        use TensorElementType::{Float32, Int64};
+
+        let wrong = [
+            (0, raw("input", Some(Int64), Some(&[2, -1]))),
+            (0, raw("input", Some(Int64), Some(&[1, 0]))),
+            (1, raw("input_lengths", Some(Int64), Some(&[2]))),
+            (2, raw("scales", Some(Float32), Some(&[0]))),
+        ];
+        for (index, input) in wrong {
+            let mut inputs = core_inputs();
+            inputs[index] = input;
+            assert_rejected_naming(&inputs, input.name);
+        }
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_optional_inputs_that_cannot_receive_their_tensor() {
+        use TensorElementType::{Float32, Int64};
+
+        let too_wide = [1, (MAX_SPEAKER_EMBEDDING_DIM as i64) + 1];
+        let wrong = [
+            raw("sid", Some(Float32), Some(&[1])),
+            raw("sid", Some(Int64), Some(&[2])),
+            raw("sid", Some(Int64), Some(&[1, 1])),
+            raw("lid", Some(Int64), Some(&[2])),
+            raw("lid", None, None),
+            raw("speaker_embedding_mask", Some(Float32), Some(&[1, 1])),
+            raw("speaker_embedding_mask", Some(Int64), Some(&[1])),
+            raw("speaker_embedding_mask", Some(Int64), Some(&[2, 1])),
+            raw("speaker_embedding_mask", Some(Int64), Some(&[1, 2])),
+            raw("speaker_embedding", Some(Float32), Some(&[1, 0])),
+            raw("speaker_embedding", Some(Float32), Some(&[0, 192])),
+            raw("prosody_features", None, None),
+            raw("prosody_features", Some(Int64), Some(&[0, -1, 3])),
+            raw("prosody_features", Some(Int64), Some(&[1, -1, 4])),
+            raw("prosody_features", Some(Float32), Some(&[1, -1, 3])),
+        ];
+        for input in wrong {
+            assert_rejected_naming(&with_input(input), input.name);
+        }
+        let oversized = raw("speaker_embedding", Some(Float32), Some(&too_wide[..]));
+        let message = parse_input_slots(&[core_inputs().as_slice(), &[oversized]].concat(), 1);
+        assert!(matches!(
+            message,
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
+    }
+
+    #[test]
+    fn parse_input_slots_accepts_symbolic_optional_dimensions() {
+        use TensorElementType::Int64;
+
+        for input in [
+            raw("sid", Some(Int64), Some(&[-1])),
+            raw("lid", Some(Int64), Some(&[-1])),
+            raw("speaker_embedding_mask", Some(Int64), Some(&[-1, -1])),
+        ] {
+            assert_eq!(parse_input_slots(&with_input(input), 1).unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_a_graph_that_reports_no_inputs() {
+        assert!(matches!(
+            parse_input_slots(&[], 1),
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
+    }
+
+    #[test]
+    fn parse_input_slots_requires_sid_for_multi_speaker_voices() {
+        assert!(matches!(
+            parse_input_slots(&core_inputs(), 2),
+            Err(DengjenError::InvalidConfiguration(message)) if message.contains("sid")
+        ));
+    }
+
     #[test]
     fn parse_input_slots_validates_named_and_legacy_positional_contracts() {
         use TensorElementType::{Float32, Int64};
@@ -913,34 +1041,6 @@ mod tests {
                 raw("scales", None, None),
                 raw("mystery_tensor", None, None),
             ][..],
-            &[
-                raw("input", None, None),
-                raw("input_lengths", None, None),
-                raw("scales", None, None),
-                raw("prosody_features", None, None),
-            ][..],
-            &[
-                raw("input", None, None),
-                raw("input_lengths", None, None),
-                raw("scales", None, None),
-                raw("prosody_features", Some(Int64), Some(&[1, -1, 4])),
-            ][..],
-            &[
-                raw("input", None, None),
-                raw("input_lengths", None, None),
-                raw("scales", None, None),
-                raw("prosody_features", Some(Float32), Some(&[1, -1, 3])),
-            ][..],
-            &[
-                raw("input", None, None),
-                raw("input_lengths", None, None),
-                raw("scales", None, None),
-                raw(
-                    "speaker_embedding",
-                    Some(Float32),
-                    Some(&[1, (MAX_SPEAKER_EMBEDDING_DIM as i64) + 1][..]),
-                ),
-            ][..],
         ] {
             assert!(
                 matches!(
@@ -951,27 +1051,15 @@ mod tests {
             );
         }
 
-        // Multi-speaker configs must be rejected when the ONNX graph omits a speaker input slot.
-        for missing_sid in [
-            &[
-                raw("input", None, None),
-                raw("input_lengths", None, None),
-                raw("scales", None, None),
-            ][..],
-            &[
-                raw("tokens", None, None),
-                raw("lengths", None, None),
-                raw("scales", None, None),
-            ][..],
-        ] {
-            assert!(
-                matches!(
-                    parse_input_slots(missing_sid, 2),
-                    Err(DengjenError::InvalidConfiguration(_))
-                ),
-                "expected multi-speaker config without sid to fail for {missing_sid:?}"
-            );
-        }
+        let legacy_without_speaker = [
+            raw("tokens", None, None),
+            raw("lengths", None, None),
+            raw("scales", None, None),
+        ];
+        assert!(matches!(
+            parse_input_slots(&legacy_without_speaker, 2),
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
     }
 
     #[test]
@@ -1013,6 +1101,15 @@ mod tests {
             let (shape, data) = view.try_extract_tensor::<i64>().unwrap();
             (shape.to_vec(), data.to_vec())
         };
+        assert_eq!(extract_prosody(&values[3]), (vec![1], vec![0]), "sid");
+        assert_eq!(extract_prosody(&values[4]), (vec![1], vec![2]), "lid");
+        assert_eq!(extract_prosody(&values[7]), (vec![1, 1], vec![0]), "mask");
+        let SessionInputValue::Owned(embedding) = &values[6] else {
+            panic!("expected an owned speaker embedding");
+        };
+        let (embedding_shape, embedding_data) = embedding.try_extract_tensor::<f32>().unwrap();
+        assert_eq!(embedding_shape.to_vec(), vec![1, 256]);
+        assert_eq!(embedding_data.to_vec(), vec![0.0; 256]);
         let (shape, matched_data) = extract_prosody(&values[5]);
         assert_eq!(shape, vec![1, 3, 3]);
         assert_eq!(matched_data, vec![0, 0, 0, -1, 1, 2, 0, 0, 0]);

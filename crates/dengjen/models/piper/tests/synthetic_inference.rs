@@ -113,6 +113,63 @@ fn stream_synthesis_raises_small_padding_and_chunk_size_to_the_decoder_context()
     }
 }
 
+/// Loads an OpenJTalk streaming voice whose encoder reads `prosody_features`.
+fn load_synthetic_prosody_streaming_model(
+    dir_name: &str,
+) -> Arc<dyn dengjen_tts_core::DengjenModel + Send + Sync> {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = std::env::temp_dir().join(format!("{dir_name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (fixture, name) in [
+        ("synthetic_piper_prosody_encoder.onnx", "encoder.onnx"),
+        ("synthetic_piper_upsampling_decoder.onnx", "decoder.onnx"),
+    ] {
+        std::fs::copy(fixtures.join(fixture), dir.join(name)).unwrap();
+    }
+    let config_path = dir.join("model.onnx.json");
+    let config_json = r#"{
+        "language": {"code": "ja_JP"},
+        "audio": {"sample_rate": 22050, "quality": null},
+        "num_speakers": 1,
+        "speaker_id_map": {},
+        "streaming": true,
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "openjtalk",
+        "phoneme_id_map": {"_": [0], "^": [1], "$": [2], "k": [32], "o": [14]}
+    }"#;
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic prosody streaming Piper model");
+    std::fs::remove_dir_all(&dir).ok();
+    model
+}
+
+#[test]
+fn streamed_audio_matches_one_shot_audio_for_a_voice_with_prosody_features() {
+    let model = load_synthetic_prosody_streaming_model("dengjen_piper_prosody_streaming_test");
+    let phonemes = "^ko$\t0,0,0;-1,1,2;0,2,2;0,0,0".to_string();
+
+    let one_shot = model
+        .speak_one_sentence(phonemes.clone())
+        .expect("one-shot synthesis with prosody should succeed")
+        .samples
+        .into_vec();
+    let chunks: Vec<Vec<f32>> = model
+        .stream_synthesis(phonemes, 20, 3, dengjen_tts_core::CancellationToken::new())
+        .expect("stream_synthesis should start")
+        .map(|chunk| chunk.expect("chunk should decode").into_vec())
+        .collect();
+
+    // Frame `i` of the fixture holds `i` plus the sum of the prosody rows in `phonemes`.
+    let expected: Vec<f32> = (0..200)
+        .flat_map(|frame| std::iter::repeat_n((frame + 6) as f32, 256))
+        .collect();
+    assert!(chunks.len() > 1, "the sentence must be streamed in chunks");
+    assert!(one_shot == expected, "one-shot audio ignores the prosody");
+    assert!(chunks.concat() == expected, "streamed audio differs");
+}
+
 #[traced_test]
 #[test]
 fn speak_one_sentence_synthesizes_against_the_synthetic_fixture() {

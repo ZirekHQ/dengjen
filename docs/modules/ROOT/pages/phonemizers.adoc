@@ -105,3 +105,15 @@ consonant + `ʲ`, labialized `kw`/`gw` to `kᵝ`/`ɡᵝ`), because the tokenizer
 silently, and pitch accent is not encoded in the phonemes, matching misaki. For Piper `openjtalk`
 voices, legacy 53-symbol (`v1.0`) vocabularies fall back automatically from extended `N` variants,
 compound question markers, and uppercase devoiced vowels to plain `N`, `?`, and lowercase vowels.
+A vocabulary without `?` reads `?` and compound question markers as `$`.
+
+Piper `openjtalk` voices also behave as follows:
+
+* Numbers with signs, decimals and currency symbols are rewritten into Japanese reading order, for
+  example `¥-100` to `マイナス100円`. A currency amount followed by a Latin magnitude, such as
+  `$5M`, is left unchanged.
+* Phonemization fails when `phoneme_id_map` lacks a phoneme the text needs. The accent markers
+  `[`, `]` and `#` are optional.
+
+Loading any Piper voice fails when its model takes a language ID, `language_id_map` has several
+entries, and the config selects none of them. Set `piper_plus.language_id`.

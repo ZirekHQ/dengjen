@@ -63,6 +63,7 @@ pub(crate) fn format_sentence_output(
 
 #[cfg(any(test, feature = "japanese"))]
 pub(crate) mod kurihara {
+    use dengjen_tts_core::{DengjenError, DengjenResult};
     use std::collections::HashMap;
 
     const BILABIAL: &[&str] = &["m", "my", "b", "by", "p", "py"];
@@ -228,25 +229,72 @@ pub(crate) mod kurihara {
             '$' | '\u{FF04}' => Some("ドル"),
             '\u{20AC}' => Some("ユーロ"),
             '\u{00A3}' | '\u{FFE1}' => Some("ポンド"),
+            '\u{20A9}' | '\u{FFE6}' => Some("ウォン"),
             _ => None,
         }
     }
 
+    fn is_digit_at(chars: &[char], at: usize) -> bool {
+        chars.get(at).copied().is_some_and(is_ja_digit)
+    }
+
+    fn is_decimal_point(c: char) -> bool {
+        matches!(c, '.' | '\u{FF0E}')
+    }
+
+    fn is_thousands_separator(chars: &[char], at: usize) -> bool {
+        matches!(chars.get(at), Some(',' | '\u{FF0C}'))
+            && (1..=3).all(|offset| is_digit_at(chars, at + offset))
+            && !is_digit_at(chars, at + 4)
+    }
+
+    fn continues_number(chars: &[char], at: usize) -> bool {
+        let Some(&c) = chars.get(at) else {
+            return false;
+        };
+        is_ja_digit(c)
+            || is_ja_magnitude(c)
+            || is_thousands_separator(chars, at)
+            || (is_decimal_point(c) && is_digit_at(chars, at + 1))
+    }
+
     fn consume_number_span(chars: &[char], start: usize) -> Option<usize> {
-        if !chars.get(start).copied().is_some_and(is_ja_digit) {
-            return None;
-        }
-        let mut end = start + 1;
-        while let Some(&c) = chars.get(end) {
-            let is_inner_sep = matches!(c, ',' | '\u{FF0C}' | '.' | '\u{FF0E}')
-                && chars.get(end + 1).copied().is_some_and(is_ja_digit);
-            if is_ja_digit(c) || is_ja_magnitude(c) || is_inner_sep {
-                end += 1;
-            } else {
-                break;
-            }
-        }
-        Some(end)
+        is_digit_at(chars, start).then(|| {
+            (start + 1..chars.len())
+                .find(|&at| !continues_number(chars, at))
+                .unwrap_or(chars.len())
+        })
+    }
+
+    fn is_reference_label(c: char) -> bool {
+        matches!(
+            c,
+            '図' | '表' | '問' | '式' | '注' | '項' | '条' | '章' | '節'
+        )
+    }
+
+    fn is_bare_decimal_point(chars: &[char], at: usize) -> bool {
+        let joins_previous = at
+            .checked_sub(1)
+            .and_then(|i| chars.get(i))
+            .is_some_and(|&p| {
+                is_word_char_before_sign(p) || is_decimal_point(p) || is_reference_label(p)
+            });
+        chars.get(at).copied().is_some_and(is_decimal_point)
+            && is_digit_at(chars, at + 1)
+            && !joins_previous
+    }
+
+    fn fill_leading_zeros(text: &str) -> Vec<char> {
+        let chars: Vec<char> = text.chars().collect();
+        chars
+            .iter()
+            .enumerate()
+            .flat_map(|(at, &c)| {
+                let zero = is_bare_decimal_point(&chars, at).then_some('0');
+                zero.into_iter().chain([c])
+            })
+            .collect()
     }
 
     fn is_word_char_before_sign(c: char) -> bool {
@@ -305,6 +353,53 @@ pub(crate) mod kurihara {
         end
     }
 
+    fn skip_spaces(chars: &[char], from: usize) -> usize {
+        let spaces = chars
+            .iter()
+            .skip(from)
+            .take_while(|&&c| c == ' ' || c == '\u{3000}')
+            .count();
+        from + spaces
+    }
+
+    fn is_range_separator(c: char) -> bool {
+        matches!(
+            c,
+            '-' | '~' | '\u{FF0D}' | '\u{2013}' | '\u{301C}' | '\u{FF5E}'
+        )
+    }
+
+    fn consume_amount_span(chars: &[char], start: usize) -> Option<usize> {
+        let end = consume_number_span(chars, start)?;
+        let upper = chars
+            .get(end)
+            .filter(|&&c| is_range_separator(c))
+            .and_then(|_| consume_number_span(chars, end + 1));
+        Some(upper.unwrap_or(end))
+    }
+
+    fn has_latin_magnitude(chars: &[char], end: usize) -> bool {
+        let start = skip_spaces(chars, end);
+        let word: String = chars
+            .iter()
+            .skip(start)
+            .take_while(|c| c.is_ascii_alphabetic())
+            .map(char::to_ascii_lowercase)
+            .collect();
+        match word.as_str() {
+            // A spaced or katakana-prefixing letter starts a word (`Tシャツ`).
+            "k" | "m" | "b" | "t" => {
+                start == end && !chars.get(end + 1).copied().is_some_and(is_katakana)
+            }
+            "bn" | "mn" | "thousand" | "million" | "billion" | "trillion" => true,
+            _ => false,
+        }
+    }
+
+    fn consume_currency_amount(chars: &[char], start: usize) -> Option<usize> {
+        consume_amount_span(chars, start).filter(|&end| !has_latin_magnitude(chars, end))
+    }
+
     fn try_rewrite_signed_currency(
         out: &mut String,
         chars: &[char],
@@ -312,8 +407,9 @@ pub(crate) mod kurihara {
     ) -> Option<usize> {
         let sign = sign_word(*chars.get(cursor)?)?;
         let unit = chars.get(cursor + 1).copied().and_then(currency_unit)?;
-        let end = consume_number_span(chars, cursor + 2)?;
-        Some(emit_amount(out, chars, Some(sign), cursor + 2, end, unit))
+        let start = skip_spaces(chars, cursor + 2);
+        let end = consume_currency_amount(chars, start)?;
+        Some(emit_amount(out, chars, Some(sign), start, end, unit))
     }
 
     fn try_rewrite_prefix_currency(
@@ -322,41 +418,121 @@ pub(crate) mod kurihara {
         cursor: usize,
     ) -> Option<usize> {
         let unit = currency_unit(*chars.get(cursor)?)?;
-        if let (Some(sign), Some(end)) = (
-            chars.get(cursor + 1).copied().and_then(sign_word),
-            consume_number_span(chars, cursor + 2),
-        ) {
-            return Some(emit_amount(out, chars, Some(sign), cursor + 2, end, unit));
-        }
-        let end = consume_number_span(chars, cursor + 1)?;
-        Some(emit_amount(out, chars, None, cursor + 1, end, unit))
+        let after = skip_spaces(chars, cursor + 1);
+        let sign = chars.get(after).copied().and_then(sign_word);
+        let start = after + usize::from(sign.is_some());
+        let end = consume_currency_amount(chars, start)?;
+        Some(emit_amount(out, chars, sign, start, end, unit))
     }
 
-    /// Normalizes signed numeric literals (`-12.5`, `+3.5`) and prefix currency symbols (`¥100`,
-    /// `$25`, `€50`, `£20`) into spoken Japanese forms before `jpreprocess` tokenization, while
-    /// leaving leading-zero digit sequences (`012`) and decimals (`12.5`) intact for OpenJTalk's
-    /// native digit rules.
+    fn trailing_currency_unit(chars: &[char], cursor: usize) -> Option<&'static str> {
+        let prev = *chars.get(cursor.checked_sub(1)?)?;
+        (is_ja_digit(prev) || is_ja_magnitude(prev)).then_some(())?;
+        currency_unit(*chars.get(cursor)?)
+    }
+
+    fn follows_numbered_parenthesis(chars: &[char], cursor: usize) -> bool {
+        let before = chars.get(..cursor).unwrap_or_default();
+        matches!(before, [.., digit, ')' | '）'] if is_ja_digit(*digit))
+    }
+
+    fn is_unit_suffix(c: char) -> bool {
+        is_katakana(c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+    }
+
+    /// Whether the number after the hyphen repeats the unit of the number before it
+    /// (`10代-20代`, `10時半-11時`).
+    fn repeats_unit(chars: &[char], cursor: usize) -> bool {
+        let Some(&after) = consume_number_span(chars, cursor + 1)
+            .and_then(|end| chars.get(end))
+            .filter(|c| c.is_alphabetic())
+        else {
+            return false;
+        };
+        let before = chars.get(..cursor).unwrap_or_default();
+        before
+            .iter()
+            .rposition(|&c| is_ja_digit(c) || is_kanji_numeral(c))
+            .and_then(|at| before.get(at + 1..)?.split_first())
+            .is_some_and(|(&unit, suffix)| {
+                unit == after && suffix.iter().copied().all(is_unit_suffix)
+            })
+    }
+
+    fn is_katakana(c: char) -> bool {
+        matches!(c, '\u{30A1}'..='\u{30FA}' | '\u{30FC}' | '\u{FF66}'..='\u{FF9F}')
+    }
+
+    fn follows_bare_name(chars: &[char], cursor: usize) -> bool {
+        let before = chars.get(..cursor).unwrap_or_default();
+        let mut rest = before.iter().rev().skip_while(|&&c| is_katakana(c));
+        before.last().copied().is_some_and(is_katakana)
+            && !rest
+                .next()
+                .is_some_and(|&c| is_ja_digit(c) || is_kanji_numeral(c))
+    }
+
+    fn is_quantified(chars: &[char], end: usize) -> bool {
+        chars.get(end).copied().is_some_and(is_unit_symbol)
+            || COUNTER_UNITS
+                .iter()
+                .any(|&unit| unit != "号" && starts_with_unit(chars, end, unit))
+    }
+
+    fn is_name_number(chars: &[char], start: usize) -> bool {
+        consume_number_span(chars, start).is_some_and(|end| {
+            let digits = chars.get(start..end).unwrap_or_default();
+            !digits.iter().copied().any(is_decimal_point) && !is_quantified(chars, end)
+        })
+    }
+
+    /// A hyphen joining a katakana name to its number (`コロナ-19`).
+    fn is_name_hyphen(chars: &[char], cursor: usize) -> bool {
+        matches!(chars.get(cursor), Some('-' | '\u{FF0D}'))
+            && follows_bare_name(chars, cursor)
+            && is_name_number(chars, cursor + 1)
+    }
+
+    fn opens_sign(chars: &[char], cursor: usize) -> bool {
+        !follows_value_or_code(chars, cursor)
+            && !follows_numbered_parenthesis(chars, cursor)
+            && !repeats_unit(chars, cursor)
+            && !is_name_hyphen(chars, cursor)
+    }
+
+    fn rewrite_at(out: &mut String, chars: &[char], cursor: usize, ch: char) -> usize {
+        // A suffix symbol must not also prefix the next number (`5€ 10`).
+        if let Some(unit) = trailing_currency_unit(chars, cursor) {
+            out.push_str(unit);
+            return cursor + 1;
+        }
+        let can_open = opens_sign(chars, cursor);
+        if let Some(next) = can_open
+            .then(|| try_rewrite_signed_currency(out, chars, cursor))
+            .flatten()
+            .or_else(|| try_rewrite_prefix_currency(out, chars, cursor))
+        {
+            return next;
+        }
+        let sign =
+            sign_word(ch).filter(|_| can_open && consume_number_span(chars, cursor + 1).is_some());
+        match sign {
+            Some(word) => out.push_str(word),
+            None => out.push(ch),
+        }
+        cursor + 1
+    }
+
+    /// Normalizes signed numeric literals (`-12.5`, `+3.5`), decimals without an integer part
+    /// (`.5`) and currency symbols (`¥100`, `$25`, `5€`, `₩100`) into spoken Japanese forms before
+    /// `jpreprocess` tokenization, while leaving leading-zero digit sequences (`012`) intact for
+    /// OpenJTalk's native digit rules.
     pub(crate) fn normalize_numbers_and_currency(text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
+        let chars = fill_leading_zeros(text);
         let mut out = String::with_capacity(text.len() + 16);
         let mut cursor = 0usize;
         while let Some(&ch) = chars.get(cursor) {
-            let can_open = !follows_value_or_code(&chars, cursor);
-            if let Some(next) = can_open
-                .then(|| try_rewrite_signed_currency(&mut out, &chars, cursor))
-                .flatten()
-                .or_else(|| try_rewrite_prefix_currency(&mut out, &chars, cursor))
-            {
-                cursor = next;
-            } else if let Some(sign) = sign_word(ch)
-                .filter(|_| can_open && consume_number_span(&chars, cursor + 1).is_some())
-            {
-                out.push_str(sign);
-                cursor += 1;
-            } else {
-                out.push(ch);
-                cursor += 1;
-            }
+            cursor = rewrite_at(&mut out, &chars, cursor, ch);
         }
         out
     }
@@ -384,7 +560,10 @@ pub(crate) mod kurihara {
             if matches!(ch, '。' | '！' | '？' | '!' | '?') {
                 let mut end = idx + ch.len_utf8();
                 while let Some(&(next_idx, next_ch)) = iter.peek() {
-                    if matches!(next_ch, '。' | '！' | '？' | '!' | '?' | '.' | '~' | '～') {
+                    if matches!(
+                        next_ch,
+                        '。' | '！' | '？' | '!' | '?' | '.' | '~' | '～' | '〜'
+                    ) {
                         end = next_idx + next_ch.len_utf8();
                         iter.next();
                     } else {
@@ -414,7 +593,7 @@ pub(crate) mod kurihara {
             '\u{FF1F}' => '?',
             '\u{FF01}' => '!',
             '\u{3002}' => '.',
-            '\u{FF5E}' => '~',
+            '\u{FF5E}' | '\u{301C}' => '~',
             other => other,
         }
     }
@@ -604,23 +783,54 @@ pub(crate) mod kurihara {
         crate::config::resolve_openjtalk_symbol(phoneme_id_map, ch).map(|(resolved, _)| resolved)
     }
 
+    /// Accent markers a voice may omit from its `phoneme_id_map`.
+    const OPTIONAL_MARKS: [char; 3] = ['[', ']', '#'];
+
+    fn unmapped_phoneme(ch: char) -> DengjenError {
+        DengjenError::PhonemizationError(format!(
+            "Voice `phoneme_id_map` has no entry for phoneme `{ch}` (U+{:04X})",
+            u32::from(ch)
+        ))
+    }
+
+    /// Returns `Ok(None)` when the labels hold no spoken phoneme, and an error when the voice
+    /// cannot encode a phoneme that is not an optional accent marker.
     pub(crate) fn labels_to_sentence_for_vocab(
         label_strings: &[String],
         text: &str,
         phoneme_id_map: &HashMap<String, Vec<i64>>,
-    ) -> Option<(String, Vec<[i64; 3]>)> {
-        let (chars, prosody) = labels_to_tokens_with_prosody(label_strings, text)?;
+    ) -> DengjenResult<Option<(String, Vec<[i64; 3]>)>> {
+        let Some((chars, prosody)) = labels_to_tokens_with_prosody(label_strings, text) else {
+            return Ok(None);
+        };
         let mut sentence = String::with_capacity(chars.len() * 3);
         let mut kept_prosody = Vec::with_capacity(prosody.len());
 
         for (ch, feat) in chars.into_iter().zip(prosody) {
-            if let Some(resolved) = resolve_char_for_vocab(ch, phoneme_id_map) {
-                sentence.push(resolved);
-                kept_prosody.push(feat);
+            match resolve_char_for_vocab(ch, phoneme_id_map) {
+                Some(resolved) => {
+                    sentence.push(resolved);
+                    kept_prosody.push(feat);
+                }
+                None if OPTIONAL_MARKS.contains(&ch) => {}
+                None => return Err(unmapped_phoneme(ch)),
             }
         }
 
-        (!sentence.is_empty()).then_some((sentence, kept_prosody))
+        Ok((!sentence.is_empty()).then_some((sentence, kept_prosody)))
+    }
+
+    /// Rejects text that holds words but produced no sentence, which would synthesize silence.
+    pub(crate) fn require_spoken_sentence(
+        text: &str,
+        sentences: Vec<String>,
+    ) -> DengjenResult<Vec<String>> {
+        if sentences.is_empty() && text.chars().any(char::is_alphanumeric) {
+            return Err(DengjenError::PhonemizationError(
+                "OpenJTalk produced no phonemes for the input text".to_string(),
+            ));
+        }
+        Ok(sentences)
     }
 }
 
@@ -628,8 +838,8 @@ pub(crate) mod kurihara {
 mod enabled {
     use super::format_sentence_output;
     use super::kurihara::{
-        labels_to_sentence_for_vocab, normalize_numbers_and_currency, split_sentences,
-        strip_control_chars,
+        labels_to_sentence_for_vocab, normalize_numbers_and_currency, require_spoken_sentence,
+        split_sentences, strip_control_chars,
     };
     use crate::config::{ModelConfig, PhonemeType};
     use dengjen_tts_core::japanese::{
@@ -686,20 +896,29 @@ mod enabled {
             let cleaned = strip_control_chars(text);
             let mut sentences = Vec::new();
             for part in split_sentences(&cleaned) {
-                let normalized = normalize_numbers_and_currency(part);
-                let maybe_sentence = catch_phonemization(|| {
-                    let labels = tokenizer.extract_fullcontext(&normalized)?;
-                    Ok(labels_to_sentence_for_vocab(&labels, part, phoneme_id_map))
-                })?;
-                if let Some((sentence, prosody)) = maybe_sentence {
-                    sentences.push(format_sentence_output(
-                        sentence,
-                        &prosody,
-                        self.records_prosody,
-                    ));
-                }
+                sentences.extend(self.phonemize_sentence(tokenizer, part, phoneme_id_map)?);
             }
-            Ok(sentences.into())
+            Ok(require_spoken_sentence(&cleaned, sentences)?.into())
+        }
+
+        fn phonemize_sentence(
+            &self,
+            tokenizer: &JapaneseTokenizer,
+            part: &str,
+            phoneme_id_map: &HashMap<String, Vec<i64>>,
+        ) -> DengjenResult<Option<String>> {
+            let normalized = normalize_numbers_and_currency(part);
+            let spoken = catch_phonemization(|| {
+                let labels = tokenizer.extract_fullcontext(&normalized)?;
+                labels_to_sentence_for_vocab(&labels, part, phoneme_id_map)
+            })?;
+            if spoken.is_none() && part.chars().any(char::is_alphanumeric) {
+                let chars = part.chars().count();
+                tracing::warn!(chars, "skipping a sentence that produced no phonemes");
+            }
+            Ok(spoken.map(|(sentence, prosody)| {
+                format_sentence_output(sentence, &prosody, self.records_prosody)
+            }))
         }
     }
 }
@@ -890,7 +1109,9 @@ mod tests {
 
         let vocab_v111 = v1_11_vocab();
         let (sentence_v111, prosody_v111) =
-            labels_to_sentence_for_vocab(&labels, "テスト？！", &vocab_v111).unwrap();
+            labels_to_sentence_for_vocab(&labels, "テスト？！", &vocab_v111)
+                .unwrap()
+                .unwrap();
         let ids_v111 = crate::config::encode_openjtalk(&vocab_v111, &sentence_v111, 1, 2);
         assert_eq!(ids_v111.len(), prosody_v111.len());
         assert!(sentence_v111.starts_with('^'));
@@ -907,7 +1128,9 @@ mod tests {
         // On legacy 53-symbol css10_ja: N_ng -> N, U -> u, ?! -> ?
         let vocab_v10 = css10_ja_v1_0_vocab();
         let (sentence_v10, prosody_v10) =
-            labels_to_sentence_for_vocab(&labels, "テスト？！", &vocab_v10).unwrap();
+            labels_to_sentence_for_vocab(&labels, "テスト？！", &vocab_v10)
+                .unwrap()
+                .unwrap();
         let ids_v10 = crate::config::encode_openjtalk(&vocab_v10, &sentence_v10, 1, 2);
         assert_eq!(ids_v10.len(), prosody_v10.len());
         assert!(sentence_v10.ends_with('?'));
@@ -1064,6 +1287,188 @@ mod tests {
         assert_eq!(normalize_numbers_and_currency("ａ－１"), "ａ－１");
     }
 
+    #[track_caller]
+    fn assert_normalizes(cases: &[(&str, &str)]) {
+        for (input, expected) in cases {
+            assert_eq!(normalize_numbers_and_currency(input), *expected, "{input}");
+        }
+    }
+
+    #[track_caller]
+    fn assert_unchanged(inputs: &[&str]) {
+        for input in inputs {
+            assert_eq!(normalize_numbers_and_currency(input), *input, "{input}");
+        }
+    }
+
+    #[test]
+    fn numbers_without_an_integer_part_get_a_leading_zero() {
+        assert_normalizes(&[
+            (".5", "0.5"),
+            ("-.5", "マイナス0.5"),
+            (".5%", "0.5%"),
+            ("$.50", "0.50ドル"),
+            ("約．5", "約0．5"),
+        ]);
+        assert_unchanged(&["No.5", "...5", "192.168.0.1"]);
+    }
+
+    #[test]
+    fn spaced_suffix_and_ranged_currency_amounts_are_spoken_after_the_number() {
+        assert_normalizes(&[
+            ("¥ 100", "100円"),
+            ("¥　100", "100円"),
+            ("US$ 5", "US5ドル"),
+            ("₩100", "100ウォン"),
+            ("5€", "5ユーロ"),
+            ("¥100-200", "100-200円"),
+            ("¥100万〜200万", "100万〜200万円"),
+            ("$5～10", "5～10ドル"),
+            ("¥100-200円", "100-200円"),
+        ]);
+    }
+
+    #[test]
+    fn currency_amounts_with_latin_magnitudes_are_left_unchanged() {
+        assert_unchanged(&["$100K", "$1.5B", "$5 million", "-$100K", "$3bn"]);
+    }
+
+    #[test]
+    fn a_comma_joins_digits_only_as_a_thousands_group() {
+        assert_normalizes(&[
+            ("$25，3人分", "25ドル，3人分"),
+            ("$1,200", "1,200ドル"),
+            ("$1,200,000", "1,200,000ドル"),
+            ("$12,3456", "12ドル,3456"),
+        ]);
+    }
+
+    #[test]
+    fn hyphens_between_repeated_units_are_ranges() {
+        assert_unchanged(&[
+            "10代-20代",
+            "5年生-6年生",
+            "10時半-11時",
+            "1回目-3回目",
+            "3万円台-4万円台",
+            "10代-20代の方",
+        ]);
+        assert_normalizes(&[
+            ("3時は-5度", "3時はマイナス5度"),
+            ("2、-3、", "2、マイナス3、"),
+        ]);
+    }
+
+    #[test]
+    fn hyphens_in_names_and_phone_numbers_are_not_minus() {
+        assert_unchanged(&["コロナ-19", "アポロ-11号", "(03)-1234", "（03）-1234"]);
+        assert_normalizes(&[
+            ("は-5", "はマイナス5"),
+            ("気温-5", "気温マイナス5"),
+            ("インフレ-2%", "インフレマイナス2%"),
+            ("レート-0.5", "レートマイナス0.5"),
+            ("エアコン−5", "エアコンマイナス5"),
+            ("(参考)-5%", "(参考)マイナス5%"),
+        ]);
+    }
+
+    #[test]
+    fn a_minus_is_kept_when_words_separate_it_from_an_earlier_matching_unit() {
+        assert_normalizes(&[
+            ("5度から-3度", "5度からマイナス3度"),
+            ("5度、-3度", "5度、マイナス3度"),
+            ("5度、夜は-3度", "5度、夜はマイナス3度"),
+            ("10点、+5点", "10点、プラス5点"),
+        ]);
+    }
+
+    #[test]
+    fn a_minus_before_a_counted_or_priced_number_after_katakana_is_kept() {
+        assert_normalizes(&[
+            ("クーポン-500円", "クーポンマイナス500円"),
+            ("コスト-10万円", "コストマイナス10万円"),
+        ]);
+        assert_unchanged(&["アポロ-11の", "コロナ-19感染"]);
+    }
+
+    #[test]
+    fn a_letter_starting_a_japanese_word_is_not_a_magnitude() {
+        assert_normalizes(&[
+            ("¥500 Tシャツ", "500円 Tシャツ"),
+            ("¥800 Bランチ", "800円 Bランチ"),
+            ("¥500Mサイズ", "500円Mサイズ"),
+        ]);
+        assert_unchanged(&["$5Mの予算", "$5 billion"]);
+    }
+
+    #[test]
+    fn a_currency_symbol_after_a_number_does_not_prefix_the_next_number() {
+        assert_normalizes(&[("5€ 10個", "5ユーロ 10個"), ("1€ 2€", "1ユーロ 2ユーロ")]);
+    }
+
+    #[test]
+    fn a_dot_after_a_reference_label_is_not_a_decimal_point() {
+        assert_unchanged(&["図.1", "表.2", "問.3"]);
+        assert_normalizes(&[("打率.333", "打率0.333")]);
+    }
+
+    #[test]
+    fn wave_dash_questions_split_and_classify_like_the_fullwidth_tilde() {
+        assert_eq!(get_question_type("行くよね？〜"), "?~");
+        assert_eq!(get_question_type("行くよね〜？"), "?~");
+        assert_eq!(
+            split_sentences("行くよね？〜うん"),
+            vec!["行くよね？〜", "うん"]
+        );
+    }
+
+    #[test]
+    fn a_phoneme_missing_from_the_voice_map_is_an_error_naming_it() {
+        let labels = vec![
+            "xx^xx-sil+xx=xx/A:xx+xx+xx/B:xx".to_string(),
+            "xx^xx-k+xx=xx/A:-1+1+2/B:xx".to_string(),
+            "xx^xx-o+xx=xx/A:0+2+2/B:xx".to_string(),
+            "xx^xx-sil+xx=xx/A:xx+xx+xx/B:xx".to_string(),
+        ];
+        let mut vocab = v1_11_vocab();
+        vocab.remove("k");
+        let message = match labels_to_sentence_for_vocab(&labels, "こ", &vocab) {
+            Err(DengjenError::PhonemizationError(message)) => message,
+            other => panic!("expected PhonemizationError, got {other:?}"),
+        };
+        assert!(message.contains("`k`"), "{message}");
+    }
+
+    #[test]
+    fn accent_marks_missing_from_the_voice_map_are_dropped_with_their_prosody() {
+        let labels = vec![
+            "xx^xx-sil+xx=xx/A:xx+xx+xx/B:xx".to_string(),
+            "xx^xx-k+xx=xx/A:0+1+2/B:xx".to_string(),
+            "xx^xx-o+xx=xx/A:1+2+2/B:xx".to_string(),
+            "xx^xx-sil+xx=xx/A:xx+xx+xx/B:xx".to_string(),
+        ];
+        let mut vocab = v1_11_vocab();
+        for mark in ["[", "]", "#"] {
+            vocab.remove(mark);
+        }
+        let (sentence, prosody) = labels_to_sentence_for_vocab(&labels, "こ", &vocab)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sentence, "^ko$");
+        assert_eq!(prosody.len(), 4);
+    }
+
+    #[test]
+    fn text_with_words_that_yields_no_phonemes_is_an_error_but_punctuation_is_not() {
+        assert!(matches!(
+            require_spoken_sentence("こんにちは", Vec::new()),
+            Err(DengjenError::PhonemizationError(_))
+        ));
+        assert!(require_spoken_sentence("。！", Vec::new())
+            .unwrap()
+            .is_empty());
+    }
+
     #[cfg(feature = "japanese")]
     #[test]
     fn invalid_japanese_dictionary_paths_name_the_env_variable() {
@@ -1099,6 +1504,7 @@ mod tests {
         use std::path::Path;
 
         if std::env::var_os(JAPANESE_DICT_ENV).is_none() {
+            eprintln!("skipping: {JAPANESE_DICT_ENV} is not set");
             return;
         }
         let vocab = v1_11_vocab();

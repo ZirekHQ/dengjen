@@ -1,7 +1,8 @@
 use crate::config::ModelConfig;
 use crate::inference::{
-    create_inference_session, detect_input_slots, first_output, inference_error,
-    prepare_vits_session_inputs, reversed_mapping, session_init_error, VitsInputSlot,
+    create_inference_session, detect_input_slots, ensure_language_id_resolvable, first_output,
+    inference_error, prepare_vits_session_inputs, reversed_mapping, session_init_error,
+    VitsInputSlot,
 };
 use crate::phonemize::PhonemeEngines;
 use crate::synth_config::PiperSynthesisConfig;
@@ -55,6 +56,7 @@ impl VitsStreamingModel {
     ) -> DengjenResult<Self> {
         let encoder_model = create_inference_session(encoder_path).map_err(session_init_error)?;
         let encoder_input_slots = detect_input_slots(&encoder_model, config.num_speakers)?;
+        ensure_language_id_resolvable(&config, &encoder_input_slots)?;
         let records_prosody = encoder_input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         let decoder_model = create_inference_session(decoder_path).map_err(session_init_error)?;
         let speaker_map = reversed_mapping(&config.speaker_id_map);
