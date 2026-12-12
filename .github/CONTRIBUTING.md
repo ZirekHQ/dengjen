@@ -104,7 +104,7 @@ the ones whose fixture a job already downloads:
 | Variable | Test | In CI |
 | --- | --- | --- |
 | `DENGJEN_KOKORO_VOCAB` | `every_table_symbol_exists_in_the_kokoro_vocab` (Kokoro, `japanese` feature) | Set by `kokoro-real-voice-e2e` from the fixture's `config.json`. |
-| `DENGJEN_JA_DICT_DIR` | Japanese G2P tests in `synthetic_inference.rs` | Not set. Needs the jpreprocess `naist-jdic-jpreprocess.tar.gz` (see the phonemizers docs page), which no job downloads. |
+| `DENGJEN_JA_DICT_DIR` | Japanese G2P tests in `dengjen-tts-piper` (`japanese` feature) | Set by the `coverage` job's Piper `japanese` step, which downloads the sha256-pinned jpreprocess `naist-jdic-jpreprocess.tar.gz`. |
 | `DENGJEN_MELOTTS_TEST_VOICE_CONFIG` | `e2e_real_voice.rs` in `dengjen-tts-melotts` | Not set. No MeloTTS fixture archive exists. Point it at a downloaded voice's `config.json` locally. |
 
 The Python wheel tests (`crates/frontends/python/tests`) run on every PR in the `linux` job of

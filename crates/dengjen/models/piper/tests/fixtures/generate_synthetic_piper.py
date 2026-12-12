@@ -41,6 +41,36 @@ def build_batch_model(path):
         f.write(model.SerializeToString())
 
 
+def build_piper_plus_model(path):
+    """Eight-input Piper-Plus graph that outputs four samples of `sum(prosody_features) / 8`."""
+    int64, float32 = TensorProto.INT64, TensorProto.FLOAT
+    inputs = [
+        helper.make_tensor_value_info(name, elem_type, shape)
+        for name, elem_type, shape in [
+            ("input", int64, [1, None]),
+            ("input_lengths", int64, [1]),
+            ("scales", float32, [3]),
+            ("sid", int64, [1]),
+            ("lid", int64, [1]),
+            ("prosody_features", int64, [1, None, 3]),
+            ("speaker_embedding", float32, [1, 256]),
+            ("speaker_embedding_mask", int64, [1, 1]),
+        ]
+    ]
+    output = helper.make_tensor_value_info("output", float32, [1, 1, 4])
+    scale = numpy_helper.from_array(np.full((1, 1, 4), 0.125, dtype=np.float32), name="scale")
+    nodes = [
+        helper.make_node("ReduceSum", inputs=["prosody_features"], outputs=["total"]),
+        helper.make_node("Cast", inputs=["total"], outputs=["total_float"], to=float32),
+        helper.make_node("Mul", inputs=["total_float", "scale"], outputs=["output"]),
+    ]
+    graph = helper.make_graph(nodes, "synthetic_piper_plus", inputs, [output], initializer=[scale])
+    opsets = [helper.make_opsetid("", 17)]
+    model = helper.make_model(graph, opset_imports=opsets, ir_version=13)
+    with open(path, "wb") as f:
+        f.write(model.SerializeToString())
+
+
 def build_encoder_model(path):
     input_ids = helper.make_tensor_value_info("input", TensorProto.INT64, [1, None])
     input_lengths = helper.make_tensor_value_info("input_lengths", TensorProto.INT64, [1])
@@ -155,4 +185,5 @@ if __name__ == "__main__":
     build_batch_model(fixtures_dir / "synthetic_piper_batch.onnx")
     build_encoder_model(fixtures_dir / "synthetic_piper_encoder.onnx")
     build_decoder_model(fixtures_dir / "synthetic_piper_decoder.onnx")
-    print("Wrote synthetic_piper_batch.onnx, synthetic_piper_encoder.onnx, synthetic_piper_decoder.onnx")
+    build_piper_plus_model(fixtures_dir / "synthetic_piper_plus.onnx")
+    print("Wrote the synthetic_piper_{batch,encoder,decoder,plus}.onnx fixtures")

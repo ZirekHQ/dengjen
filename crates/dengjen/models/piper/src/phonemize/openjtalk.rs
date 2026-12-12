@@ -421,7 +421,9 @@ pub(crate) mod kurihara {
 
     /// Detects the Piper-Plus end-of-sentence marker from the sentence's trailing punctuation.
     pub(crate) fn get_question_type(text: &str) -> &'static str {
-        let mut rev = text.trim().chars().rev().map(ascii_question_punct);
+        let mut marks: Vec<char> = text.trim().chars().map(ascii_question_punct).collect();
+        marks.dedup();
+        let mut rev = marks.into_iter().rev();
         match (rev.next(), rev.next()) {
             (Some('!'), Some('?')) | (Some('?'), Some('!')) => "?!",
             (Some('.'), Some('?')) | (Some('?'), Some('.')) => "?.",
@@ -795,6 +797,15 @@ mod tests {
         assert_eq!(get_question_type("行くよね～？"), "?~");
         assert_eq!(get_question_type("行くよね？～"), "?~");
         assert_eq!(get_question_type("行くよね？~"), "?~");
+    }
+
+    #[test]
+    fn question_type_ignores_repeated_trailing_marks() {
+        assert_eq!(get_question_type("本当？！！"), "?!");
+        assert_eq!(get_question_type("本当！！？？"), "?!");
+        assert_eq!(get_question_type("そう？。。"), "?.");
+        assert_eq!(get_question_type("行くよね？～～"), "?~");
+        assert_eq!(get_question_type("すごい！！"), "$");
     }
 
     #[test]

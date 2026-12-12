@@ -194,34 +194,47 @@ fn validate_prosody_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlo
 }
 
 fn validate_speaker_embedding_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
-    if input
-        .elem_type
-        .is_some_and(|ty| ty != TensorElementType::Float32)
-    {
+    let (Some(TensorElementType::Float32), Some(dims)) = (input.elem_type, input.shape) else {
         return Err(DengjenError::InvalidConfiguration(format!(
-            "`{}` input must have element type float32",
+            "`{}` input must be a float32 tensor",
             input.name
         )));
-    }
-    if let Some(dims) = input.shape {
-        let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
-        if dims.len() != 2 || !batch_ok {
-            return Err(DengjenError::InvalidConfiguration(format!(
-                "`{}` input must have rank-2 shape [1, D], found {dims:?}",
-                input.name
-            )));
-        }
+    };
+    let batch_ok = dims.first().copied().is_some_and(|b| b <= 0 || b == 1);
+    if dims.len() != 2 || !batch_ok {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "`{}` input must have rank-2 shape [1, D], found {dims:?}",
+            input.name
+        )));
     }
     Ok(VitsInputSlot::SpeakerEmbedding(
         parse_speaker_embedding_dim(input.shape)?,
     ))
 }
 
+fn require_core_signature(
+    idx: usize,
+    input: RawGraphInput<'_>,
+    slot: VitsInputSlot,
+    signature: &str,
+) -> DengjenResult<VitsInputSlot> {
+    slot_matches_legacy_type(idx, input)
+        .then_some(slot)
+        .ok_or_else(|| {
+            DengjenError::InvalidConfiguration(format!(
+                "`{}` input must be a tensor of type {signature}",
+                input.name
+            ))
+        })
+}
+
 fn map_named_slot(input: RawGraphInput<'_>) -> DengjenResult<VitsInputSlot> {
     match input.name {
-        "input" => Ok(VitsInputSlot::PhonemeIds),
-        "input_lengths" => Ok(VitsInputSlot::InputLengths),
-        "scales" => Ok(VitsInputSlot::Scales),
+        "input" => require_core_signature(0, input, VitsInputSlot::PhonemeIds, "int64[B, T]"),
+        "input_lengths" => {
+            require_core_signature(1, input, VitsInputSlot::InputLengths, "int64[B]")
+        }
+        "scales" => require_core_signature(2, input, VitsInputSlot::Scales, "float32[3]"),
         "sid" => Ok(VitsInputSlot::SpeakerId),
         "lid" => Ok(VitsInputSlot::LanguageId),
         "prosody_features" => validate_prosody_slot(input),
@@ -729,6 +742,53 @@ mod tests {
             name,
             elem_type,
             shape,
+        }
+    }
+
+    fn core_inputs() -> [RawGraphInput<'static>; 3] {
+        use TensorElementType::{Float32, Int64};
+        [
+            raw("input", Some(Int64), Some(&[1, -1])),
+            raw("input_lengths", Some(Int64), Some(&[1])),
+            raw("scales", Some(Float32), Some(&[3])),
+        ]
+    }
+
+    #[track_caller]
+    fn assert_rejected_naming(inputs: &[RawGraphInput<'_>], name: &str) {
+        let message = match parse_input_slots(inputs, 1) {
+            Err(DengjenError::InvalidConfiguration(message)) => message,
+            other => panic!("expected InvalidConfiguration for `{name}`, got {other:?}"),
+        };
+        assert!(message.contains(name), "{message}");
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_non_tensor_speaker_embeddings() {
+        for name in ["speaker_embedding", "speaker_embeddings"] {
+            let mut inputs = core_inputs().to_vec();
+            inputs.push(raw(name, None, None));
+            assert_rejected_naming(&inputs, name);
+        }
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_mistyped_named_core_inputs() {
+        use TensorElementType::{Float32, Int64};
+
+        let wrong = [
+            (0, raw("input", Some(Float32), Some(&[1, -1]))),
+            (0, raw("input", Some(Int64), Some(&[1]))),
+            (0, raw("input", None, None)),
+            (1, raw("input_lengths", Some(Int64), Some(&[1, 1]))),
+            (1, raw("input_lengths", Some(Float32), Some(&[1]))),
+            (2, raw("scales", Some(Int64), Some(&[3]))),
+            (2, raw("scales", Some(Float32), Some(&[4]))),
+        ];
+        for (index, input) in wrong {
+            let mut inputs = core_inputs();
+            inputs[index] = input;
+            assert_rejected_naming(&inputs, input.name);
         }
     }
 
