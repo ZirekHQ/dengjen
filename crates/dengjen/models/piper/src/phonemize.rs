@@ -13,8 +13,8 @@ mod pinyin;
 mod tashkeel;
 
 use hebrew::Hebrew;
-pub(crate) use openjtalk::split_inline_prosody;
 use openjtalk::Openjtalk;
+pub(crate) use openjtalk::{split_inline_prosody, strip_inline_prosody};
 use pinyin::Pinyin;
 #[cfg(feature = "espeak")]
 use tashkeel::Tashkeel;

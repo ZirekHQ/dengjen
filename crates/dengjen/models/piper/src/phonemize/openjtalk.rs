@@ -12,6 +12,13 @@ fn parse_prosody_row(item: &str) -> DengjenResult<[i64; 3]> {
     })
 }
 
+/// Returns the visible phonemes without reading any inline prosody trailer.
+pub(crate) fn strip_inline_prosody(phonemes: &str) -> &str {
+    phonemes
+        .split_once('\t')
+        .map_or(phonemes, |(clean, _)| clean)
+}
+
 /// Splits an OpenJTalk phoneme string into its visible phoneme prefix and optional inline
 /// `[a1, a2, a3]` Kurihara prosody trailer (`"{phonemes}\t{a1},{a2},{a3};..."`).
 ///
@@ -328,6 +335,7 @@ pub(crate) mod kurihara {
         is_word_char_before_sign(prev)
             || is_kanji_numeral(prev)
             || is_unit_symbol(prev)
+            || trailing_currency_unit(chars, cursor - 1).is_some()
             || follows_counted_unit(chars, cursor)
     }
 
@@ -1404,6 +1412,15 @@ mod tests {
     #[test]
     fn a_currency_symbol_after_a_number_does_not_prefix_the_next_number() {
         assert_normalizes(&[("5€ 10個", "5ユーロ 10個"), ("1€ 2€", "1ユーロ 2ユーロ")]);
+    }
+
+    #[test]
+    fn a_hyphen_after_a_suffix_currency_symbol_is_not_a_minus_sign() {
+        assert_normalizes(&[
+            ("5€-10€", "5ユーロ-10ユーロ"),
+            ("5$-10$", "5ドル-10ドル"),
+            ("1£-2£", "1ポンド-2ポンド"),
+        ]);
     }
 
     #[test]

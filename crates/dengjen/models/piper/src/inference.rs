@@ -340,6 +340,13 @@ fn ensure_speaker_slot_for_multi_speaker(
     Ok(())
 }
 
+fn require_positional_speaker(raw_inputs: &[RawGraphInput<'_>]) -> DengjenResult<()> {
+    if let Some(&input) = raw_inputs.get(3).filter(|i| i.elem_type.is_some()) {
+        require_core_signature(3, input, VitsInputSlot::SpeakerId, "int64[B]")?;
+    }
+    Ok(())
+}
+
 fn parse_legacy_positional_slots(
     raw_inputs: &[RawGraphInput<'_>],
     num_speakers: u32,
@@ -352,7 +359,10 @@ fn parse_legacy_positional_slots(
     }
     match raw_inputs.len() {
         3 if num_speakers <= 1 => Ok(default_positional_slots(false)),
-        4 if num_speakers > 1 => Ok(default_positional_slots(true)),
+        4 if num_speakers > 1 => {
+            require_positional_speaker(raw_inputs)?;
+            Ok(default_positional_slots(true))
+        }
         3 => Err(DengjenError::InvalidConfiguration(format!(
             "Multi-speaker voice config (`num_speakers = {num_speakers}`) requires a 4-input VITS ONNX graph with a speaker input"
         ))),
@@ -884,11 +894,34 @@ mod tests {
             assert_rejected_naming(&with_input(input), input.name);
         }
         let oversized = raw("speaker_embedding", Some(Float32), Some(&too_wide[..]));
-        let message = parse_input_slots(&[core_inputs().as_slice(), &[oversized]].concat(), 1);
-        assert!(matches!(
-            message,
-            Err(DengjenError::InvalidConfiguration(_))
-        ));
+        assert_rejected_naming(
+            &[core_inputs().as_slice(), &[oversized]].concat(),
+            oversized.name,
+        );
+    }
+
+    #[test]
+    fn parse_input_slots_rejects_mistyped_positional_speaker_input() {
+        use TensorElementType::{Bool, Int64};
+
+        let wrong = [
+            raw("speaker", Some(Bool), Some(&[1])),
+            raw("sid", Some(Int64), Some(&[1, 1])),
+            raw("sid", Some(Int64), Some(&[2])),
+        ];
+        for speaker in wrong {
+            let inputs = [
+                raw("tokens", None, None),
+                raw("lengths", None, None),
+                raw("scales", None, None),
+                speaker,
+            ];
+            let message = match parse_input_slots(&inputs, 2) {
+                Err(DengjenError::InvalidConfiguration(message)) => message,
+                other => panic!("expected InvalidConfiguration, got {other:?}"),
+            };
+            assert!(message.contains(speaker.name), "{message}");
+        }
     }
 
     #[test]

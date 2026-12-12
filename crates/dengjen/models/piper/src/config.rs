@@ -299,7 +299,7 @@ pub(crate) fn encode_openjtalk(
     bos_id: i64,
     eos_id: i64,
 ) -> Vec<i64> {
-    let (phonemes, _) = crate::phonemize::split_inline_prosody(phonemes);
+    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
     let chars: Vec<char> = phonemes.chars().collect();
     let starts_with_bos = chars.first() == Some(&'^');
     let ends_with_eos = chars.len() > usize::from(starts_with_bos)
