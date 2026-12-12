@@ -39,7 +39,7 @@ dengjen-tts.workspace = true
 
 
 
-dengjen-tts-piper = { path = "../../dengjen/models/piper", version = "5.0.0", default-features = false }
+dengjen-tts-piper = { path = "../../dengjen/models/piper", version = "5.1.0", default-features = false }
 dengjen-tts-kokoro.workspace = true
 dengjen-tts-melotts.workspace = true
 dengjen-voice-loader = { workspace = true, features = ["piper", "kokoro", "melotts"] }

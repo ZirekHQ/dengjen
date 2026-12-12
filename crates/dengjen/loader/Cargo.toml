@@ -20,7 +20,7 @@ melotts = ["dep:dengjen-tts-melotts"]
 dengjen-tts.workspace = true
 dengjen-tts-core.workspace = true
 # Not the workspace entry: that one turns on tashkeel, which each frontend chooses for itself.
-dengjen-tts-piper = { path = "../models/piper", version = "5.0.0", default-features = false, optional = true }
+dengjen-tts-piper = { path = "../models/piper", version = "5.1.0", default-features = false, optional = true }
 dengjen-tts-kokoro = { workspace = true, optional = true }
 dengjen-tts-melotts = { workspace = true, optional = true }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
