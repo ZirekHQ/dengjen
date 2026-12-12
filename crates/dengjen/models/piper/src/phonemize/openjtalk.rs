@@ -575,9 +575,32 @@ pub(crate) mod kurihara {
         }
     }
 
+    fn is_closing_quote_or_bracket(ch: char) -> bool {
+        matches!(
+            ch,
+            '"' | '\''
+                | ')'
+                | ']'
+                | '}'
+                | '）'
+                | '］'
+                | '｝'
+                | '」'
+                | '』'
+                | '】'
+                | '〉'
+                | '》'
+                | '〕'
+                | '\u{201D}'
+                | '\u{2019}'
+        )
+    }
+
     /// Detects the Piper-Plus end-of-sentence marker from the sentence's trailing punctuation.
     pub(crate) fn get_question_type(text: &str) -> &'static str {
-        let mut marks: Vec<char> = text.trim().chars().map(ascii_question_punct).collect();
+        let stripped =
+            text.trim_end_matches(|c: char| c.is_whitespace() || is_closing_quote_or_bracket(c));
+        let mut marks: Vec<char> = stripped.chars().map(ascii_question_punct).collect();
         marks.dedup();
         let mut rev = marks.into_iter().rev();
         match (rev.next(), rev.next()) {
@@ -861,19 +884,41 @@ mod enabled {
         records_prosody: bool,
     }
 
+    pub(super) fn voice_routes_to_japanese(config: &ModelConfig) -> DengjenResult<bool> {
+        match config.effective_phoneme_type() {
+            PhonemeType::Openjtalk => Ok(true),
+            PhonemeType::Multilingual => {
+                let (_, available) =
+                    crate::config::resolve_multilingual_available_languages(config)?;
+                Ok(available.contains(&crate::config::MultilingualLanguage::Ja))
+            }
+            _ => Ok(false),
+        }
+    }
+
     impl Openjtalk {
         pub(crate) fn load(
             config: &ModelConfig,
             _config_path: &Path,
             records_prosody: bool,
         ) -> DengjenResult<Self> {
-            if !matches!(
-                config.effective_phoneme_type(),
-                PhonemeType::Openjtalk | PhonemeType::Multilingual
-            ) {
+            Self::load_with(config, records_prosody, || {
+                JapaneseTokenizer::from_env(SUBJECT)
+            })
+        }
+
+        pub(super) fn load_with<F>(
+            config: &ModelConfig,
+            records_prosody: bool,
+            load_dict: F,
+        ) -> DengjenResult<Self>
+        where
+            F: FnOnce() -> DengjenResult<Option<JapaneseTokenizer>>,
+        {
+            if !voice_routes_to_japanese(config)? {
                 return Ok(Self::default());
             }
-            let dict = match JapaneseTokenizer::from_env(SUBJECT)? {
+            let dict = match load_dict()? {
                 None => DictionaryState::Unset,
                 Some(tokenizer) => DictionaryState::Loaded(Box::new(tokenizer)),
             };
@@ -1623,5 +1668,52 @@ mod tests {
         let ids = crate::config::encode_openjtalk(&vocab, &tagged[0], 1, 2);
         assert_eq!(clean.chars().count(), rows.len());
         assert_eq!(ids.len(), rows.len());
+    }
+
+    #[test]
+    fn get_question_type_preserves_question_markers_before_closing_quotes_and_brackets() {
+        assert_eq!(get_question_type("「元気？」"), "?");
+        assert_eq!(get_question_type("「本当？！」"), "?!");
+        assert_eq!(get_question_type("（そう？。）"), "?.");
+        assert_eq!(get_question_type("『えっ？～』"), "?~");
+        assert_eq!(get_question_type("「元気。」"), "$");
+    }
+
+    #[cfg(feature = "japanese")]
+    #[test]
+    fn openjtalk_skips_dictionary_loading_for_non_japanese_multilingual_voices() {
+        let en_only: crate::config::ModelConfig = serde_json::from_str(
+            r#"{
+                "audio": {"sample_rate": 22050, "quality": "medium"},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language_id_map": {"en": 1},
+                "piper_plus": {"language_id": 1},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        )
+        .unwrap();
+        assert!(enabled::Openjtalk::load_with(&en_only, false, || {
+            Err(DengjenError::FailedToLoadResource("missing dict".into()))
+        })
+        .is_ok());
+
+        let ja_capable: crate::config::ModelConfig = serde_json::from_str(
+            r#"{
+                "audio": {"sample_rate": 22050, "quality": "medium"},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language_id_map": {"ja": 0, "en": 1},
+                "piper_plus": {"language_id": 1},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            enabled::Openjtalk::load_with(&ja_capable, false, || {
+                Err(DengjenError::FailedToLoadResource("missing dict".into()))
+            }),
+            Err(DengjenError::FailedToLoadResource(_))
+        ));
     }
 }

@@ -10,7 +10,7 @@ use super::openjtalk::{format_sentence_output, Openjtalk};
 use super::pinyin::Pinyin;
 use super::pua::token_to_pua;
 use crate::config::{
-    resolve_multilingual_language, ModelConfig, MultilingualLanguage, PhonemeType,
+    resolve_multilingual_available_languages, ModelConfig, MultilingualLanguage, PhonemeType,
 };
 use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
 use std::collections::HashMap;
@@ -174,28 +174,20 @@ pub(crate) fn segment_sentence(
     segments
 }
 
+fn is_decimal_digit(ch: char) -> bool {
+    ch.is_ascii_digit() || ('\u{FF10}'..='\u{FF19}').contains(&ch)
+}
+
 fn is_sentence_closer(ch: char) -> bool {
     matches!(
         ch,
-        '。' | '！'
-            | '？'
-            | '．'
-            | '!'
-            | '?'
-            | '~'
-            | '～'
-            | '〜'
-            | '"'
-            | '\''
-            | ')'
-            | '）'
-            | '」'
-            | '』'
+        '。' | '！' | '？' | '!' | '?' | '~' | '～' | '〜' | '"' | '\'' | ')' | '）' | '」' | '』'
     )
 }
 
 fn terminates_sentence(ch: char, next_ch: Option<char>) -> bool {
-    matches!(ch, '。' | '！' | '？' | '．' | '!' | '?')
+    matches!(ch, '。' | '！' | '？' | '!' | '?')
+        || (ch == '．' && !next_ch.is_some_and(is_decimal_digit))
         || (ch == '.' && next_ch.is_none_or(|c| c.is_whitespace() || is_sentence_closer(c)))
 }
 
@@ -214,7 +206,7 @@ fn consume_sentence_closers(
     mut end: usize,
 ) -> usize {
     while let Some(&(next_idx, follow)) = iter.peek() {
-        if follow == '.' || is_sentence_closer(follow) {
+        if matches!(follow, '.' | '．') || is_sentence_closer(follow) {
             end = next_idx + follow.len_utf8();
             iter.next();
         } else {
@@ -572,6 +564,17 @@ pub(crate) mod zh {
         }
     }
 
+    /// Converts a `PinyinToken::Passthrough` slice into optional punctuation units, rejecting
+    /// unconverted Bopomofo or alphanumeric Mandarin readings instead of silently dropping them.
+    pub(crate) fn passthrough_to_units(raw: &str) -> DengjenResult<Vec<ZhRawUnit>> {
+        if raw.chars().any(char::is_alphanumeric) {
+            return Err(dengjen_tts_core::DengjenError::PhonemizationError(format!(
+                "Failed to convert Mandarin reading `{raw}` into Pinyin syllable components"
+            )));
+        }
+        Ok(raw.chars().map(ZhRawUnit::Punct).collect())
+    }
+
     /// Converts parsed Mandarin Pinyin syllable/punctuation units into Piper-Plus IPA/PUA tokens
     /// with tone sandhi and `[tone, syl_pos, word_len]` prosody triples.
     pub(crate) fn units_to_piper_plus(
@@ -860,20 +863,7 @@ impl Multilingual {
         if config.effective_phoneme_type() != PhonemeType::Multilingual {
             return Ok(Self::default());
         }
-        let primary = resolve_multilingual_language(config)?;
-        let mut available: Vec<MultilingualLanguage> = MultilingualLanguage::ALL
-            .into_iter()
-            .filter(|&lang| {
-                lang == primary
-                    || config
-                        .language_id_map
-                        .keys()
-                        .any(|tag| MultilingualLanguage::from_tag(tag) == Some(lang))
-            })
-            .collect();
-        if available.is_empty() {
-            available.push(primary);
-        }
+        let (primary, available) = resolve_multilingual_available_languages(config)?;
         Ok(Self {
             active: Some(MultilingualConfig {
                 primary,
@@ -987,7 +977,7 @@ fn phonemize_zh_segment(
                     });
                 }
                 dengjen_pinyin_phonemizer::PinyinToken::Passthrough(s) => {
-                    units.extend(s.chars().map(zh::ZhRawUnit::Punct));
+                    units.extend(zh::passthrough_to_units(&s)?);
                 }
                 _ => {}
             }
@@ -1080,6 +1070,10 @@ mod tests {
             vec!["Pi is 3.14.", "Next sentence!"]
         );
         assert_eq!(
+            split_multilingual_sentences("円周率は３．１４です．次は－．５円です．"),
+            vec!["円周率は３．１４です．", "次は－．５円です．"]
+        );
+        assert_eq!(
             split_multilingual_sentences("こんにちは！元気ですか？！"),
             vec!["こんにちは！", "元気ですか？！"]
         );
@@ -1142,6 +1136,14 @@ mod tests {
         apply_tone_sandhi(&mut sandhi);
         let tones: Vec<u8> = sandhi.into_iter().map(|(_, t)| t).collect();
         assert_eq!(tones, vec![2, 3, 2, 4, 2, 4]);
+        assert_eq!(
+            zh::passthrough_to_units("，。").unwrap(),
+            vec![ZhRawUnit::Punct('，'), ZhRawUnit::Punct('。')]
+        );
+        assert!(matches!(
+            zh::passthrough_to_units("ㄋㄧ3"),
+            Err(DengjenError::PhonemizationError(msg)) if msg.contains("ㄋㄧ3")
+        ));
 
         let vocab = sample_multilingual_vocab(true);
         // 你好。我是学生？ + 翁 (`weng1` exercises the `uəŋ` -> `u` + `əŋ` 173-symbol fallback)
