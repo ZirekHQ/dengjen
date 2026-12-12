@@ -200,11 +200,22 @@ pub(crate) struct SourcePatch {
 // `TranslateWord2` scans `word_phonemes` for a NUL, and a trailing phonSWITCH consumes the next
 // byte as its operand, so a buffer filled to its end is read past it. Drop once `espeak-ng.lock`
 // pins a commit that terminates the buffer itself.
-pub(crate) const SOURCE_PATCHES: &[SourcePatch] = &[SourcePatch {
-    file: "src/libespeak-ng/translate.c",
-    find: "\tstress = 0;\n\tnext_stress = 1;\n\tsrcix = 0;\n\tmax_stress = -1;\n",
-    replace: "\tword_phonemes[N_WORD_PHONEMES - 2] = 0;\n\tword_phonemes[N_WORD_PHONEMES - 1] = 0;\n\n\tstress = 0;\n\tnext_stress = 1;\n\tsrcix = 0;\n\tmax_stress = -1;\n",
-}];
+//
+// `espeak_ng_Initialize` calls `setlocale`. On Windows that moves the whole process, onnxruntime
+// included, onto slow locale-aware paths that restoring "C" does not undo, so model loads slow
+// down. See `espeak-phonemizer/tests/process_locale.rs`.
+pub(crate) const SOURCE_PATCHES: &[SourcePatch] = &[
+    SourcePatch {
+        file: "src/libespeak-ng/translate.c",
+        find: "\tstress = 0;\n\tnext_stress = 1;\n\tsrcix = 0;\n\tmax_stress = -1;\n",
+        replace: "\tword_phonemes[N_WORD_PHONEMES - 2] = 0;\n\tword_phonemes[N_WORD_PHONEMES - 1] = 0;\n\n\tstress = 0;\n\tnext_stress = 1;\n\tsrcix = 0;\n\tmax_stress = -1;\n",
+    },
+    SourcePatch {
+        file: "src/libespeak-ng/speech.c",
+        find: "\tif (setlocale(LC_CTYPE, \"C.UTF-8\") == NULL) {\n\t\tif (setlocale(LC_CTYPE, \"UTF-8\") == NULL) {\n\t\t\tif (setlocale(LC_CTYPE, \"en_US.UTF-8\") == NULL)\n\t\t\t\tsetlocale(LC_CTYPE, \"\");\n\t\t}\n\t}\n",
+        replace: "#ifndef _WIN32\n\tif (setlocale(LC_CTYPE, \"C.UTF-8\") == NULL) {\n\t\tif (setlocale(LC_CTYPE, \"UTF-8\") == NULL) {\n\t\t\tif (setlocale(LC_CTYPE, \"en_US.UTF-8\") == NULL)\n\t\t\t\tsetlocale(LC_CTYPE, \"\");\n\t\t}\n\t}\n#endif\n",
+    },
+];
 
 const PATCHES_MARKER: &str = ".patches-applied";
 
