@@ -239,11 +239,14 @@ pub(crate) fn segment_sentence(
     segments
 }
 
-const ALWAYS_ATTACH_ABBREVS: &[&str] = &[
+const TITLE_ABBREVS: &[&str] = &[
     "mr", "mrs", "ms", "mx", "dr", "dra", "drs", "prof", "sr", "sra", "srta", "jr", "st", "ste",
-    "mt", "ft", "vs", "mme", "mmes", "mlle", "mlles", "mgr", "rev", "hon", "gen", "col", "maj",
-    "capt", "lt", "sgt", "cpl", "gov", "sen", "rep", "pres", "supt", "no", "nos", "fig", "figs",
-    "vol", "vols", "ch", "sec", "art", "pp", "cf", "approx", "ca",
+    "mt", "vs", "mme", "mmes", "mlle", "mlles", "mgr", "lt", "sgt", "cpl", "supt", "cf", "approx",
+];
+
+const NUMBER_ABBREVS: &[&str] = &[
+    "no", "nos", "art", "sec", "vol", "vols", "ch", "fig", "figs", "pp", "ca", "ft", "gen", "col",
+    "rep", "rev", "hon", "maj", "capt", "gov", "sen", "pres",
 ];
 
 const CONTEXT_ABBREVS: &[&str] = &[
@@ -275,7 +278,8 @@ fn is_non_terminal_period(text: &str, dot_idx: usize) -> bool {
         return false;
     }
     if token.chars().count() == 1 {
-        return token.chars().next().is_some_and(char::is_uppercase)
+        return token != "I"
+            && token.chars().next().is_some_and(char::is_uppercase)
             && next_word_ch.is_alphabetic();
     }
     let lower = token.to_lowercase();
@@ -288,8 +292,11 @@ fn is_non_terminal_period(text: &str, dot_idx: usize) -> bool {
             || next_word_ch.is_lowercase()
             || is_decimal_digit(next_word_ch);
     }
-    if ALWAYS_ATTACH_ABBREVS.contains(&lower.as_str()) {
+    if TITLE_ABBREVS.contains(&lower.as_str()) {
         return next_word_ch.is_alphanumeric();
+    }
+    if NUMBER_ABBREVS.contains(&lower.as_str()) {
+        return is_decimal_digit(next_word_ch);
     }
     if CONTEXT_ABBREVS.contains(&lower.as_str()) {
         return next_word_ch.is_lowercase() || is_decimal_digit(next_word_ch);
@@ -1226,8 +1233,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            split_multilingual_sentences("Bring fruit, e.g. apples, on Jan. 5. Next sentence."),
-            vec!["Bring fruit, e.g. apples, on Jan. 5.", "Next sentence."]
+            split_multilingual_sentences(
+                "Bring fruit, e.g. apples, on Jan. 5 at No. 10. Next sentence."
+            ),
+            vec![
+                "Bring fruit, e.g. apples, on Jan. 5 at No. 10.",
+                "Next sentence."
+            ]
+        );
+        assert_eq!(
+            split_multilingual_sentences("I said no. I love art. Neither did I. Then we left."),
+            vec![
+                "I said no.",
+                "I love art.",
+                "Neither did I.",
+                "Then we left."
+            ]
         );
         assert_eq!(
             split_multilingual_sentences("円周率は３．１４です．次は－．５円です．"),
