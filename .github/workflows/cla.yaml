@@ -56,16 +56,18 @@ jobs:
           pull=$(gh api "repos/${REPO}/pulls/${PR}")
           # A status belongs to the commit, so a PR on another base must not write one.
           [[ $(jq -r .base.ref <<<"$pull") == main ]] || exit 0
-          base_sha=$(jq -r .base.sha <<<"$pull")
           head_sha=$(jq -r .head.sha <<<"$pull")
           pr_author=$(jq -r .user.login <<<"$pull")
           pr_author_type=$(jq -r .user.type <<<"$pull")
 
           post_status() {
-            gh api "repos/${REPO}/statuses/${head_sha}" -f state="$1" -f context=CLA \
-              -f description="${2:0:139}" -f target_url="$RUN_URL" >/dev/null
-            echo "$1: $2"
+            local state=$1 description=$2
+            gh api "repos/${REPO}/statuses/${head_sha}" -f state="$state" -f context=CLA \
+              -f description="${description:0:139}" -f target_url="$RUN_URL" >/dev/null
+            echo "${state}: ${description}"
+            posted=$state
           }
+          trap '[[ ${posted:-pending} != pending ]] || post_status error "The check failed to run. Re-run the job."' EXIT
 
           # Replaces an earlier result, so that a run that dies part-way does not leave a success.
           post_status pending "Checking agreements"
@@ -80,7 +82,7 @@ jobs:
           # that person's email is not linked to a GitHub account. web-flow is skipped: it
           # commits edits made in the web editor, and the author line already names that person.
           # Listed by SHA, so a push during the run cannot swap the commits under this status.
-          authors_raw=$(gh api --paginate "repos/${REPO}/compare/${base_sha}...${head_sha}" \
+          authors_raw=$(gh api --paginate "repos/${REPO}/compare/main...${head_sha}" \
             | jq -r '.commits[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
                            (if .committer.login then (.committer.login | select(. != "web-flow"))
                             else "email:" + .commit.committer.email end)')
