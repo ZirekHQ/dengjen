@@ -54,6 +54,9 @@ jobs:
           set -euo pipefail
 
           pull=$(gh api "repos/${REPO}/pulls/${PR}")
+          # A status belongs to the commit, so a PR on another base must not write one.
+          [[ $(jq -r .base.ref <<<"$pull") == main ]] || exit 0
+          base_sha=$(jq -r .base.sha <<<"$pull")
           head_sha=$(jq -r .head.sha <<<"$pull")
           pr_author=$(jq -r .user.login <<<"$pull")
           pr_author_type=$(jq -r .user.type <<<"$pull")
@@ -64,33 +67,38 @@ jobs:
             echo "$1: $2"
           }
 
-          # The PR commits endpoint stops at 250, so later authors would go unchecked.
+          # Replaces an earlier result, so that a run that dies part-way does not leave a success.
+          post_status pending "Checking agreements"
+
           commit_count=$(jq -er .commits <<<"$pull")
           if (( commit_count > 250 )); then
-            post_status failure "Over 250 commits, so not every author can be checked. Squash or split this pull request."
+            post_status failure "Over 250 commits. Squash or split this pull request."
             exit 0
           fi
 
           # One line per commit author and per committer: the login, or "email:<address>" when
           # that person's email is not linked to a GitHub account. web-flow is skipped: it
           # commits edits made in the web editor, and the author line already names that person.
-          authors_raw=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
-            | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
+          # Listed by SHA, so a push during the run cannot swap the commits under this status.
+          authors_raw=$(gh api --paginate "repos/${REPO}/compare/${base_sha}...${head_sha}" \
+            | jq -r '.commits[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
                            (if .committer.login then (.committer.login | select(. != "web-flow"))
                             else "email:" + .commit.committer.email end)')
           # Commit emails can be forged, so a human who opened the PR must have agreed too.
           [[ "$pr_author_type" == Bot ]] || authors_raw+=$'\n'"$pr_author"
-          authors_raw=$(sort -u <<<"$authors_raw")
+          authors_raw=$(sed '/^$/d' <<<"$authors_raw" | sort -u)
           mapfile -t authors <<<"$authors_raw"
 
           # All comments on this PR, slurped into one array (pagination prints one array per page).
           comments=$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []')
 
-          # "<login> <comment url>" for each comment whose whole body is the sentence, so that quoting
-          # it in a reply does not agree. One leading ">" is allowed: people paste the quoted line
-          # from CONTRIBUTING.md.
+          # "<login> <comment url>" for each comment whose whole body is the sentence, so that a reply
+          # quoting it among other text does not agree. One leading ">" is allowed: people paste the
+          # quoted line from CONTRIBUTING.md. Long bodies are dropped first: trimming them is slow
+          # enough to run the job into its timeout.
           mapfile -t agreed_here < <(jq -r --arg s "$SENTENCE" \
-            '.[] | select(.body // "" | sub("^\\s+"; "") | sub("\\s+$"; "") | sub("^>[ \\t]*"; "") == $s)
+            '.[] | select((.body // "" | length) < 1000)
+                 | select(.body // "" | sub("^\\s+"; "") | sub("\\s+$"; "") | sub("^>[ \\t]*"; "") == $s)
                  | "\(.user.login) \(.html_url)"' <<<"$comments")
 
           ensure_branch() {
@@ -168,11 +176,12 @@ jobs:
           You only need to do this once; later pull requests pass on their own. If a commit email is not linked to a GitHub account, add it to your account (Settings, Emails), or amend the commit to use an email that is, and push again."
           fi
 
+          # The status goes first, so that a rejected comment cannot lose it.
+          post_status "$state" "$description"
+
           # Only comment when something is missing, or to update a comment posted earlier.
           if [[ -n "$comment_id" ]]; then
             gh api -X PATCH "repos/${REPO}/issues/comments/${comment_id}" -f body="$body" >/dev/null
           elif [[ "$state" == failure ]]; then
             gh api "repos/${REPO}/issues/${PR}/comments" -f body="$body" >/dev/null
           fi
-
-          post_status "$state" "$description"
