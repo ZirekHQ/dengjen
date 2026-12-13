@@ -1,10 +1,11 @@
 name: CLA
 
 # Posts a "CLA" commit status on every PR: success once the opener and each commit author and
-# committer have agreed to CLA.md, failure otherwise. Make "CLA" a required status check on
-# main. An agreement is a PR comment holding only the sentence from .github/CONTRIBUTING.md. It
-# is recorded once per person as signatures/<login>.json on the orphan `cla-signatures` branch, so
-# later PRs pass without a new comment; the maintainer can also add a file there by hand.
+# committer (bar natives-bot on Renovate PRs) have agreed to CLA.md, failure otherwise. Make "CLA"
+# a required status check on main. An agreement is a PR comment holding only the sentence from
+# .github/CONTRIBUTING.md. It is recorded once per person as signatures/<login>.json on the orphan
+# `cla-signatures` branch, so later PRs pass without a new comment; the maintainer can also add a
+# file there by hand.
 #
 # pull_request_target and issue_comment give a write token on fork PRs too. The job never checks
 # out or runs PR code, and comment text is only compared inside jq, never expanded by the shell.
@@ -138,6 +139,10 @@ jobs:
           for author in "${authors[@]}"; do
             case "$author" in
               email:*)
+                # renovate-natives.yaml commits as an address with no account, so it cannot agree. Anyone
+                # can forge it, so it passes only on a Renovate PR, where pushing needs write access.
+                [[ "$author" == email:natives-bot@users.noreply.github.com &&
+                  "$pr_author" == "renovate[bot]" ]] && continue
                 missing+=("$author")
                 email=${author#email:}
                 email=${email//\`/}

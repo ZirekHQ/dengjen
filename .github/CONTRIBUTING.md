@@ -16,6 +16,8 @@ committer, have agreed, each from their own account. You only agree once: the ch
 new comment. If it lists an email instead of your name, that commit's email isn't linked to your
 GitHub account; add the email to your account or amend the commit, then push again.
 
+Commits by `natives-bot@users.noreply.github.com` need no agreement on a PR that Renovate opened.
+
 You keep the copyright in your work. The CLA lets the project change its licence later without
 tracking down every contributor, for example to publish the apps in stores whose terms conflict
 with the GPL. Dengjen stays GPL-3.0-or-later today, and every release published under that licence
