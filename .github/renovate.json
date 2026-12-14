@@ -96,24 +96,25 @@
       "groupName": "android gradle plugin and gradle wrapper"
     },
     {
-      "description": "windows-core and windows-registry must share the windows-core that the windows crate depends on; raise these limits together with windows",
+      "description": "windows and windows-core move together in a reviewed port, because windows 0.101 requires Send and Sync COM objects; raise this limit with the windows-registry one",
       "matchManagers": [
         "cargo"
       ],
       "matchPackageNames": [
+        "windows",
         "windows-core"
       ],
-      "allowedVersions": "<0.102"
+      "allowedVersions": "<0.63"
     },
     {
-      "description": "windows-registry must pull the windows-result that the windows crate in use pulls; raise this limit together with windows",
+      "description": "windows-registry 0.100 pulls windows-result 0.100, which does not match the windows crate in use",
       "matchManagers": [
         "cargo"
       ],
       "matchPackageNames": [
         "windows-registry"
       ],
-      "allowedVersions": "<0.102"
+      "allowedVersions": "<0.7"
     },
     {
       "description": "A newer sherpa-onnx grows the dengjen-stt AAR past its size budget; raise this limit only together with a budget decision",
