@@ -237,7 +237,7 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "log",
- "prettyplease 0.3.0",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "regex",
@@ -2682,16 +2682,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prettyplease"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
-dependencies = [
- "proc-macro2",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2750,7 +2740,7 @@ dependencies = [
  "log",
  "multimap",
  "petgraph",
- "prettyplease 0.2.37",
+ "prettyplease",
  "prost",
  "prost-types",
  "pulldown-cmark",
@@ -3775,7 +3765,7 @@ version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6d916d206ed7bdda1778ddff9bda43303789c258877e7bc22fb44ee5c984b4"
 dependencies = [
- "prettyplease 0.2.37",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3798,7 +3788,7 @@ version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ea216ddc448e08e7839ab09e20e60b06b6a1c32745ccb212c0ebd161c199f1b"
 dependencies = [
- "prettyplease 0.2.37",
+ "prettyplease",
  "proc-macro2",
  "prost-build",
  "prost-types",
@@ -4532,6 +4522,7 @@ dependencies = [
  "aho-corasick",
  "bitflags",
  "block-buffer",
+ "bytes",
  "cc",
  "clap",
  "clap_builder",
@@ -4542,6 +4533,7 @@ dependencies = [
  "flate2",
  "futures-core",
  "futures-sink",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "http",
  "httparse",
@@ -4555,6 +4547,7 @@ dependencies = [
  "once_cell",
  "percent-encoding",
  "phf_shared",
+ "prettyplease",
  "proc-macro2",
  "prost",
  "quote",
@@ -4562,6 +4555,8 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rustix",
+ "rustls",
+ "rustls-webpki",
  "serde",
  "serde_core",
  "simd-adler32",
