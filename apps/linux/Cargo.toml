@@ -20,7 +20,7 @@ default = []
 ort-dylib = ["ort/load-dynamic"]
 
 [dependencies]
-adw = { package = "libadwaita", version = "0.7", features = ["v1_4"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
 async-channel = "2"
 dengjen-app = { path = "../../crates/app" }
 dengjen-tts = { path = "../../crates/dengjen/synth" }
@@ -29,8 +29,8 @@ dengjen-tts-piper = { path = "../../crates/dengjen/models/piper", default-featur
 dengjen-voice-loader = { path = "../../crates/dengjen/loader", default-features = false, features = ["piper"] }
 dengjen-voices = { path = "../../crates/voices" }
 dirs = "7"
-gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
-rodio = { version = "0.20", default-features = false }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+rodio = { version = "0.23", default-features = false }
 
 [dependencies.ort]
 version = "=2.0.0-rc.15"
