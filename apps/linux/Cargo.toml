@@ -30,7 +30,7 @@ dengjen-voice-loader = { path = "../../crates/dengjen/loader", default-features 
 dengjen-voices = { path = "../../crates/voices" }
 dirs = "7"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
-rodio = { version = "0.23", default-features = false }
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
 [dependencies.ort]
 version = "=2.0.0-rc.15"
