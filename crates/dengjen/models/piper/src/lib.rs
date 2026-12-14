@@ -20,8 +20,8 @@ mod streaming;
 pub mod synth_config;
 
 use config::{
-    encode_between, encode_openjtalk, ends_pinyin_group, load_model_config,
-    resolve_default_speaker_id,
+    encode_between, encode_multilingual, encode_openjtalk, ends_pinyin_group, load_model_config,
+    resolve_default_speaker_id, resolve_multilingual_language, MultilingualLanguage,
 };
 pub use config::{
     map_phonemes_to_ids, AudioConfig, ESpeakConfig, InferenceConfig, Language, ModelConfig,
@@ -87,6 +87,18 @@ trait VitsModelCommons {
 
     fn language(&self) -> Option<String> {
         let config = self.get_config();
+        if config.effective_phoneme_type() == PhonemeType::Multilingual {
+            if let Ok(primary) = resolve_multilingual_language(config) {
+                if let Some(lang) = config
+                    .language
+                    .as_ref()
+                    .filter(|l| MultilingualLanguage::from_tag(&l.code) == Some(primary))
+                {
+                    return Some(lang.code.clone());
+                }
+                return Some(primary.as_code().to_string());
+            }
+        }
         match &config.language {
             Some(lang) => Some(lang.code.clone()),
             None => Some(config.espeak.voice.clone()),
@@ -142,8 +154,20 @@ trait VitsModelCommons {
     ) -> Vec<i64> {
         let config = self.get_config();
         let effective = config.effective_phoneme_type();
-        if effective == PhonemeType::Openjtalk {
-            return encode_openjtalk(&config.phoneme_id_map, phonemes, bos_id, eos_id);
+        match effective {
+            PhonemeType::Openjtalk => {
+                return encode_openjtalk(&config.phoneme_id_map, phonemes, bos_id, eos_id);
+            }
+            PhonemeType::Multilingual => {
+                return encode_multilingual(
+                    &config.phoneme_id_map,
+                    phonemes,
+                    pad_id,
+                    bos_id,
+                    eos_id,
+                );
+            }
+            _ => {}
         }
         // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
         let (prefix, pads_after): (&[i64], fn(&str) -> bool) = match effective {
@@ -350,6 +374,14 @@ mod tests {
     }
 
     #[test]
+    fn input_ids_insert_inter_phoneme_pad_for_multilingual() {
+        assert_eq!(
+            input_ids_for(PhonemeType::Multilingual),
+            vec![1, 3, 4, 3, 2]
+        );
+    }
+
+    #[test]
     fn public_models_preserve_send_and_sync_auto_traits() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<VitsModel>();
@@ -460,6 +492,27 @@ mod tests {
         };
         let result = commons.do_phonemize_text("hello").unwrap();
         assert_eq!(result.to_vec(), vec!["hello".to_string()]);
+    }
+
+    #[test]
+    fn language_reports_resolved_primary_language_for_multilingual_voices() {
+        let config: ModelConfig = serde_json::from_str(
+            r#"{
+                "audio": {"sample_rate": 22050, "quality": "medium"},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language_id_map": {"fr": 4},
+                "piper_plus": {"language_id": 4},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        )
+        .unwrap();
+        let commons = TestVitsCommons {
+            synth_config: RwLock::new(PiperSynthesisConfig::default()),
+            config,
+            speaker_map: HashMap::new(),
+        };
+        assert_eq!(commons.language(), Some("fr".to_string()));
     }
 
     #[cfg(not(feature = "espeak"))]

@@ -363,8 +363,15 @@ fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
         .into_iter()
         .map(|audio| audio.samples.into_vec())
         .collect();
-    // The fixture graph outputs `sum(prosody_features) / 8`.
-    assert_eq!(samples, [vec![0.75; 4], vec![1.0; 4], vec![0.0; 4]]);
+    // The fixture graph outputs `[sum(prosody_features) / 8, lid, sum(input) / 64, input_lengths]`.
+    assert_eq!(
+        samples,
+        [
+            vec![0.75, 0.0, 49.0 / 64.0, 4.0],
+            vec![1.0, 0.0, 49.0 / 64.0, 4.0],
+            vec![0.0, 0.0, 56.0 / 64.0, 4.0],
+        ]
+    );
 
     for bad_prosody in ["^ko$\t0,0,0", "^ko$\tbad"] {
         assert!(
@@ -387,4 +394,198 @@ fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
         #[cfg(not(feature = "japanese"))]
         assert!(err.contains("japanese"), "got: {err}");
     }
+}
+
+fn load_synthetic_multilingual_model(
+    tag: &str,
+    lang_code: &str,
+    lang_family: &str,
+    language_id: i64,
+) -> Arc<dyn dengjen_tts_core::DengjenModel + Send + Sync> {
+    let dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_plus_multilingual_{tag}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synthetic_piper_plus.onnx"),
+        dir.join("model.onnx"),
+    )
+    .unwrap();
+    let config_path = dir.join("model.onnx.json");
+    let config_json = format!(
+        r##"{{
+            "dataset": "tsukuyomi_chan",
+            "language": {{"code": "{lang_code}", "family": "{lang_family}"}},
+            "audio": {{"sample_rate": 22050, "quality": "medium"}},
+            "num_speakers": 1,
+            "speaker_id_map": {{"tsukuyomi": 0}},
+            "language_id_map": {{"ja": 0, "en": 1, "zh": 2, "es": 3, "fr": 4, "pt": 5}},
+            "piper_plus": {{"language_id": {language_id}, "language_family": "{lang_family}"}},
+            "inference": {{"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5}},
+            "phoneme_type": "multilingual",
+            "phoneme_id_map": {{
+                "_": [0], "^": [1], "$": [2], "?": [3], "#": [7], "[": [8], "]": [9],
+                "a": [10], "i": [11], "u": [12], "e": [13], "o": [14],
+                "A": [15], "I": [16], "U": [17], "E": [18], "O": [19],
+                "\uE000": [20], "\uE001": [21], "\uE002": [22], "\uE003": [23], "\uE004": [24],
+                "N": [25], "\uE019": [26], "\uE01A": [27], "\uE01B": [28], "\uE01C": [29],
+                "\uE005": [30], "q": [31], "k": [32], "\uE006": [33], "\uE008": [34],
+                "g": [35], "\uE00E": [36], "\uE00F": [37], "t": [38], "\uE00A": [39],
+                "d": [40], "p": [42], "b": [44], "s": [48], "\uE010": [49], "z": [50],
+                "j": [51], "\uE011": [52], "f": [53], "h": [54], "\uE012": [55], "v": [56],
+                "n": [57], "\uE013": [58], "m": [59], "\uE014": [60], "r": [61], "\uE015": [62],
+                "w": [63], "y": [64], "ɪ": [65], "ʊ": [66], "ɛ": [67], "ɔ": [68], "æ": [69],
+                "ɑ": [70], "ʌ": [71], "ə": [72], "ɜ": [73], "ɹ": [74], "ð": [77], "θ": [78],
+                "ŋ": [79], "ʃ": [80], "ʒ": [81], "\uE055": [82], "\uE054": [83], "l": [84],
+                "ɡ": [85], "x": [86], "ˈ": [87], "ˌ": [88], "ː": [89],
+                "\uE028": [90], "\uE02A": [91], "\uE029": [92], "\uE02B": [93],
+                "ɔɪ": [94], "\uE046": [95], "\uE047": [96], "\uE048": [97],
+                "\uE01E": [119], "ɚ": [127], "\uE01D": [140], "ɲ": [141], "ʎ": [142],
+                "β": [143], "ɣ": [144], "ʁ": [145], "\uE057": [146], "\uE058": [147],
+                "\uE056": [148], "œ\u0303": [149], "ø": [150], "œ": [151], "ɐ": [152],
+                "ɐ\u0303": [153], "ẽ": [154], "ĩ": [155], "õ": [156], "ũ": [157], "ɾ": [167],
+                "\uE016": [4], "\uE017": [5], "\uE018": [6]
+            }}
+        }}"##
+    );
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic multilingual Piper-Plus model");
+    std::fs::remove_dir_all(&dir).ok();
+    model
+}
+
+#[test]
+fn piper_plus_multilingual_voices_pass_distinct_language_ids_and_aligned_prosody() {
+    let cases = [
+        ("ja", "ja_JP", "ja", 0_i64),
+        ("en", "en_US", "en", 1_i64),
+        ("zh", "zh_CN", "zh", 2_i64),
+        ("es", "es_ES", "es", 3_i64),
+        ("fr", "fr_FR", "fr", 4_i64),
+        ("pt", "pt_BR", "pt", 5_i64),
+    ];
+
+    for (tag, code, family, lid) in cases {
+        let model = load_synthetic_multilingual_model(tag, code, family, lid);
+        assert_eq!(model.get_language().unwrap(), Some(code.to_string()));
+
+        // Unframed raw IPA `"bˈɔɪ"` maps `"ɔɪ"` -> 94 and wraps with `[BOS=1, PAD=0, 44, 0, 87, 0, 94, 0, EOS=2]`.
+        let untagged = model
+            .speak_one_sentence("bˈɔɪ".to_string())
+            .expect("multilingual untagged synthesis should succeed")
+            .samples
+            .into_vec();
+        let expected_sum = (1 + 44 + 87 + 94 + 2) as f32 / 64.0;
+        assert_eq!(untagged, vec![0.0, lid as f32, expected_sum, 9.0]);
+
+        // Pre-framed sentence with PUA v2 `\u{E062}` resolves to `"ɔɪ"` (94) and carries inline prosody rows.
+        let tagged = "^_b_ˈ_\u{E062}_$\t0,0,0;0,0,0;0,0,3;0,0,0;0,2,3;0,0,0;0,2,3;0,0,0;0,0,0";
+        let with_prosody = model
+            .speak_one_sentence(tagged.to_string())
+            .expect("multilingual inline-prosody synthesis should succeed")
+            .samples
+            .into_vec();
+        // Prosody sum = (0+0+3) + (0+2+3) + (0+2+3) = 13 -> 13 / 8 = 1.625.
+        assert_eq!(with_prosody, vec![1.625, lid as f32, expected_sum, 9.0]);
+    }
+
+    #[cfg(feature = "japanese")]
+    if std::env::var_os("DENGJEN_JA_DICT_DIR").is_some() {
+        let ja_model = load_synthetic_multilingual_model("ja_real_dict", "ja_JP", "ja", 0);
+        let ja_phonemes = ja_model
+            .phonemize_text("こんにちは！東京ですか？")
+            .expect("Japanese multilingual phonemization with DENGJEN_JA_DICT_DIR should succeed");
+        assert_eq!(ja_phonemes.num_sentences(), 2);
+        let ja_audios = ja_model
+            .speak_batch(ja_phonemes.sentences().clone())
+            .expect("Japanese multilingual batch synthesis should succeed");
+        assert_eq!(ja_audios.len(), 2);
+        for audio in ja_audios {
+            let out = audio.samples.into_vec();
+            assert_eq!(out[1], 0.0, "expected lid=0 for ja");
+            assert!(out[3] > 5.0, "expected inter-padded token sequence");
+        }
+    }
+
+    #[cfg(feature = "espeak")]
+    {
+        let en_model = load_synthetic_multilingual_model("en_espeak", "en_US", "en", 1);
+        match en_model.phonemize_text(
+            "Hello boy! Ask Dr. Smith about the button, kitten, certain, mountain, and cotton.",
+        ) {
+            Ok(phonemes) => {
+                assert_eq!(phonemes.num_sentences(), 2);
+                let audios = en_model
+                    .speak_batch(phonemes.sentences().clone())
+                    .expect("espeak-backed English multilingual synthesis should succeed");
+                assert_eq!(audios.len(), 2);
+                for audio in audios {
+                    let out = audio.samples.into_vec();
+                    assert_eq!(out[1], 1.0, "expected lid=1 for en");
+                    assert!(out[0] > 0.0, "expected non-zero stress/word-length prosody");
+                    assert!(out[3] >= 7.0, "expected BOS/PAD-framed sequence");
+                }
+            }
+            Err(dengjen_tts_core::DengjenError::PhonemizationError(msg))
+                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) => {}
+            Err(other) => panic!("unexpected English multilingual phonemization failure: {other}"),
+        }
+    }
+}
+
+#[test]
+fn streamed_multilingual_audio_matches_one_shot_audio_with_inline_prosody() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_multilingual_streaming_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (fixture, name) in [
+        ("synthetic_piper_prosody_encoder.onnx", "encoder.onnx"),
+        ("synthetic_piper_upsampling_decoder.onnx", "decoder.onnx"),
+    ] {
+        std::fs::copy(fixtures.join(fixture), dir.join(name)).unwrap();
+    }
+    let config_path = dir.join("model.onnx.json");
+    let config_json = r#"{
+        "language": {"code": "es_ES"},
+        "audio": {"sample_rate": 22050, "quality": "medium"},
+        "num_speakers": 1,
+        "speaker_id_map": {},
+        "language_id_map": {"ja": 0, "es": 3},
+        "piper_plus": {"language_id": 3, "language_family": "es"},
+        "streaming": true,
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "multilingual",
+        "phoneme_id_map": {"_": [0], "^": [1], "$": [2], "o": [14], "l": [84], "a": [10]}
+    }"#;
+    std::fs::write(&config_path, config_json).unwrap();
+
+    let model = dengjen_tts_piper::from_config_path(&config_path)
+        .expect("failed to load synthetic multilingual streaming Piper model");
+    std::fs::remove_dir_all(&dir).ok();
+
+    let phonemes = "^_o_l_a_$\t0,0,0;0,0,0;0,2,3;0,0,0;0,0,3;0,0,0;0,0,3;0,0,0;0,0,0".to_string();
+    let one_shot = model
+        .speak_one_sentence(phonemes.clone())
+        .expect("one-shot multilingual streaming synthesis should succeed")
+        .samples
+        .into_vec();
+    let chunks: Vec<Vec<f32>> = model
+        .stream_synthesis(phonemes, 20, 3, dengjen_tts_core::CancellationToken::new())
+        .expect("multilingual stream_synthesis should start")
+        .map(|chunk| chunk.expect("chunk should decode").into_vec())
+        .collect();
+
+    // Prosody sum = (0+2+3) + (0+0+3) + (0+0+3) = 11.
+    let expected: Vec<f32> = (0..200)
+        .flat_map(|frame| std::iter::repeat_n((frame + 11) as f32, 256))
+        .collect();
+    assert!(chunks.len() > 1);
+    assert_eq!(one_shot, expected);
+    assert_eq!(chunks.concat(), expected);
 }

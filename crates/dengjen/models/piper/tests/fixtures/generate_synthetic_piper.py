@@ -42,7 +42,7 @@ def build_batch_model(path):
 
 
 def build_piper_plus_model(path):
-    """Eight-input Piper-Plus graph that outputs four samples of `sum(prosody_features) / 8`."""
+    """Eight-input Piper-Plus graph emitting `[sum(prosody_features) / 8, lid, sum(input) / 64, input_lengths]`."""
     int64, float32 = TensorProto.INT64, TensorProto.FLOAT
     inputs = [
         helper.make_tensor_value_info(name, elem_type, shape)
@@ -58,13 +58,29 @@ def build_piper_plus_model(path):
         ]
     ]
     output = helper.make_tensor_value_info("output", float32, [1, 1, 4])
-    scale = numpy_helper.from_array(np.full((1, 1, 4), 0.125, dtype=np.float32), name="scale")
-    nodes = [
-        helper.make_node("ReduceSum", inputs=["prosody_features"], outputs=["total"]),
-        helper.make_node("Cast", inputs=["total"], outputs=["total_float"], to=float32),
-        helper.make_node("Mul", inputs=["total_float", "scale"], outputs=["output"]),
+    initializers = [
+        numpy_helper.from_array(np.array([0.125], dtype=np.float32), name="prosody_scale"),
+        numpy_helper.from_array(np.array([0.015625], dtype=np.float32), name="input_scale"),
+        numpy_helper.from_array(np.array([1], dtype=np.int64), name="shape_1"),
+        numpy_helper.from_array(np.array([1, 1, 4], dtype=np.int64), name="out_shape"),
     ]
-    graph = helper.make_graph(nodes, "synthetic_piper_plus", inputs, [output], initializer=[scale])
+    nodes = [
+        helper.make_node("ReduceSum", inputs=["prosody_features"], outputs=["prosody_sum"]),
+        helper.make_node("Cast", inputs=["prosody_sum"], outputs=["prosody_float"], to=float32),
+        helper.make_node("Reshape", inputs=["prosody_float", "shape_1"], outputs=["prosody_1d"]),
+        helper.make_node("Mul", inputs=["prosody_1d", "prosody_scale"], outputs=["ch0"]),
+        helper.make_node("Cast", inputs=["lid"], outputs=["ch1"], to=float32),
+        helper.make_node("ReduceSum", inputs=["input"], outputs=["input_sum"]),
+        helper.make_node("Cast", inputs=["input_sum"], outputs=["input_float"], to=float32),
+        helper.make_node("Reshape", inputs=["input_float", "shape_1"], outputs=["input_1d"]),
+        helper.make_node("Mul", inputs=["input_1d", "input_scale"], outputs=["ch2"]),
+        helper.make_node("Cast", inputs=["input_lengths"], outputs=["ch3"], to=float32),
+        helper.make_node("Concat", inputs=["ch0", "ch1", "ch2", "ch3"], outputs=["flat"], axis=0),
+        helper.make_node("Reshape", inputs=["flat", "out_shape"], outputs=["output"]),
+    ]
+    graph = helper.make_graph(
+        nodes, "synthetic_piper_plus", inputs, [output], initializer=initializers
+    )
     opsets = [helper.make_opsetid("", 17)]
     model = helper.make_model(graph, opset_imports=opsets, ir_version=13)
     with open(path, "wb") as f:

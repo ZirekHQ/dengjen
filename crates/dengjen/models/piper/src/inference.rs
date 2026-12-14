@@ -567,8 +567,10 @@ pub(crate) fn prepare_vits_session_inputs(
         has_speaker_slot,
         default_speaker_id,
     );
-    let inline_prosody = if config.effective_phoneme_type() == PhonemeType::Openjtalk
-        && input_slots.contains(&VitsInputSlot::ProsodyFeatures)
+    let inline_prosody = if matches!(
+        config.effective_phoneme_type(),
+        PhonemeType::Openjtalk | PhonemeType::Multilingual
+    ) && input_slots.contains(&VitsInputSlot::ProsodyFeatures)
     {
         split_inline_prosody(phonemes).1?
     } else {
@@ -589,11 +591,11 @@ pub(crate) fn prepare_vits_session_inputs(
 
 /// Non-streaming Piper / Piper-Plus VITS synthesis model.
 ///
-/// For `openjtalk` voices whose ONNX graph declares a `prosody_features` input, sentences returned
-/// by [`DengjenModel::phonemize_text`] carry an inline tab-separated Kurihara prosody trailer
-/// (`"{phonemes}\t{a1},{a2},{a3};..."`, one triple per phoneme token) so per-occurrence prosody
-/// travels with each sentence across batch and parallel synthesis; `speak_one_sentence` and
-/// `speak_batch` also accept plain untagged OpenJTalk phoneme strings (defaulting prosody to zero).
+/// For `openjtalk` and `multilingual` voices whose ONNX graph declares a `prosody_features` input,
+/// sentences returned by [`DengjenModel::phonemize_text`] carry an inline tab-separated prosody
+/// trailer (`"{phonemes}\t{a1},{a2},{a3};..."`, one triple per phoneme token) so per-occurrence
+/// prosody travels with each sentence across batch and parallel synthesis; `speak_one_sentence` and
+/// `speak_batch` also accept plain untagged phoneme strings (defaulting prosody to zero).
 pub struct VitsModel {
     synth_config: RwLock<PiperSynthesisConfig>,
     config: ModelConfig,
