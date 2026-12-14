@@ -2,15 +2,16 @@
 //! there is no gap between them, and reports which sentence is audible.
 
 use std::collections::VecDeque;
+use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use async_channel::Sender;
 use rodio::buffer::SamplesBuffer;
-use rodio::{OutputStream, Sink};
+use rodio::{ChannelCount, DeviceSinkBuilder, Player};
 
-use crate::engine::{Engine, Voice};
+use crate::engine::{Clip, Engine, Voice};
 
 pub enum Command {
     /// Read `sentences` from index `start`.
@@ -69,20 +70,15 @@ impl Reading {
 /// Runs until the command channel closes. Events go to `events`; a send error means the
 /// window is gone, so the thread stops.
 pub fn run(engine: &mut Engine, commands: &Receiver<Command>, events: &Sender<Event>) {
-    let (_stream, handle) = match OutputStream::try_default() {
+    let mut output = match DeviceSinkBuilder::open_default_sink() {
         Ok(output) => output,
         Err(error) => {
             let _ = events.send_blocking(Event::Failed(format!("no audio output: {error}")));
             return;
         }
     };
-    let sink = match Sink::try_new(&handle) {
-        Ok(sink) => sink,
-        Err(error) => {
-            let _ = events.send_blocking(Event::Failed(format!("no audio output: {error}")));
-            return;
-        }
-    };
+    output.log_on_drop(false);
+    let sink = Player::connect_new(output.mixer());
     let mut reading = Reading::default();
     loop {
         match commands.recv_timeout(TICK) {
@@ -100,7 +96,18 @@ pub fn run(engine: &mut Engine, commands: &Receiver<Command>, events: &Sender<Ev
     }
 }
 
-fn reset(sink: &Sink, reading: &mut Reading) {
+/// The clip as the player's mono source. Fails on a zero sample rate.
+fn buffer(clip: Clip) -> Result<SamplesBuffer, String> {
+    let sample_rate = NonZero::new(clip.sample_rate).ok_or("the voice has no sample rate")?;
+    let samples: Vec<f32> = clip
+        .samples
+        .into_iter()
+        .map(|sample| f32::from(sample) / -f32::from(i16::MIN))
+        .collect();
+    Ok(SamplesBuffer::new(ChannelCount::MIN, sample_rate, samples))
+}
+
+fn reset(sink: &Player, reading: &mut Reading) {
     sink.clear();
     sink.play();
     *reading = Reading::default();
@@ -109,7 +116,7 @@ fn reset(sink: &Sink, reading: &mut Reading) {
 fn handle_command(
     command: Command,
     engine: &mut Engine,
-    sink: &Sink,
+    sink: &Player,
     reading: &mut Reading,
     events: &Sender<Event>,
 ) -> bool {
@@ -147,7 +154,7 @@ fn handle_command(
     }
 }
 
-fn tick(engine: &mut Engine, sink: &Sink, reading: &mut Reading, events: &Sender<Event>) -> bool {
+fn tick(engine: &mut Engine, sink: &Player, reading: &mut Reading, events: &Sender<Event>) -> bool {
     if !reading.active() {
         return true;
     }
@@ -158,10 +165,10 @@ fn tick(engine: &mut Engine, sink: &Sink, reading: &mut Reading, events: &Sender
             .voice
             .as_ref()
             .zip(reading.sentences.get(index))
-            .map(|(voice, text)| engine.speak(voice, text));
+            .map(|(voice, text)| engine.speak(voice, text).and_then(buffer));
         match clip {
-            Some(Ok(clip)) => {
-                sink.append(SamplesBuffer::new(1, clip.sample_rate, clip.samples));
+            Some(Ok(source)) => {
+                sink.append(source);
                 reading.queued.push_back(index);
             }
             Some(Err(error)) => {
@@ -190,6 +197,27 @@ fn tick(engine: &mut Engine, sink: &Sink, reading: &mut Reading, events: &Sender
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_becomes_a_mono_source_at_full_scale() {
+        let source = buffer(Clip {
+            sample_rate: 22_050,
+            samples: vec![i16::MIN, 0, 16_384],
+        })
+        .unwrap();
+        assert_eq!(rodio::Source::channels(&source).get(), 1);
+        assert_eq!(rodio::Source::sample_rate(&source).get(), 22_050);
+        assert_eq!(source.collect::<Vec<_>>(), [-1.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn a_clip_without_a_sample_rate_is_an_error() {
+        let clip = Clip {
+            sample_rate: 0,
+            samples: vec![0],
+        };
+        assert!(buffer(clip).is_err());
+    }
 
     #[test]
     fn the_audible_sentence_follows_the_player_queue() {

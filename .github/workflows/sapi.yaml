@@ -65,6 +65,14 @@ jobs:
         with:
           persist-credentials: false
       - run: choco install llvm -y --no-progress
+      # aws-lc-sys ships prebuilt assembly for x64 only, so the 32-bit build assembles its own.
+      - name: Install NASM
+        if: matrix.platform.name == 'x86'
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"

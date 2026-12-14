@@ -103,17 +103,25 @@
       "matchPackageNames": [
         "windows-core"
       ],
-      "allowedVersions": "<0.63"
+      "allowedVersions": "<0.102"
     },
     {
-      "description": "windows-registry 0.100 pulls windows-result 0.100, which does not match the windows crate in use",
+      "description": "windows-registry must pull the windows-result that the windows crate in use pulls; raise this limit together with windows",
       "matchManagers": [
         "cargo"
       ],
       "matchPackageNames": [
         "windows-registry"
       ],
-      "allowedVersions": "<0.7"
+      "allowedVersions": "<0.102"
+    },
+    {
+      "description": "A newer sherpa-onnx grows the dengjen-stt AAR past its size budget; raise this limit only together with a budget decision",
+      "matchPackageNames": [
+        "sherpa-onnx",
+        "sherpa-onnx-core"
+      ],
+      "allowedVersions": "<=2.0.1"
     },
     {
       "description": "0.x minor bumps of these crates break the API, and Renovate does not regenerate apps/linux/Cargo.lock; migrate them in their own reviewed PR",
