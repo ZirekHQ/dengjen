@@ -2,6 +2,7 @@ name: Refresh natives on Renovate PRs
 
 # Renovate runs as the hosted app and cannot run post-upgrade commands, so a dependency PR that
 # changes Cargo.lock leaves the workspace-hack crate and the Java natives fingerprints stale.
+# Do not add this bot to Renovate's gitIgnoredAuthors: Renovate then overwrites its commit in a loop.
 on:
   pull_request:
     paths:
