@@ -4522,7 +4522,6 @@ dependencies = [
  "aho-corasick",
  "bitflags",
  "block-buffer",
- "bytes",
  "cc",
  "clap",
  "clap_builder",
