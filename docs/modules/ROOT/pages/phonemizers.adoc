@@ -101,7 +101,7 @@ variable pointing at a directory that is not a valid, matching dictionary fails 
 error naming `DENGJEN_JA_DICT_DIR`.
 
 For Kokoro, symbols that Kokoro's vocabulary lacks are remapped (`g` to `ɡ`, palatalized consonants to
-consonant + `ʲ`, labialized `kw`/`gw` to `kᵝ`/`ɡᵝ`), because the tokenizer drops unknown symbols
+consonant + `ʲ`, labialized `kw`/`gw` to `kʷ`/`ɡʷ`), because the tokenizer drops unknown symbols
 silently, and pitch accent is not encoded in the phonemes, matching misaki. For Piper `openjtalk`
 voices, legacy 53-symbol (`v1.0`) vocabularies fall back automatically from extended `N` variants,
 compound question markers, and uppercase devoiced vowels to plain `N`, `?`, and lowercase vowels.
