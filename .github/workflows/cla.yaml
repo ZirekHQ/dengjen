@@ -1,15 +1,16 @@
 name: CLA
 
-# Posts a "CLA" commit status on every PR: success once each commit author has agreed to CLA.md,
-# failure (plus a comment that says what to do) otherwise. Make "CLA" a required status check on
-# main. An agreement is the exact sentence from .github/CONTRIBUTING.md posted as a PR comment. It
-# is recorded once per person as signatures/<login>.json on the orphan `cla-signatures` branch, so
-# later PRs pass without a new comment; the maintainer can also add a file there by hand.
+# Posts a "CLA" commit status on every PR: success once the opener and each commit author and
+# committer (bar natives-bot on Renovate PRs) have agreed to CLA.md, failure otherwise. Make "CLA"
+# a required status check on main. An agreement is a PR comment holding only the sentence from
+# .github/CONTRIBUTING.md. It is recorded once per person as signatures/<login>.json on the orphan
+# `cla-signatures` branch, so later PRs pass without a new comment; the maintainer can also add a
+# file there by hand.
 #
 # pull_request_target and issue_comment give a write token on fork PRs too. The job never checks
 # out or runs PR code, and comment text is only compared inside jq, never expanded by the shell.
 
-on:  # zizmor: ignore[dangerous-triggers]
+on:  # zizmor: ignore[dangerous-triggers] the job never checks out or runs PR code
   pull_request_target:
     types: [ opened, synchronize, reopened ]
     branches: [ main ]
@@ -18,18 +19,19 @@ on:  # zizmor: ignore[dangerous-triggers]
 
 permissions: {}
 
-concurrency:
-  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   cla:
-    name: CLA
+    # Not "CLA": a cancelled run of that name would block the required status.
+    name: agreement check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
       github.event_name == 'pull_request_target' ||
       (github.event.issue.pull_request && contains(github.event.comment.body, 'Zirek Individual Contributor License Agreement'))
+    # On the job, so that a comment the job skips cannot cancel a pending check.
+    concurrency:
+      group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     permissions:
       contents: write        # signatures/<login>.json on the cla-signatures branch
       statuses: write        # the "CLA" status on the PR head
@@ -53,28 +55,53 @@ jobs:
           set -euo pipefail
 
           pull=$(gh api "repos/${REPO}/pulls/${PR}")
+          # A status belongs to the commit, so a PR on another base must not write one.
+          [[ $(jq -r .base.ref <<<"$pull") == main ]] || exit 0
           head_sha=$(jq -r .head.sha <<<"$pull")
           pr_author=$(jq -r .user.login <<<"$pull")
           pr_author_type=$(jq -r .user.type <<<"$pull")
 
+          post_status() {
+            local state=$1 description=$2
+            gh api "repos/${REPO}/statuses/${head_sha}" -f state="$state" -f context=CLA \
+              -f description="${description:0:139}" -f target_url="$RUN_URL" >/dev/null
+            echo "${state}: ${description}"
+            posted=$state
+          }
+          trap '[[ ${posted:-pending} != pending ]] || post_status error "The check failed to run. Re-run the job."' EXIT
+
+          # Replaces an earlier result, so that a run that dies part-way does not leave a success.
+          post_status pending "Checking agreements"
+
+          commit_count=$(jq -er .commits <<<"$pull")
+          if (( commit_count > 250 )); then
+            post_status failure "Over 250 commits. Squash or split this pull request."
+            exit 0
+          fi
+
           # One line per commit author and per committer: the login, or "email:<address>" when
           # that person's email is not linked to a GitHub account. web-flow is skipped: it
           # commits edits made in the web editor, and the author line already names that person.
-          authors_raw=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
-            | jq -r '.[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
+          # Listed by SHA, so a push during the run cannot swap the commits under this status.
+          authors_raw=$(gh api --paginate "repos/${REPO}/compare/main...${head_sha}" \
+            | jq -r '.commits[] | (if .author.login then .author.login else "email:" + .commit.author.email end),
                            (if .committer.login then (.committer.login | select(. != "web-flow"))
-                            else "email:" + .commit.committer.email end)' \
-            | sort -u)
+                            else "email:" + .commit.committer.email end)')
+          # Commit emails can be forged, so a human who opened the PR must have agreed too.
+          [[ "$pr_author_type" == Bot ]] || authors_raw+=$'\n'"$pr_author"
+          authors_raw=$(sed '/^$/d' <<<"$authors_raw" | sort -u)
           mapfile -t authors <<<"$authors_raw"
 
           # All comments on this PR, slurped into one array (pagination prints one array per page).
           comments=$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" | jq -s 'add // []')
 
-          # "<login> <comment url>" for each comment holding the exact sentence on a line of its own.
-          # Quote markers and surrounding whitespace are ignored, so pasting the quoted line from
-          # CONTRIBUTING.md works.
+          # "<login> <comment url>" for each comment whose whole body is the sentence, so that a reply
+          # quoting it among other text does not agree. One leading ">" is allowed: people paste the
+          # quoted line from CONTRIBUTING.md. Long bodies are dropped first: trimming them is slow
+          # enough to run the job into its timeout.
           mapfile -t agreed_here < <(jq -r --arg s "$SENTENCE" \
-            '.[] | select(.body | split("\n") | map(sub("^[>\\s]+"; "") | sub("\\s+$"; "")) | any(. == $s))
+            '.[] | select((.body // "" | length) < 1000)
+                 | select(.body // "" | sub("^\\s+"; "") | sub("\\s+$"; "") | sub("^>[ \\t]*"; "") == $s)
                  | "\(.user.login) \(.html_url)"' <<<"$comments")
 
           ensure_branch() {
@@ -112,8 +139,14 @@ jobs:
           for author in "${authors[@]}"; do
             case "$author" in
               email:*)
+                # renovate-natives.yaml commits as an address with no account, so it cannot agree. Anyone
+                # can forge it, so it passes only on a Renovate PR, where pushing needs write access.
+                [[ "$author" == email:natives-bot@users.noreply.github.com &&
+                  "$pr_author" == "renovate[bot]" ]] && continue
                 missing+=("$author")
-                list+="- a commit by \`${author#email:}\`, whose email is not linked to a GitHub account"$'\n'
+                email=${author#email:}
+                email=${email//\`/}
+                list+="- a commit by \`${email}\`, whose email is not linked to a GitHub account"$'\n'
                 continue ;;
               *'[bot]')
                 [[ "$author" == "$pr_author" && "$pr_author_type" == Bot ]] && continue ;;
@@ -142,7 +175,7 @@ jobs:
             state=failure
             description="Waiting for the CLA from: ${missing[*]}"
             body="${MARKER}
-          Thank you for your pull request. Before it can be merged, each person below needs to read the [Contributor License Agreement](${SERVER_URL}/${REPO}/blob/main/CLA.md) and agree to it by posting this comment on this pull request:
+          Thank you for your pull request. Before it can be merged, each person below needs to read the [Contributor License Agreement](${SERVER_URL}/${REPO}/blob/main/CLA.md) and agree to it by posting a comment on this pull request that holds only this sentence:
 
           > ${SENTENCE}
 
@@ -150,13 +183,12 @@ jobs:
           You only need to do this once; later pull requests pass on their own. If a commit email is not linked to a GitHub account, add it to your account (Settings, Emails), or amend the commit to use an email that is, and push again."
           fi
 
+          # The status goes first, so that a rejected comment cannot lose it.
+          post_status "$state" "$description"
+
           # Only comment when something is missing, or to update a comment posted earlier.
           if [[ -n "$comment_id" ]]; then
             gh api -X PATCH "repos/${REPO}/issues/comments/${comment_id}" -f body="$body" >/dev/null
           elif [[ "$state" == failure ]]; then
             gh api "repos/${REPO}/issues/${PR}/comments" -f body="$body" >/dev/null
           fi
-
-          gh api "repos/${REPO}/statuses/${head_sha}" -f state="$state" -f context=CLA \
-            -f description="${description:0:139}" -f target_url="$RUN_URL" >/dev/null
-          echo "$state: $description"

@@ -105,6 +105,8 @@ cargo build --release -p dengjen-sapi --features ort-dylib --target x86_64-pc-wi
 cargo build --release -p dengjen-sapi --features ort-dylib --target i686-pc-windows-msvc
 ```
 
+The 32-bit build also needs [NASM](https://www.nasm.us) on `PATH`, to assemble the TLS library.
+
 `.github/workflows/sapi.yaml` builds both and stages the 64-bit one with ONNX Runtime, the eSpeak-ng
 data and the Kurmanji voice. It then runs `tests/smoke.ps1`, which speaks through SAPI's `SpVoice`.
 The 32-bit DLL is only compiled.

@@ -1,0 +1,46 @@
+name: Notify the NVDA add-on
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: >-
+      startsWith(github.event.release.tag_name, 'grpc-release-v') &&
+      !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve the version
+        id: resolve
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#grpc-release-v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version: $version" >&2
+            exit 1
+          fi
+          echo "json=$(jq -nc --arg version "$version" '{version: $version}')" >> "$GITHUB_OUTPUT"
+
+      - name: Create the App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          owner: ZirekHQ
+          repositories: dengjen-nvda
+          permission-contents: write
+
+      - name: Dispatch the engine release to the add-on
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ZirekHQ/dengjen-nvda
+          event-type: dengjen-tts-release
+          client-payload: ${{ steps.resolve.outputs.json }}
