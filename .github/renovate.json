@@ -85,6 +85,17 @@
       "enabled": false
     },
     {
+      "description": "the deb is built on the oldest supported Ubuntu LTS so its libc6 minimum installs on newer releases; the supported releases change by hand",
+      "matchFileNames": [
+        ".github/workflows/publish-deb.yaml",
+        ".github/workflows/linux-app.yaml"
+      ],
+      "matchDepNames": [
+        "ubuntu"
+      ],
+      "enabled": false
+    },
+    {
       "description": "AGP checks a minimum Gradle version and the Gradle wrapper update runs against the AGP in the tree, so they must land together",
       "matchFileNames": [
         "bindings/android/**"
