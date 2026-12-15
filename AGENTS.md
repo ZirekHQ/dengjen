@@ -55,6 +55,6 @@ Cross-platform Rust engine for neural speech models: text to speech (Piper, Koko
 
 # Git
 - PRs are squash-merged; the PR title is the commit on `main`. Use a Conventional Commit title ending in `(#issue)` or `NO_ISSUE`.
-- Name branches `<type>/<issue>_<snake_case_description>`, or `<type>/NO_ISSUE_<description>` when no issue exists.
+- Name branches `<type>/<issue>_<snake_case_description>` (`<issue>` is the bare number, e.g. `745`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
 - Contributors must sign the CLA (`CLA.md`).
 - Keep pre-existing issues out of the change; file an issue instead.
