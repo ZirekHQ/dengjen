@@ -140,8 +140,5 @@
       "groupName": "linux app ui crates",
       "automerge": false
     }
-  ],
-  "gitIgnoredAuthors": [
-    "natives-bot@users.noreply.github.com"
   ]
 }
