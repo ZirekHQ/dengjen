@@ -48,11 +48,11 @@ build_sections() {
 
 # A manifest without its dev-dependency tables, which never reach the built libraries.
 strip_dev_dependencies() {
-  awk '/^[[:space:]]*\[/ { skip = ($0 ~ /^[[:space:]]*\[[[:space:]]*(target\..+\.)?dev[-_]dependencies(\..+)?[[:space:]]*\][[:space:]]*(#.*)?$/) } !skip' "$1"
+  awk '/^[[:space:]]*\[/ { h = $0; gsub(/[[:space:]"]|\047/, "", h); skip = (h ~ /^\[(target\..+\.)?dev[-_]dependencies(\..+)?\](#.*)?$/) } !skip' "$1"
 }
 
 aliased() {
-  awk -v old="$1" -v new="$2" '$1 == old && $2 == new { found = 1 } END { exit !found }' "$aliases" 2>/dev/null
+  awk -v old="$1" -v new="$2" '$1 == old && $2 == new { found = 1 } END { exit !found }' "$aliases"
 }
 
 sources() {
@@ -108,11 +108,16 @@ case "${1:-}" in
     base="${2:?usage: $0 --check-bump <base-ref>}"
     git rev-parse --verify -q "${base}^{commit}" > /dev/null \
       || { echo "::error::cannot resolve the base ref ${base}" >&2; exit 1; }
+    [ -r "$aliases" ] || { echo "::error::cannot read ${aliases}" >&2; exit 1; }
+    base_gradle="$(git show "${base}:${gradle}")" \
+      || { echo "::error::cannot read ${gradle} at ${base}" >&2; exit 1; }
     old="$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]' || true)"
     new="$(tr -d '[:space:]' < "$record")"
-    if [ "$old" != "$new" ] \
-      && ! aliased "$old" "$new" \
-      && [ "$(git show "${base}:${gradle}" | nativesVersion)" = "$(nativesVersion < "$gradle")" ]; then
+    alias_status=1
+    if [ "$old" != "$new" ]; then aliased "$old" "$new" && alias_status=0 || alias_status=$?; fi
+    [ "$alias_status" -le 1 ] || { echo "::error::cannot read ${aliases}" >&2; exit 1; }
+    if [ "$old" != "$new" ] && [ "$alias_status" -eq 1 ] \
+      && [ "$(printf '%s\n' "$base_gradle" | nativesVersion)" = "$(nativesVersion < "$gradle")" ]; then
       echo "::error::${record} changed but ${version_key} did not; bump ${version_key} in ${gradle}" >&2
       exit 1
     fi

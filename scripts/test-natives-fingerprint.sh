@@ -99,6 +99,23 @@ hash_is
 absent 'indented'
 absent 'spaced'
 
+manifest '
+["dev-dependencies"]
+quoted = "1"
+
+[dev-dependencies . dotted]
+version = "1"
+
+[target."cfg(unix)".dev-dependencies]
+targeted = "1"
+'
+git -C "$work" add -A
+snapshot
+hash_is
+absent 'quoted'
+absent 'dotted'
+absent 'targeted'
+
 manifest 'tokio = "1"'
 git -C "$work" add -A
 snapshot
@@ -148,7 +165,10 @@ check env NATIVES_KIND=stt "$script" --check-bump HEAD
 
 git -C "$work" checkout -q -- bindings/java
 printf 'new\n' > "$work/bindings/java/natives.fingerprint"
-check "$script" --check-bump root 2> /dev/null
+check test "$(bump_message root | tail -n 1)" = "::error::cannot read bindings/java/build.gradle.kts at root"
+
+rm "$work/bindings/java/natives-fingerprint-aliases"
+check test "$(bump_message HEAD)" = "::error::cannot read bindings/java/natives-fingerprint-aliases"
 
 check test "$(bump_message no-such-ref)" = "::error::cannot resolve the base ref no-such-ref"
 
