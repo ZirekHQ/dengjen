@@ -56,7 +56,6 @@ pub fn java_string(env: &mut Env, s: &JString) -> Result<String, Failure> {
 mod tests {
     use super::*;
     use jni::{InitArgsBuilder, JavaVM};
-    use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -76,60 +75,71 @@ mod tests {
         )
     }
 
-    fn compile_stub(dir: &Path) -> bool {
+    fn jdk_available() -> bool {
+        match Command::new(javac()).arg("-version").status() {
+            Ok(status) if status.success() => true,
+            outcome => {
+                let configured = std::env::var_os("JAVA_HOME").is_some();
+                assert!(!configured, "javac is unusable: {outcome:?}");
+                false
+            }
+        }
+    }
+
+    fn compile_stub(dir: &Path) {
         let source = dir.join("DengjenException.java");
         std::fs::write(&source, THROWING_DENGJEN_EXCEPTION).unwrap();
-        match Command::new(javac())
+        let status = Command::new(javac())
             .arg("-d")
             .arg(dir)
             .arg(source)
             .status()
-        {
-            Ok(status) => {
-                assert!(status.success(), "javac failed: {status}");
-                true
-            }
-            Err(e)
-                if e.kind() == ErrorKind::NotFound && std::env::var_os("JAVA_HOME").is_none() =>
-            {
-                false
-            }
-            Err(e) => panic!("cannot run javac: {e}"),
-        }
+            .unwrap();
+        assert!(status.success(), "javac failed: {status}");
+    }
+
+    fn start_jvm(classpath: &Path) -> JavaVM {
+        let option = format!("-Djava.class.path={}", classpath.display());
+        let args = InitArgsBuilder::new().option(option).build().unwrap();
+        JavaVM::new(args).unwrap()
+    }
+
+    fn take_exception_text(env: &mut Env) -> jni::errors::Result<String> {
+        let pending = env.exception_occurred().expect("no pending exception");
+        env.exception_clear();
+        let text = env
+            .call_method(
+                &pending,
+                jni_str!("toString"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        env.cast_local::<JString>(text)?.try_to_string(env)
+    }
+
+    fn thrown_text(classpath: &Path, failure: &Failure) -> String {
+        start_jvm(classpath)
+            .attach_current_thread(|env| {
+                throw(env, failure);
+                take_exception_text(env)
+            })
+            .unwrap()
     }
 
     #[test]
     fn throws_runtime_exception_when_dengjen_exception_constructor_throws() {
-        let dir = std::env::temp_dir().join(format!("dengjen-jni-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        if !compile_stub(&dir) {
+        if !jdk_available() {
             println!("skipping: no JDK");
             return;
         }
-        let classpath = format!("-Djava.class.path={}", dir.display());
-        let args = InitArgsBuilder::new().option(classpath).build().unwrap();
-        let vm = JavaVM::new(args).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        compile_stub(dir.path());
         let failure = Failure {
             code: 23,
             message: "voice failed".into(),
         };
-        let thrown = vm
-            .attach_current_thread(|env| -> jni::errors::Result<String> {
-                throw(env, &failure);
-                let pending = env.exception_occurred().expect("no pending exception");
-                env.exception_clear();
-                let text = env
-                    .call_method(
-                        &pending,
-                        jni_str!("toString"),
-                        jni_sig!("()Ljava/lang/String;"),
-                        &[],
-                    )?
-                    .l()?;
-                env.cast_local::<JString>(text)?.try_to_string(env)
-            })
-            .unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let thrown = thrown_text(dir.path(), &failure);
         assert_eq!(thrown, "java.lang.RuntimeException: voice failed");
     }
 }

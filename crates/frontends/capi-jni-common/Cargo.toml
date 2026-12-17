@@ -17,3 +17,4 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 jni = { version = "0.22.0", features = ["invocation"] }
+tempfile = "3"

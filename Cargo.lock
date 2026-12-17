@@ -803,6 +803,7 @@ name = "dengjen-capi-jni-common"
 version = "5.1.0"
 dependencies = [
  "jni",
+ "tempfile",
  "workspace-hack",
 ]
 
