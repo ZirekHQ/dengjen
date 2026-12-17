@@ -25,6 +25,16 @@ fn edeng_sentences(engine: &Phonemizer, text: &str) -> Vec<String> {
 }
 
 #[test]
+fn every_fixture_has_rows() {
+    for (index, fixture) in GOLDEN.iter().enumerate() {
+        assert!(
+            fixture.lines().next().is_some(),
+            "golden fixture {index} has no rows"
+        );
+    }
+}
+
+#[test]
 fn golden_inputs_give_the_same_sentences() {
     let engine = edeng_kmr::phonemizer().expect("the Kurmanji pack loads");
     let all_inputs: Vec<&str> = inputs().collect();
