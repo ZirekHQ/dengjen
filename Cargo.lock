@@ -430,7 +430,7 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
- "toml",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -879,6 +879,8 @@ name = "dengjen-kurmanji-phonemizer"
 version = "5.1.0"
 dependencies = [
  "dengjen-tts-core",
+ "edeng",
+ "edeng-kmr",
  "unicode-normalization",
  "workspace-hack",
 ]
@@ -1268,6 +1270,33 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "edeng"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "291bc6acef7d5d76791432a07d55b0078a2a18e059ef8dded0ff8a411f2fa120"
+dependencies = [
+ "edeng-normalize",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "edeng-kmr"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65fc092314332a24df11d8f2578220d75eea57b0f9ea92e6dae7591872543e0e"
+dependencies = [
+ "edeng",
+]
+
+[[package]]
+name = "edeng-normalize"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf6031d923e0d2ce84aeb1d1ebe21c0c9014092c39d4620a3b927a5ddfa5206c"
 
 [[package]]
 name = "either"
@@ -3704,6 +3733,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+dependencies = [
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_parser",
+ "winnow 1.0.5",
+]
+
+[[package]]
 name = "toml_datetime"
 version = "0.7.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4511,12 +4553,14 @@ dependencies = [
  "rustls-webpki",
  "serde",
  "serde_core",
+ "serde_spanned",
  "simd-adler32",
  "simdutf8",
  "smallvec",
  "subtle",
  "syn 2.0.119",
  "syn 3.0.10",
+ "toml_parser",
  "tracing",
  "tracing-core",
  "tracing-subscriber",

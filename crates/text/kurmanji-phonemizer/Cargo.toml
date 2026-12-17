@@ -14,3 +14,7 @@ workspace = true
 dengjen-tts-core = { workspace = true }
 unicode-normalization = "0.1"
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+edeng = "=0.1.0-alpha.1"
+edeng-kmr = "=0.1.0-alpha.1"

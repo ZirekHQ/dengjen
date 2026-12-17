@@ -33,6 +33,8 @@ DENGJEN_ESPEAKNG_DATA_DIRECTORY=/tmp/espeak cargo test -p dengjen-espeak-phonemi
 
 Intended differences, skipped by the parity tests: `Dr.` is read as *doktor* where eSpeak-ng spells *D R*, and `s` plus a combining cedilla is read as `ş` where eSpeak-ng drops the mark. eSpeak-ng also returns a bare `.` sentence for text that is only quote marks; this crate returns none.
 
+`tests/edeng_consumer.rs` checks that the [eDeng](https://github.com/ZirekHQ/eDeng) pre-release on crates.io returns the same sentence strings as this crate for the inputs in `tests/golden*.tsv` and `tests/divergence.tsv`.
+
 ## Support
 
 This crate is part of [Zirek](https://github.com/ZirekHQ). 💖 [Support on Open Collective](https://opencollective.com/zirek)
