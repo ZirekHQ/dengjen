@@ -52,7 +52,7 @@ xref:start-python.adoc[Get started with Python].
 
 |Phonemizers
 |eSpeak-ng, raw text, Hebrew, pinyin; Arabic diacritization via `libtashkeel`
-|eSpeak-ng, fixed to `en-US`
+|eSpeak-ng, language chosen by the voice name prefix (Japanese via `jpreprocess` with the `japanese` feature)
 |eSpeak-ng (`en`, `es`, `fr`, `ja`, `ko`) or pinyin (`zh`)
 |===
 

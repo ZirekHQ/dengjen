@@ -18,7 +18,7 @@ this page covers what the numeric knobs actually change, and which backend to re
 
 |Kokoro
 |None — speed is fixed at `1.0`, voices vary only via precomputed style vectors
-|Hardcoded to English (`en-US`); not configurable
+|Chosen by the voice name prefix; not configurable in the manifest
 |Yes, but by chunking an already-fully-synthesized sentence, not true incremental decoding
 
 |MeloTTS
