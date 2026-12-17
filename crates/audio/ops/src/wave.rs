@@ -1,0 +1,194 @@
+use riff_wave::WaveWriter;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Cursor, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Debug)]
+pub struct WaveWriterError(String);
+
+impl Error for WaveWriterError {}
+
+impl fmt::Display for WaveWriterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+const SAMPLE_WIDTH: u32 = 2;
+/// The WAV block align field (`channels * SAMPLE_WIDTH`) is 16-bit.
+const MAX_CHANNELS: u16 = u16::MAX / 2;
+
+fn fail(message: impl Into<String>) -> WaveWriterError {
+    WaveWriterError(message.into())
+}
+
+// Rejects every format the WAV header cannot express.
+fn channel_count(
+    sample_rate: u32,
+    num_channels: u32,
+    sample_width: u32,
+) -> Result<u16, WaveWriterError> {
+    if sample_width != SAMPLE_WIDTH {
+        return Err(fail(format!(
+            "unsupported sample width {sample_width}: samples are written as 16-bit PCM"
+        )));
+    }
+    let channels = u16::try_from(num_channels)
+        .ok()
+        .filter(|channels| (1..=MAX_CHANNELS).contains(channels))
+        .ok_or_else(|| {
+            fail(format!(
+                "unsupported channel count {num_channels}: expected 1..={MAX_CHANNELS}"
+            ))
+        })?;
+    check_byte_rate(sample_rate, u32::from(channels) * SAMPLE_WIDTH)?;
+    Ok(channels)
+}
+
+fn check_byte_rate(sample_rate: u32, frame_bytes: u32) -> Result<(), WaveWriterError> {
+    let max = u32::MAX / frame_bytes;
+    if (1..=max).contains(&sample_rate) {
+        return Ok(());
+    }
+    Err(fail(format!(
+        "unsupported sample rate {sample_rate}: expected 1..={max}"
+    )))
+}
+
+/// Writes `samples` to `buffer` as a 16-bit PCM WAV stream.
+///
+/// Returns an error unless `sample_width` is 2, `num_channels` is in `1..=32767`, and
+/// `sample_rate` is at least 1 with a byte rate that fits in `u32`, or if writing fails.
+pub fn write_wave_samples_to_buffer<'a, I, B>(
+    buffer: B,
+    samples: I,
+    sample_rate: u32,
+    num_channels: u32,
+    sample_width: u32,
+) -> Result<(), WaveWriterError>
+where
+    I: Iterator<Item = &'a i16>,
+    B: Seek + Write,
+{
+    let channels = channel_count(sample_rate, num_channels, sample_width)?;
+    let bits = (SAMPLE_WIDTH * 8) as u16;
+    let mut writer = WaveWriter::new(channels, sample_rate, bits, buffer)
+        .map_err(|_| fail("could not open the RIFF/WAVE stream for writing"))?;
+    for &sample in samples {
+        writer
+            .write_sample_i16(sample)
+            .map_err(|_| fail("could not append a PCM sample to the WAVE stream"))?;
+    }
+    writer
+        .sync_header()
+        .map_err(|_| fail("could not finalize the RIFF/WAVE chunk sizes"))
+}
+
+/// Saves `samples` as a WAV file at `path`, with the format limits of
+/// [`write_wave_samples_to_buffer`].
+///
+/// A reader sees the old file or the complete new one. The data is synced to disk before the
+/// rename; the directory is not synced.
+pub fn write_wave_samples_to_file<'a, I>(
+    path: &Path,
+    samples: I,
+    sample_rate: u32,
+    num_channels: u32,
+    sample_width: u32,
+) -> Result<(), WaveWriterError>
+where
+    I: Iterator<Item = &'a i16>,
+{
+    let mut encoded = Vec::new();
+    write_wave_samples_to_buffer(
+        Cursor::new(&mut encoded),
+        samples,
+        sample_rate,
+        num_channels,
+        sample_width,
+    )?;
+    replace_file(path, &encoded)
+}
+
+fn replace_file(path: &Path, contents: &[u8]) -> Result<(), WaveWriterError> {
+    replace_file_with(path, |file| write_synced(file, contents))
+}
+
+fn replace_file_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<(), WaveWriterError> {
+    let temp = temp_sibling(path);
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|source| {
+            fail(format!(
+                "could not create wave file `{}`: {source}",
+                temp.display()
+            ))
+        })?;
+    let written = write(&mut file);
+    drop(file);
+    written
+        .map_err(|source| discard(&temp, "could not write wave bytes to", &temp, &source))
+        .and_then(|()| {
+            std::fs::rename(&temp, path)
+                .map_err(|source| discard(&temp, "could not finalize wave file", path, &source))
+        })
+}
+
+fn write_synced(file: &mut File, contents: &[u8]) -> io::Result<()> {
+    file.write_all(contents)?;
+    file.sync_all()
+}
+
+fn discard(temp: &Path, action: &str, subject: &Path, source: &io::Error) -> WaveWriterError {
+    // The failure being reported matters more than a failed cleanup.
+    let _ = std::fs::remove_file(temp);
+    fail(format!("{action} `{}`: {source}", subject.display()))
+}
+
+/// A hidden name next to `path`, unique per process and call, so the rename stays on one volume.
+fn temp_sibling(path: &Path) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".{}.{unique}.tmp", std::process::id()));
+    path.with_file_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule155_failed_write_keeps_the_old_file_and_removes_the_temp_file() {
+        let dir = std::env::temp_dir().join(format!("dengjen-failed-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.wav");
+        std::fs::write(&path, b"old").unwrap();
+
+        let error = replace_file_with(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(io::Error::other("disk full"))
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.starts_with("could not write wave bytes to `"),
+            "{error}"
+        );
+        assert!(error.ends_with("disk full"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

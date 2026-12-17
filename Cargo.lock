@@ -792,7 +792,6 @@ version = "5.1.0"
 dependencies = [
  "divan",
  "libsonic",
- "once_cell",
  "proptest",
  "riff-wave",
  "workspace-hack",
