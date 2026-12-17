@@ -109,7 +109,8 @@ case "${1:-}" in
     git rev-parse --verify -q "${base}^{commit}" > /dev/null \
       || { echo "::error::cannot resolve the base ref ${base}" >&2; exit 1; }
     [ -r "$aliases" ] || { echo "::error::cannot read ${aliases}" >&2; exit 1; }
-    base_gradle="$(git show "${base}:${gradle}")" \
+    [ -r "$gradle" ] || { echo "::error::cannot read ${gradle}" >&2; exit 1; }
+    base_gradle="$(git show "${base}:${gradle}" 2>/dev/null)" \
       || { echo "::error::cannot read ${gradle} at ${base}" >&2; exit 1; }
     old="$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]' || true)"
     new="$(tr -d '[:space:]' < "$record")"

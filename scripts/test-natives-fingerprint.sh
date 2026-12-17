@@ -165,10 +165,14 @@ check env NATIVES_KIND=stt "$script" --check-bump HEAD
 
 git -C "$work" checkout -q -- bindings/java
 printf 'new\n' > "$work/bindings/java/natives.fingerprint"
-check test "$(bump_message root | tail -n 1)" = "::error::cannot read bindings/java/build.gradle.kts at root"
+check test "$(bump_message root)" = "::error::cannot read bindings/java/build.gradle.kts at root"
 
 rm "$work/bindings/java/natives-fingerprint-aliases"
 check test "$(bump_message HEAD)" = "::error::cannot read bindings/java/natives-fingerprint-aliases"
+
+: > "$work/bindings/java/natives-fingerprint-aliases"
+rm "$work/bindings/java/build.gradle.kts"
+check test "$(bump_message HEAD)" = "::error::cannot read bindings/java/build.gradle.kts"
 
 check test "$(bump_message no-such-ref)" = "::error::cannot resolve the base ref no-such-ref"
 
