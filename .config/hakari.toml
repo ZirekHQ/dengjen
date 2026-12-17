@@ -27,8 +27,11 @@ platforms = [
 # ort/ort-sys pick which ONNX Runtime binary to download via build-script feature checks;
 # the workspace-wide feature union broke that selection. An explicit version is required here --
 # Cargo's semver "*" (the default) never matches a pre-release like ort's 2.0.0-rc.N.
+#
+# capi-jni-common's dev-only jni "invocation" feature must not be unified into the Android builds.
 [final-excludes]
 third-party = [
+    { name = "jni", version = "0.22" },
     { name = "ort", version = "2.0.0-rc.15" },
     { name = "ort-sys", version = "2.0.0-rc.15" },
 ]
