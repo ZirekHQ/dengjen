@@ -11,7 +11,7 @@ use windows::Win32::Media::Speech::{
     SPVTEXTFRAG,
 };
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
-use windows_core::{implement, w, Ref, GUID, HRESULT};
+use windows_core::{implement, w, AgileReference, Ref, GUID, HRESULT};
 
 use super::guard;
 use super::site::EngineSite;
@@ -27,7 +27,7 @@ const SPDFID_WAVE_FORMAT_EX: GUID = GUID::from_u128(0xC31ADBAE_527F_4FF5_A230_F6
 
 #[derive(Default)]
 struct State {
-    token: Option<ISpObjectToken>,
+    token: Option<AgileReference<ISpObjectToken>>,
     config_path: Option<PathBuf>,
     sample_rate: u32,
     engine: Option<Arc<Engine>>,
@@ -195,7 +195,7 @@ impl ISpTTSEngine_Impl for Voice_Impl {
 impl ISpObjectWithToken_Impl for Voice_Impl {
     fn SetObjectToken(&self, token: Ref<ISpObjectToken>) -> windows_core::Result<()> {
         guard(|| {
-            let token = token.ok()?.clone();
+            let token = token.ok()?;
             // SAFETY: a plain COM call; the value name is a static NUL-terminated string, the same
             // name as `registration::VOICE_PATH_VALUE`.
             let value = unsafe { token.GetStringValue(w!("VoicePath")) }?;
@@ -208,6 +208,7 @@ impl ISpObjectWithToken_Impl for Voice_Impl {
                 path.map_err(|_| windows_core::Error::new(E_FAIL, "VoicePath is not UTF-16"))?,
             );
             let sample_rate = registration::sample_rate(&config_path).map_err(failure)?;
+            let token = AgileReference::new(token)?;
             let mut state = self.state();
             *state = State {
                 token: Some(token),
@@ -227,10 +228,10 @@ impl ISpObjectWithToken_Impl for Voice_Impl {
 
     fn GetObjectToken(&self) -> windows_core::Result<ISpObjectToken> {
         guard(|| {
-            self.state()
-                .token
-                .clone()
-                .ok_or_else(|| SPERR_UNINITIALIZED.into())
+            let token = self.state().token.clone();
+            token
+                .ok_or_else(|| windows_core::Error::from(SPERR_UNINITIALIZED))?
+                .resolve()
         })
     }
 }
