@@ -4,6 +4,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail=0
+script="$work/scripts/natives-fingerprint.sh"
+out="$work/sources.out"
 
 check() {
   if ! "$@"; then echo "FAIL: $*" >&2; fail=1; fi
@@ -23,29 +25,48 @@ default = []
 EOF
 }
 
-sources_hash() { "$work/scripts/natives-fingerprint.sh" --sources | sha256sum | cut -d' ' -f1; }
+git_commit() { git -C "$work" -c user.name=t -c user.email=t@example.com commit -q "$@"; }
+
+snapshot() {
+  "$script" --sources > "$out"
+  sha256sum "$out" | cut -d' ' -f1 > "$work/sources.hash"
+}
+
+hash_is() { [ "$(cat "$work/sources.hash")" = "$base" ] || { echo "FAIL: the sources hash changed" >&2; fail=1; }; }
+hash_differs() { [ "$(cat "$work/sources.hash")" != "$base" ] || { echo "FAIL: the sources hash did not change" >&2; fail=1; }; }
+present() { grep -qxF -- "$1" "$out" || { echo "FAIL: sources lack '$1'" >&2; fail=1; }; }
+absent() { ! grep -qF -- "$1" "$out" || { echo "FAIL: sources hold '$1'" >&2; fail=1; }; }
+
+bump_message() { { "$script" --check-bump "$1" > /dev/null; } 2>&1 || true; }
+bump_error() { echo "::error::bindings/java/$1.fingerprint changed but $2 did not; bump $2 in bindings/java/build.gradle.kts"; }
 
 mkdir -p "$work/scripts" "$work/crates/dengjen/a" "$work/bindings/java"
 cd "$work"
+git init -q -b main
+git_commit --allow-empty -m root
+git branch root
 cp "$here/natives-fingerprint.sh" "$work/scripts/"
 printf '[workspace.package]\nversion = "1.0.0"\n' > "$work/Cargo.toml"
-printf 'val nativesVersion = "1.0.1"\n' > "$work/bindings/java/build.gradle.kts"
+printf 'val nativesVersion = "1.0.1"\nval sttNativesVersion = "2.0.1"\n' > "$work/bindings/java/build.gradle.kts"
 printf 'old\n' > "$work/bindings/java/natives.fingerprint"
+printf 'stt-old\n' > "$work/bindings/java/stt-natives.fingerprint"
 : > "$work/bindings/java/natives-fingerprint-aliases"
 manifest ""
-git -C "$work" init -q -b main
-git -C "$work" -c user.name=t -c user.email=t@example.com add -A
-git -C "$work" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$work" add -A
+git_commit -m base
 
-base="$(sources_hash)"
+snapshot
+base="$(cat "$work/sources.hash")"
+present 'serde = "1"'
 
 manifest '
 [dev-dependencies]
 edeng = "1"
 '
 git -C "$work" add -A
-check test "$(sources_hash)" = "$base"
+snapshot
+hash_is
+absent 'edeng'
 
 manifest "
 [target.'cfg(unix)'.dev-dependencies]
@@ -59,11 +80,30 @@ features = [\"x\"]
 version = \"2\"
 "
 git -C "$work" add -A
-check test "$(sources_hash)" = "$base"
+snapshot
+hash_is
+absent 'tempfile'
+absent 'edeng-kmr'
+absent 'other'
+
+manifest '
+  [dev-dependencies]
+  indented = "1"
+
+[ dev-dependencies ]
+spaced = "1"
+'
+git -C "$work" add -A
+snapshot
+hash_is
+absent 'indented'
+absent 'spaced'
 
 manifest 'tokio = "1"'
 git -C "$work" add -A
-check test "$(sources_hash)" != "$base"
+snapshot
+hash_differs
+present 'tokio = "1"'
 
 manifest '
 [dev-dependencies]
@@ -73,23 +113,45 @@ edeng = "1"
 cc = "1"
 '
 git -C "$work" add -A
-check test "$(sources_hash)" != "$base"
+snapshot
+hash_differs
+present '[build-dependencies]'
+present 'cc = "1"'
+absent 'edeng'
 
-want="::error::bindings/java/natives.fingerprint changed but nativesVersion did not; bump nativesVersion in bindings/java/build.gradle.kts"
 printf 'new\n' > "$work/bindings/java/natives.fingerprint"
-got="$("$work/scripts/natives-fingerprint.sh" --check-bump HEAD 2>&1 >/dev/null || true)"
-check test "$got" = "$want"
+check test "$(bump_message HEAD)" = "$(bump_error natives nativesVersion)"
 
 printf 'old new\n' > "$work/bindings/java/natives-fingerprint-aliases"
-check "$work/scripts/natives-fingerprint.sh" --check-bump HEAD
+check "$script" --check-bump HEAD
 
 printf 'older new\n' > "$work/bindings/java/natives-fingerprint-aliases"
-if "$work/scripts/natives-fingerprint.sh" --check-bump HEAD 2>/dev/null; then
-  echo "FAIL: an alias for a different old fingerprint was accepted" >&2; fail=1
-fi
+check test "$(bump_message HEAD)" = "$(bump_error natives nativesVersion)"
+
+printf 'old newer\n' > "$work/bindings/java/natives-fingerprint-aliases"
+check test "$(bump_message HEAD)" = "$(bump_error natives nativesVersion)"
 
 : > "$work/bindings/java/natives-fingerprint-aliases"
-printf 'val nativesVersion = "1.0.2"\n' > "$work/bindings/java/build.gradle.kts"
-check "$work/scripts/natives-fingerprint.sh" --check-bump HEAD
+printf 'val nativesVersion = "1.0.2"\nval sttNativesVersion = "2.0.1"\n' > "$work/bindings/java/build.gradle.kts"
+check "$script" --check-bump HEAD
+
+git -C "$work" checkout -q -- bindings/java
+printf 'stt-new\n' > "$work/bindings/java/stt-natives.fingerprint"
+check test "$(NATIVES_KIND=stt bump_message HEAD)" = "$(bump_error stt-natives sttNativesVersion)"
+
+printf 'stt-old stt-new\n' > "$work/bindings/java/natives-fingerprint-aliases"
+check env NATIVES_KIND=stt "$script" --check-bump HEAD
+
+: > "$work/bindings/java/natives-fingerprint-aliases"
+printf 'val nativesVersion = "1.0.1"\nval sttNativesVersion = "2.0.2"\n' > "$work/bindings/java/build.gradle.kts"
+check env NATIVES_KIND=stt "$script" --check-bump HEAD
+
+git -C "$work" checkout -q -- bindings/java
+printf 'new\n' > "$work/bindings/java/natives.fingerprint"
+check "$script" --check-bump root 2> /dev/null
+
+check test "$(bump_message no-such-ref)" = "::error::cannot resolve the base ref no-such-ref"
+
+check test "$(NATIVES_KIND=other "$script" --check-bump HEAD 2>&1 > /dev/null || true)" = "unknown NATIVES_KIND 'other'"
 
 exit "$fail"

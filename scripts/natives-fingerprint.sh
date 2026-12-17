@@ -48,7 +48,11 @@ build_sections() {
 
 # A manifest without its dev-dependency tables, which never reach the built libraries.
 strip_dev_dependencies() {
-  awk '/^\[/ { skip = ($0 ~ /^\[(target\..+\.)?dev[-_]dependencies(\..+)?\][[:space:]]*(#.*)?$/) } !skip' "$1"
+  awk '/^[[:space:]]*\[/ { skip = ($0 ~ /^[[:space:]]*\[[[:space:]]*(target\..+\.)?dev[-_]dependencies(\..+)?[[:space:]]*\][[:space:]]*(#.*)?$/) } !skip' "$1"
+}
+
+aliased() {
+  awk -v old="$1" -v new="$2" '$1 == old && $2 == new { found = 1 } END { exit !found }' "$aliases" 2>/dev/null
 }
 
 sources() {
@@ -102,10 +106,12 @@ case "${1:-}" in
     ;;
   --check-bump)
     base="${2:?usage: $0 --check-bump <base-ref>}"
-    old="$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]')"
+    git rev-parse --verify -q "${base}^{commit}" > /dev/null \
+      || { echo "::error::cannot resolve the base ref ${base}" >&2; exit 1; }
+    old="$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]' || true)"
     new="$(tr -d '[:space:]' < "$record")"
     if [ "$old" != "$new" ] \
-      && ! grep -qxE "${old}[[:space:]]+${new}" "$aliases" \
+      && ! aliased "$old" "$new" \
       && [ "$(git show "${base}:${gradle}" | nativesVersion)" = "$(nativesVersion < "$gradle")" ]; then
       echo "::error::${record} changed but ${version_key} did not; bump ${version_key} in ${gradle}" >&2
       exit 1

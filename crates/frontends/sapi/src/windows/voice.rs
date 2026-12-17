@@ -208,7 +208,9 @@ impl ISpObjectWithToken_Impl for Voice_Impl {
                 path.map_err(|_| windows_core::Error::new(E_FAIL, "VoicePath is not UTF-16"))?,
             );
             let sample_rate = registration::sample_rate(&config_path).map_err(failure)?;
-            let token = AgileReference::new(token)?;
+            let token = AgileReference::new(token).map_err(|e| {
+                windows_core::Error::new(e.code(), "cannot make the object token agile")
+            })?;
             let mut state = self.state();
             *state = State {
                 token: Some(token),
