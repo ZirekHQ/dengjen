@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fingerprints everything that determines the Java native libraries: the sources of the crates
 # the selected natives kind links (workspace version lines stripped, so a version bump alone is not
-# a native change) and the third-party crates the published build links.
+# a native change; dev-dependency tables stripped, since they never reach the libraries) and the
+# third-party crates the published build links.
 #
 # The root Cargo.toml counts only for the sections that change how code is built ([workspace.package]
 # and [profile.*]); its member list and [workspace.dependencies] would make every new workspace
@@ -11,8 +12,10 @@
 #   natives-fingerprint.sh            print the fingerprint
 #   natives-fingerprint.sh --update   rewrite the kind's record file
 #   natives-fingerprint.sh --check    fail when the committed fingerprint is stale
+#   natives-fingerprint.sh --sources  print the hashed sources, without running cargo
 #   natives-fingerprint.sh --check-bump <base-ref>
-#                                     fail when the fingerprint changed but the kind's version did not
+#                                     fail when the fingerprint changed but the kind's version did not,
+#                                     unless natives-fingerprint-aliases pairs the old and new fingerprint
 #
 # NATIVES_KIND=tts (default) uses natives.fingerprint and nativesVersion; NATIVES_KIND=stt uses
 # stt-natives.fingerprint and sttNativesVersion (dengjen-stt-natives).
@@ -20,6 +23,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 gradle=bindings/java/build.gradle.kts
+aliases=bindings/java/natives-fingerprint-aliases
 case "${NATIVES_KIND:-tts}" in
   tts)
     record=bindings/java/natives.fingerprint
@@ -42,6 +46,15 @@ build_sections() {
     | sed -E 's/version = "[^"]*"//'
 }
 
+# A manifest without its dev-dependency tables, which never reach the built libraries.
+strip_dev_dependencies() {
+  awk '/^[[:space:]]*\[/ { h = $0; gsub(/[[:space:]"]|\047/, "", h); skip = (h ~ /^\[(target\..+\.)?dev[-_]dependencies(\..+)?\](#.*)?$/) } !skip' "$1"
+}
+
+aliased() {
+  awk -v old="$1" -v new="$2" '$1 == old && $2 == new { found = 1 } END { exit !found }' "$aliases"
+}
+
 sources() {
   printf '== Cargo.toml (build sections)\n'
   build_sections Cargo.toml
@@ -56,7 +69,7 @@ sources() {
     | while read -r file; do
         printf '== %s\n' "$file"
         case "$file" in
-          *.toml) sed -E 's/version = "[^"]*"//' "$file" ;;
+          *.toml) strip_dev_dependencies "$file" | sed -E 's/version = "[^"]*"//' ;;
           *) cat "$file" ;;
         esac
       done
@@ -82,6 +95,7 @@ nativesVersion() { grep -m1 "^val ${version_key} = "; }
 
 case "${1:-}" in
   "") fingerprint ;;
+  --sources) sources ;;
   --update) fingerprint > "$record"; echo "updated $record" ;;
   --check)
     if [ "$(fingerprint)" != "$(tr -d '[:space:]' < "$record")" ]; then
@@ -92,11 +106,22 @@ case "${1:-}" in
     ;;
   --check-bump)
     base="${2:?usage: $0 --check-bump <base-ref>}"
-    if [ "$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]')" != "$(tr -d '[:space:]' < "$record")" ] \
-      && [ "$(git show "${base}:${gradle}" | nativesVersion)" = "$(nativesVersion < "$gradle")" ]; then
+    git rev-parse --verify -q "${base}^{commit}" > /dev/null \
+      || { echo "::error::cannot resolve the base ref ${base}" >&2; exit 1; }
+    [ -r "$aliases" ] || { echo "::error::cannot read ${aliases}" >&2; exit 1; }
+    [ -r "$gradle" ] || { echo "::error::cannot read ${gradle}" >&2; exit 1; }
+    base_gradle="$(git show "${base}:${gradle}" 2>/dev/null)" \
+      || { echo "::error::cannot read ${gradle} at ${base}" >&2; exit 1; }
+    old="$(git show "${base}:${record}" 2>/dev/null | tr -d '[:space:]' || true)"
+    new="$(tr -d '[:space:]' < "$record")"
+    alias_status=1
+    if [ "$old" != "$new" ]; then aliased "$old" "$new" && alias_status=0 || alias_status=$?; fi
+    [ "$alias_status" -le 1 ] || { echo "::error::cannot read ${aliases}" >&2; exit 1; }
+    if [ "$old" != "$new" ] && [ "$alias_status" -eq 1 ] \
+      && [ "$(printf '%s\n' "$base_gradle" | nativesVersion)" = "$(nativesVersion < "$gradle")" ]; then
       echo "::error::${record} changed but ${version_key} did not; bump ${version_key} in ${gradle}" >&2
       exit 1
     fi
     ;;
-  *) echo "usage: $0 [--update|--check|--check-bump <base-ref>]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--update|--check|--sources|--check-bump <base-ref>]" >&2; exit 2 ;;
 esac
