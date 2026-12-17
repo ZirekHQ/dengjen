@@ -25,7 +25,7 @@ runs:
       uses: ./.github/actions/setup-android-ndk # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
     - name: Install cargo-ndk
       shell: bash
-      run: cargo install cargo-ndk --locked
+      run: cargo install cargo-ndk --version 4.1.2 --locked
     - name: Build the native libraries
       shell: bash
       env:

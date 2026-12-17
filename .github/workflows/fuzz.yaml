@@ -23,6 +23,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
+  NIGHTLY: nightly-2026-12-15
 
 jobs:
   fuzz:
@@ -47,8 +48,8 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: |
-          rustup toolchain install nightly --profile minimal --no-self-update --component rust-src
-          rustup default nightly
+          rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update --component rust-src
+          rustup default "$NIGHTLY"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: locate espeak-ng-data directory
         run: |
@@ -58,7 +59,7 @@ jobs:
             exit 1
           fi
           echo "DENGJEN_ESPEAKNG_DATA_DIRECTORY=$data_dir" >> "$GITHUB_ENV"
-      - run: cargo install cargo-fuzz --locked
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
       - name: restore corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -71,7 +72,7 @@ jobs:
           FUZZ_TARGET: ${{ matrix.target }}
           FUZZ_SECONDS: ${{ inputs.seconds || '120' }}
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/lsan-espeak.supp
-        run: cargo +nightly fuzz run "$FUZZ_TARGET" -- -max_total_time="$FUZZ_SECONDS"
+        run: cargo "+$NIGHTLY" fuzz run "$FUZZ_TARGET" -- -max_total_time="$FUZZ_SECONDS"
       - name: save corpus
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
