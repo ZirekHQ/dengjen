@@ -11,8 +11,12 @@ const GOLDEN: [&str; 4] = [
 
 fn inputs() -> impl Iterator<Item = &'static str> {
     let rows = GOLDEN.iter().flat_map(|fixture| fixture.lines());
-    rows.filter_map(|line| line.split_once('\t'))
-        .map(|(input, _)| input)
+    rows.map(|line| {
+        let (input, _) = line
+            .split_once('\t')
+            .unwrap_or_else(|| panic!("fixture row must be input<TAB>expected: {line:?}"));
+        input
+    })
 }
 
 fn edeng_sentences(engine: &Phonemizer, text: &str) -> Vec<String> {
@@ -23,7 +27,10 @@ fn edeng_sentences(engine: &Phonemizer, text: &str) -> Vec<String> {
 #[test]
 fn golden_inputs_give_the_same_sentences() {
     let engine = edeng_kmr::phonemizer().expect("the Kurmanji pack loads");
-    let diffs: Vec<String> = inputs()
+    let all_inputs: Vec<&str> = inputs().collect();
+    assert!(!all_inputs.is_empty(), "no fixture rows were read");
+    let diffs: Vec<String> = all_inputs
+        .into_iter()
         .filter_map(|input| {
             let want = text_to_kurmanji_phonemes(input).unwrap().to_vec();
             let got = edeng_sentences(&engine, input);
