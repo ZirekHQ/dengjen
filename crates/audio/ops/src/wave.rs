@@ -20,8 +20,9 @@ impl fmt::Display for WaveWriterError {
 const SAMPLE_WIDTH: u32 = 2;
 /// The WAV block align field (`channels * SAMPLE_WIDTH`) is 16-bit.
 const MAX_CHANNELS: u16 = u16::MAX / 2;
-/// The 32-bit RIFF chunk size counts 36 header bytes and the sample data.
-const MAX_SAMPLES: usize = ((u32::MAX - 36) / SAMPLE_WIDTH) as usize;
+const HEADER_BYTES: u32 = 44;
+/// The encoder limits the whole file, header included, to `u32::MAX` bytes.
+const MAX_SAMPLES: usize = ((u32::MAX - HEADER_BYTES) / SAMPLE_WIDTH) as usize;
 /// Counts chars, not bytes: at 4 bytes each, a temporary file name stays below the 255-byte limit
 /// of common file systems.
 const TEMP_STEM_CHARS: usize = 48;
@@ -124,7 +125,7 @@ fn whole_frames<'a>(
 ///
 /// Returns an error before writing unless `sample_width` is 2, `num_channels` is in `1..=32767`,
 /// `sample_rate` is at least 1 with a byte rate that fits in `u32`, `buffer` is at position 0, and
-/// `samples` fill whole frames and number at most 2147483629. Also returns an error if the samples
+/// `samples` fill whole frames and number at most 2147483625. Also returns an error if the samples
 /// cannot be held in memory or writing fails.
 pub fn write_wave_samples_to_buffer<'a, I, B>(
     buffer: B,
@@ -141,13 +142,22 @@ where
     let mut buffer = buffer;
     check_at_start(&mut buffer)?;
     let samples = whole_frames(samples, channels)?;
+    encode(buffer, &samples, sample_rate, channels)
+}
+
+fn encode(
+    buffer: impl Seek + Write,
+    samples: &[i16],
+    sample_rate: u32,
+    channels: u16,
+) -> Result<(), WaveWriterError> {
     let bits = (SAMPLE_WIDTH * 8) as u16;
     let mut writer = WaveWriter::new(channels, sample_rate, bits, buffer).map_err(|source| {
         fail(format!(
             "could not open the RIFF/WAVE stream for writing: {source}"
         ))
     })?;
-    for sample in samples {
+    for &sample in samples {
         writer.write_sample_i16(sample).map_err(|source| {
             fail(format!(
                 "could not append a PCM sample to the WAVE stream: {source}"
@@ -161,8 +171,21 @@ where
     })
 }
 
+/// Room for the whole file of `samples` samples, so that encoding never grows the buffer.
+fn file_buffer(samples: usize) -> Result<Vec<u8>, WaveWriterError> {
+    let bytes = HEADER_BYTES as usize + samples * SAMPLE_WIDTH as usize;
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(bytes)
+        .map_err(|source| fail(format!("could not hold the WAV file in memory: {source}")))?;
+    Ok(buffer)
+}
+
 /// Saves `samples` as a WAV file at `path`, with the format limits of
 /// [`write_wave_samples_to_buffer`].
+///
+/// Returns an error if the samples or the encoded file cannot be held in memory, or if writing
+/// fails.
 ///
 /// A reader sees the old file or the complete new one. The data is synced to disk before the
 /// rename; the directory is not synced.
@@ -176,14 +199,10 @@ pub fn write_wave_samples_to_file<'a, I>(
 where
     I: Iterator<Item = &'a i16>,
 {
-    let mut encoded = Vec::new();
-    write_wave_samples_to_buffer(
-        Cursor::new(&mut encoded),
-        samples,
-        sample_rate,
-        num_channels,
-        sample_width,
-    )?;
+    let channels = channel_count(sample_rate, num_channels, sample_width)?;
+    let samples = whole_frames(samples, channels)?;
+    let mut encoded = file_buffer(samples.len())?;
+    encode(Cursor::new(&mut encoded), &samples, sample_rate, channels)?;
     replace_file(path, &encoded)
 }
 
@@ -300,6 +319,18 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "too many samples: a WAV file holds at most 2"
+        );
+    }
+
+    #[test]
+    fn a_file_that_does_not_fit_in_memory_is_an_error() {
+        let error = file_buffer(isize::MAX as usize / 2)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.starts_with("could not hold the WAV file in memory: "),
+            "{error}"
         );
     }
 

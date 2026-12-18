@@ -70,15 +70,15 @@ fn rule108_rejects_an_incomplete_frame() {
 fn rejects_more_samples_than_a_wav_file_can_hold() {
     let sample = 0i16;
     let mut bytes = Vec::new();
-    let endless = std::iter::repeat_n(&sample, usize::MAX);
+    let one_too_many = std::iter::repeat_n(&sample, 2_147_483_626);
 
-    let error = write_wave_samples_to_buffer(Cursor::new(&mut bytes), endless, 8000, 1, 2)
+    let error = write_wave_samples_to_buffer(Cursor::new(&mut bytes), one_too_many, 8000, 1, 2)
         .unwrap_err()
         .to_string();
 
     assert_eq!(
         error,
-        "too many samples: a WAV file holds at most 2147483629"
+        "too many samples: a WAV file holds at most 2147483625"
     );
     assert!(bytes.is_empty());
 }
