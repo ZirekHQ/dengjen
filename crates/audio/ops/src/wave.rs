@@ -20,6 +20,8 @@ impl fmt::Display for WaveWriterError {
 const SAMPLE_WIDTH: u32 = 2;
 /// The WAV block align field (`channels * SAMPLE_WIDTH`) is 16-bit.
 const MAX_CHANNELS: u16 = u16::MAX / 2;
+/// The 32-bit RIFF chunk size counts 36 header bytes and the sample data.
+const MAX_SAMPLES: usize = ((u32::MAX - 36) / SAMPLE_WIDTH) as usize;
 /// Counts chars, not bytes: at 4 bytes each, a temporary file name stays below the 255-byte limit
 /// of common file systems.
 const TEMP_STEM_CHARS: usize = 48;
@@ -74,11 +76,41 @@ fn check_at_start(buffer: &mut impl Seek) -> Result<(), WaveWriterError> {
     )))
 }
 
+fn too_many_samples(max: usize) -> WaveWriterError {
+    fail(format!("too many samples: a WAV file holds at most {max}"))
+}
+
+fn reserve(samples: &mut Vec<i16>, additional: usize) -> Result<(), WaveWriterError> {
+    samples
+        .try_reserve(additional)
+        .map_err(|source| fail(format!("could not hold the samples in memory: {source}")))
+}
+
+fn collect_bounded<'a>(
+    samples: impl Iterator<Item = &'a i16>,
+    max: usize,
+) -> Result<Vec<i16>, WaveWriterError> {
+    let expected = samples.size_hint().0;
+    if expected > max {
+        return Err(too_many_samples(max));
+    }
+    let mut collected = Vec::new();
+    reserve(&mut collected, expected)?;
+    for &sample in samples {
+        if collected.len() == max {
+            return Err(too_many_samples(max));
+        }
+        reserve(&mut collected, 1)?;
+        collected.push(sample);
+    }
+    Ok(collected)
+}
+
 fn whole_frames<'a>(
     samples: impl Iterator<Item = &'a i16>,
     channels: u16,
 ) -> Result<Vec<i16>, WaveWriterError> {
-    let samples: Vec<i16> = samples.copied().collect();
+    let samples = collect_bounded(samples, MAX_SAMPLES)?;
     if samples.len().is_multiple_of(usize::from(channels)) {
         return Ok(samples);
     }
@@ -91,8 +123,9 @@ fn whole_frames<'a>(
 /// Writes `samples` to `buffer` as a 16-bit PCM WAV stream.
 ///
 /// Returns an error before writing unless `sample_width` is 2, `num_channels` is in `1..=32767`,
-/// `sample_rate` is at least 1 with a byte rate that fits in `u32`, `buffer` is at position 0 and
-/// `samples` fill whole frames. Also returns an error if writing fails.
+/// `sample_rate` is at least 1 with a byte rate that fits in `u32`, `buffer` is at position 0, and
+/// `samples` fill whole frames and number at most 2147483629. Also returns an error if the samples
+/// cannot be held in memory or writing fails.
 pub fn write_wave_samples_to_buffer<'a, I, B>(
     buffer: B,
     samples: I,
@@ -254,6 +287,20 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn collection_stops_at_the_limit_when_the_length_is_unknown() {
+        let data = [1i16, 2, 3];
+        let unsized_samples = || data.iter().filter(|_| true);
+
+        assert_eq!(collect_bounded(unsized_samples(), 3).unwrap(), data);
+        assert_eq!(
+            collect_bounded(unsized_samples(), 2)
+                .unwrap_err()
+                .to_string(),
+            "too many samples: a WAV file holds at most 2"
+        );
     }
 
     #[test]

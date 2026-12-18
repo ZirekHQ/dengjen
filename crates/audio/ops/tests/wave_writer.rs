@@ -67,6 +67,23 @@ fn rule108_rejects_an_incomplete_frame() {
 }
 
 #[test]
+fn rejects_more_samples_than_a_wav_file_can_hold() {
+    let sample = 0i16;
+    let mut bytes = Vec::new();
+    let endless = std::iter::repeat_n(&sample, usize::MAX);
+
+    let error = write_wave_samples_to_buffer(Cursor::new(&mut bytes), endless, 8000, 1, 2)
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        error,
+        "too many samples: a WAV file holds at most 2147483629"
+    );
+    assert!(bytes.is_empty());
+}
+
+#[test]
 fn rule108_stereo_header_and_data() {
     let (result, bytes) = encode(&DATA[..4], 44100, 2, 2);
     assert_eq!(result, Ok(()));
