@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -37,6 +35,9 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // A panic here would replace the failure of the test itself.
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove `{}`: {error}", self.0.display());
+        }
     }
 }

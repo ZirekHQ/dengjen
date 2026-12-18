@@ -10,6 +10,18 @@ const OUTPUT_GAIN: f32 = 1.25;
 #[must_use]
 pub struct AudioSamples(Vec<f32>);
 
+fn finite_or_silence(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample
+    } else {
+        0.0
+    }
+}
+
+fn scale(sample: &mut f32, gain: f32) {
+    *sample = finite_or_silence(*sample) * gain;
+}
+
 /// Quarter sine rising from 0 at `position` 0 to 1 at `position == span`.
 fn fade_gain(position: usize, span: f32) -> f32 {
     (position as f32 / span * PI / 2.0).sin()
@@ -19,7 +31,14 @@ fn apply_fade<'a>(samples: impl Iterator<Item = &'a mut f32>, length: usize, spa
     samples
         .take(length)
         .enumerate()
-        .for_each(|(position, sample)| *sample *= fade_gain(position, span));
+        .for_each(|(position, sample)| scale(sample, fade_gain(position, span)));
+}
+
+fn overlap_gain(offset: usize, span: f32) -> f32 {
+    if span == 0.0 {
+        return 0.5;
+    }
+    offset as f32 / span
 }
 
 // NaN and infinities become silence.
@@ -112,29 +131,50 @@ impl AudioSamples {
         self.0
             .iter_mut()
             .zip(gains)
-            .for_each(|(sample, gain)| *sample *= gain);
+            .for_each(|(sample, gain)| scale(sample, gain));
         Ok(())
     }
 
     /// Linear crossfade of this tail into the head of `other`; a 1-sample overlap averages.
+    /// Non-finite samples in the overlap count as silence. For mono audio; see
+    /// [`Self::overlap_frames_with`] for interleaved audio.
     pub fn overlap_with(&mut self, other: &mut Self, overlap_len: usize) {
         let overlap = overlap_len.min(self.len()).min(other.len());
+        self.blend_tail(&other.0, overlap, 1);
+    }
+
+    /// [`Self::overlap_with`] for interleaved audio: the overlap counts frames, and every channel
+    /// of a frame has the same gain. Drops a trailing partial frame of either buffer.
+    pub fn overlap_frames_with(
+        &mut self,
+        other: &Self,
+        overlap_frames: usize,
+        num_channels: usize,
+    ) {
+        let channels = num_channels.max(1);
+        let other_len = other.len() - other.len() % channels;
+        self.0.truncate(self.len() - self.len() % channels);
+        let overlap = overlap_frames
+            .min(self.len() / channels)
+            .min(other_len / channels);
+        let head = other.0.get(..other_len).unwrap_or_default();
+        self.blend_tail(head, overlap, channels);
+    }
+
+    fn blend_tail(&mut self, other: &[f32], frames: usize, channels: usize) {
+        let overlap = frames * channels;
         let tail_start = self.len() - overlap;
-        let span = overlap.saturating_sub(1) as f32;
+        let span = frames.saturating_sub(1) as f32;
         self.0
             .iter_mut()
             .skip(tail_start)
-            .zip(&other.0)
+            .zip(other)
             .enumerate()
             .for_each(|(offset, (mine, &theirs))| {
-                let gain = if overlap == 1 {
-                    0.5
-                } else {
-                    offset as f32 / span
-                };
-                *mine = *mine * (1.0 - gain) + theirs * gain;
+                let gain = overlap_gain(offset / channels, span);
+                *mine = finite_or_silence(*mine) * (1.0 - gain) + finite_or_silence(theirs) * gain;
             });
-        self.0.extend(other.0.iter().skip(overlap));
+        self.0.extend(other.iter().skip(overlap));
     }
 
     /// Fades in the first `fade_samples` samples. The gain rises from 0 at the start and stays
@@ -176,7 +216,8 @@ impl AudioSamples {
     }
 
     /// Removes single samples, not whole frames, whose magnitude does not exceed the threshold.
-    /// NaN samples are removed too. Breaks interleaved multi-channel data.
+    /// NaN samples are removed too. For mono audio; see [`Self::strip_silent_frames`] for
+    /// interleaved audio.
     pub fn strip_silence(&mut self, sample_range: Range<usize>, silence_threshold: f32) {
         let range = self.clamp_range(sample_range);
         let kept: Vec<f32> = self
@@ -188,6 +229,27 @@ impl AudioSamples {
             .filter(|sample| sample.abs() > silence_threshold)
             .collect();
         self.0.splice(range, kept);
+    }
+
+    /// Removes each frame of `frame_range` in which no sample's magnitude exceeds the threshold,
+    /// including frames of NaN samples. Drops a trailing partial frame.
+    pub fn strip_silent_frames(
+        &mut self,
+        frame_range: Range<usize>,
+        silence_threshold: f32,
+        num_channels: usize,
+    ) {
+        let channels = num_channels.max(1);
+        self.0 = self
+            .0
+            .chunks_exact(channels)
+            .enumerate()
+            .filter(|(index, frame)| {
+                !frame_range.contains(index)
+                    || frame.iter().any(|sample| sample.abs() > silence_threshold)
+            })
+            .flat_map(|(_, frame)| frame.iter().copied())
+            .collect();
     }
 
     /// Cuts after the last whole frame that holds a finite sample whose magnitude exceeds the

@@ -57,10 +57,18 @@ fn rule108_exact_header_and_data_bytes() {
 }
 
 #[test]
-fn rule108_stereo_header_keeps_an_incomplete_frame() {
+fn rule108_rejects_an_incomplete_frame() {
     let (result, bytes) = encode(&DATA, 44100, 2, 2);
+    let message = "5 samples do not fill whole frames of 2 channels".to_string();
+    assert_eq!(result, Err(message));
+    assert!(bytes.is_empty());
+}
+
+#[test]
+fn rule108_stereo_header_and_data() {
+    let (result, bytes) = encode(&DATA[..4], 44100, 2, 2);
     assert_eq!(result, Ok(()));
-    assert_eq!(bytes, expected_wave(&DATA, 44100, 2));
+    assert_eq!(bytes, expected_wave(&DATA[..4], 44100, 2));
 }
 
 #[test]
@@ -128,19 +136,43 @@ fn rule108_largest_sample_rate_is_written() {
 }
 
 #[test]
-fn rule108_header_sizes_are_patched_at_absolute_offsets() {
+fn rule108_rejects_a_stream_that_is_not_at_its_start() {
     let mut cursor = Cursor::new(vec![0xAAu8; 100]);
     cursor.set_position(50);
-    write_wave_samples_to_buffer(&mut cursor, [7i16].iter(), 8000, 1, 2).unwrap();
-    assert_eq!(cursor.position(), 100);
-    let bytes = cursor.into_inner();
-    assert_eq!(&bytes[4..8], &38u32.to_le_bytes());
-    assert_eq!(&bytes[40..44], &2u32.to_le_bytes());
-    assert_eq!(&bytes[0..4], &[0xAA; 4]);
-    assert_eq!(&bytes[50..54], b"RIFF");
-    assert_eq!(&bytes[54..58], &36u32.to_le_bytes());
-    assert_eq!(&bytes[90..94], &0u32.to_le_bytes());
-    assert_eq!(&bytes[94..96], &7i16.to_le_bytes());
+    let error = write_wave_samples_to_buffer(&mut cursor, [7i16].iter(), 8000, 1, 2).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the WAVE stream must start at position 0, not 50"
+    );
+    assert_eq!(cursor.position(), 50);
+    assert_eq!(cursor.into_inner(), vec![0xAAu8; 100]);
+}
+
+struct Unseekable;
+
+impl Write for Unseekable {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        panic!("nothing may be written")
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Unseekable {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::Error::other("synthetic seek failure"))
+    }
+}
+
+#[test]
+fn rule108_stream_position_failure() {
+    let error = write_wave_samples_to_buffer(Unseekable, DATA.iter(), 22050, 1, 2).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "could not read the WAVE stream position: synthetic seek failure"
+    );
 }
 
 struct FailingWriter {
@@ -164,7 +196,7 @@ impl Write for FailingWriter {
 
 impl Seek for FailingWriter {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        if self.fail_seeks {
+        if self.fail_seeks && pos != SeekFrom::Current(0) {
             return Err(std::io::Error::other("synthetic seek failure"));
         }
         self.sink.seek(pos)

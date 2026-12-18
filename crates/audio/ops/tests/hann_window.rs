@@ -61,10 +61,8 @@ fn rule014_window_multiplies_the_samples() {
 }
 
 #[test]
-fn rule014_non_finite_samples_are_not_sanitised() {
+fn rule014_non_finite_samples_become_silence() {
     let mut buffer = AudioSamples::new(vec![f32::INFINITY, f32::NAN, 1.0]);
     buffer.apply_hanning_window().unwrap();
-    let values = buffer.into_vec();
-    assert!(values[0].is_nan() && values[1].is_nan(), "{values:?}");
-    assert_eq!(values[2], 0.0);
+    assert_eq!(buffer.into_vec(), vec![0.0, 0.0, 0.0]);
 }

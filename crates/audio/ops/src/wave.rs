@@ -22,7 +22,7 @@ const SAMPLE_WIDTH: u32 = 2;
 /// The WAV block align field (`channels * SAMPLE_WIDTH`) is 16-bit.
 const MAX_CHANNELS: u16 = u16::MAX / 2;
 
-fn fail(message: impl Into<String>) -> WaveWriterError {
+pub(crate) fn fail(message: impl Into<String>) -> WaveWriterError {
     WaveWriterError(message.into())
 }
 
@@ -59,10 +59,38 @@ fn check_byte_rate(sample_rate: u32, frame_bytes: u32) -> Result<(), WaveWriterE
     )))
 }
 
+// The header sizes are patched at absolute offsets, so the stream must be at its start.
+fn check_at_start(buffer: &mut impl Seek) -> Result<(), WaveWriterError> {
+    let position = buffer
+        .stream_position()
+        .map_err(|source| fail(format!("could not read the WAVE stream position: {source}")))?;
+    if position == 0 {
+        return Ok(());
+    }
+    Err(fail(format!(
+        "the WAVE stream must start at position 0, not {position}"
+    )))
+}
+
+fn whole_frames<'a>(
+    samples: impl Iterator<Item = &'a i16>,
+    channels: u16,
+) -> Result<Vec<i16>, WaveWriterError> {
+    let samples: Vec<i16> = samples.copied().collect();
+    if samples.len().is_multiple_of(usize::from(channels)) {
+        return Ok(samples);
+    }
+    Err(fail(format!(
+        "{} samples do not fill whole frames of {channels} channels",
+        samples.len()
+    )))
+}
+
 /// Writes `samples` to `buffer` as a 16-bit PCM WAV stream.
 ///
-/// Returns an error unless `sample_width` is 2, `num_channels` is in `1..=32767`, and
-/// `sample_rate` is at least 1 with a byte rate that fits in `u32`, or if writing fails.
+/// Returns an error before writing unless `sample_width` is 2, `num_channels` is in `1..=32767`,
+/// `sample_rate` is at least 1 with a byte rate that fits in `u32`, `buffer` is at position 0 and
+/// `samples` fill whole frames. Also returns an error if writing fails.
 pub fn write_wave_samples_to_buffer<'a, I, B>(
     buffer: B,
     samples: I,
@@ -75,10 +103,13 @@ where
     B: Seek + Write,
 {
     let channels = channel_count(sample_rate, num_channels, sample_width)?;
+    let mut buffer = buffer;
+    check_at_start(&mut buffer)?;
+    let samples = whole_frames(samples, channels)?;
     let bits = (SAMPLE_WIDTH * 8) as u16;
     let mut writer = WaveWriter::new(channels, sample_rate, bits, buffer)
         .map_err(|_| fail("could not open the RIFF/WAVE stream for writing"))?;
-    for &sample in samples {
+    for sample in samples {
         writer
             .write_sample_i16(sample)
             .map_err(|_| fail("could not append a PCM sample to the WAVE stream"))?;
@@ -123,16 +154,7 @@ fn replace_file_with(
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> Result<(), WaveWriterError> {
     let temp = temp_sibling(path);
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|source| {
-            fail(format!(
-                "could not create wave file `{}`: {source}",
-                temp.display()
-            ))
-        })?;
+    let mut file = create_new(&temp)?;
     let written = write(&mut file);
     drop(file);
     written
@@ -143,15 +165,34 @@ fn replace_file_with(
         })
 }
 
+fn create_new(path: &Path) -> Result<File, WaveWriterError> {
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|source| {
+            fail(format!(
+                "could not create wave file `{}`: {source}",
+                path.display()
+            ))
+        })
+}
+
 fn write_synced(file: &mut File, contents: &[u8]) -> io::Result<()> {
     file.write_all(contents)?;
     file.sync_all()
 }
 
 fn discard(temp: &Path, action: &str, subject: &Path, source: &io::Error) -> WaveWriterError {
-    // The failure being reported matters more than a failed cleanup.
-    let _ = std::fs::remove_file(temp);
-    fail(format!("{action} `{}`: {source}", subject.display()))
+    let cleanup = std::fs::remove_file(temp)
+        .err()
+        .map_or_else(String::new, |error| {
+            format!("; could not remove `{}`: {error}", temp.display())
+        });
+    fail(format!(
+        "{action} `{}`: {source}{cleanup}",
+        subject.display()
+    ))
 }
 
 /// A hidden name next to `path`, unique per process and call, so the rename stays on one volume.
@@ -190,5 +231,17 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_cleanup_is_reported_after_the_first_failure() {
+        let missing = std::env::temp_dir().join(format!("dengjen-no-temp-{}", std::process::id()));
+        let source = io::Error::other("disk full");
+
+        let error = discard(&missing, "could not write wave bytes to", &missing, &source);
+
+        let message = error.to_string();
+        let expected = format!("disk full; could not remove `{}`: ", missing.display());
+        assert!(message.contains(&expected), "{message}");
     }
 }

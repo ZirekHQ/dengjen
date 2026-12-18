@@ -1,3 +1,4 @@
+use crate::wave::fail;
 use crate::{write_wave_samples_to_file, AudioSamples, WaveWriterError};
 use std::path::Path;
 
@@ -47,9 +48,13 @@ impl Audio {
         self.samples.is_empty()
     }
 
-    /// Duration in milliseconds. Assumes one channel: divides the sample count by `sample_rate`.
+    /// Duration of the whole frames in milliseconds. Returns 0 without a whole frame.
     pub fn duration_ms(&self) -> f32 {
-        self.len() as f32 / self.info.sample_rate as f32 * 1000.0
+        let frames = self.len() / self.info.num_channels.max(1);
+        if frames == 0 {
+            return 0.0;
+        }
+        frames as f32 / self.info.sample_rate as f32 * 1000.0
     }
 
     pub fn inference_ms(&self) -> Option<f32> {
@@ -67,15 +72,29 @@ impl Audio {
         Some(inference_ms / duration_ms)
     }
 
+    /// Saves the audio as a WAV file, with the format limits of
+    /// [`write_wave_samples_to_file`]. Also returns an error when the sample rate, channel count
+    /// or sample width does not fit in 32 bits.
     pub fn save_to_file(&self, filename: &Path) -> Result<(), WaveWriterError> {
+        let sample_rate = header_field("sample rate", self.info.sample_rate)?;
+        let num_channels = header_field("channel count", self.info.num_channels)?;
+        let sample_width = header_field("sample width", self.info.sample_width)?;
         write_wave_samples_to_file(
             filename,
             self.samples.to_i16_vec().iter(),
-            self.info.sample_rate as u32,
-            self.info.num_channels as u32,
-            self.info.sample_width as u32,
+            sample_rate,
+            num_channels,
+            sample_width,
         )
     }
+}
+
+fn header_field(name: &str, value: usize) -> Result<u32, WaveWriterError> {
+    u32::try_from(value).map_err(|_| {
+        fail(format!(
+            "unsupported {name} {value}: the value does not fit in 32 bits"
+        ))
+    })
 }
 
 impl IntoIterator for Audio {

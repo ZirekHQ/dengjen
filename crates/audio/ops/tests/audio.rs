@@ -50,18 +50,18 @@ fn rule078_zero_duration_gives_zero_factor() {
 }
 
 #[test]
-fn rule078_duration_ignores_channel_count() {
+fn rule078_duration_counts_frames() {
     let mut audio = clip(200, 100, None);
     audio.info.num_channels = 2;
-    assert_eq!(audio.duration_ms(), 2000.0);
+    assert_eq!(audio.duration_ms(), 1000.0);
 }
 
 #[test]
 fn rule078_sample_rate_zero() {
     assert_eq!(clip(1, 0, Some(5.0)).duration_ms(), f32::INFINITY);
     assert_eq!(clip(1, 0, Some(5.0)).real_time_factor(), Some(0.0));
-    assert!(clip(0, 0, None).duration_ms().is_nan());
-    assert!(clip(0, 0, Some(5.0)).real_time_factor().unwrap().is_nan());
+    assert_eq!(clip(0, 0, None).duration_ms(), 0.0);
+    assert_eq!(clip(0, 0, Some(5.0)).real_time_factor(), Some(0.0));
 }
 
 #[test]
@@ -114,14 +114,27 @@ fn rule108_save_to_file_uses_the_info_fields() {
 
 #[cfg(target_pointer_width = "64")]
 #[test]
-fn rule108_save_to_file_truncates_oversized_info_values_to_32_bits() {
+fn rule108_save_to_file_rejects_each_value_over_32_bits() {
     let dir = TempDir::new();
     let path = dir.path().join("a.wav");
-    let mut audio = clip(1, (1usize << 32) + 8000, None);
-    audio.info.num_channels = (1usize << 32) + 2;
-    audio.info.sample_width = (1usize << 32) + 2;
-    audio.save_to_file(&path).unwrap();
-    let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(&bytes[22..24], &2u16.to_le_bytes());
-    assert_eq!(&bytes[24..28], &8000u32.to_le_bytes());
+    std::fs::write(&path, b"previous").unwrap();
+    type Oversize = (&'static str, fn(&mut Audio));
+    let fields: [Oversize; 3] = [
+        ("sample rate", |audio| {
+            audio.info.sample_rate = (1 << 32) + 8000
+        }),
+        ("channel count", |audio| {
+            audio.info.num_channels = (1 << 32) + 1
+        }),
+        ("sample width", |audio| {
+            audio.info.sample_width = (1 << 32) + 2
+        }),
+    ];
+    for (name, oversize) in fields {
+        let mut audio = clip(1, 8000, None);
+        oversize(&mut audio);
+        let error = audio.save_to_file(&path).unwrap_err().to_string();
+        assert!(error.contains(&format!("unsupported {name}")), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+    }
 }

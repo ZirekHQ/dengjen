@@ -1,5 +1,6 @@
 use dengjen_audio_ops::{AudioOpsError, AudioSamples};
 use std::f32::consts::PI;
+use std::ops::Range;
 
 const INF: f32 = f32::INFINITY;
 const NINF: f32 = f32::NEG_INFINITY;
@@ -122,10 +123,12 @@ fn take_range_clamps_start_beyond_the_buffer() {
 }
 
 #[test]
-#[allow(clippy::reversed_empty_ranges)]
 fn take_range_reversed_and_middle_and_empty() {
     let mut buffer = samples(&[1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(buffer.take_range(3..1), Vec::<f32>::new());
+    assert_eq!(
+        buffer.take_range(Range { start: 3, end: 1 }),
+        Vec::<f32>::new()
+    );
     assert_eq!(buffer.take_range(1..3), vec![2.0, 3.0]);
     assert_eq!(buffer.into_vec(), vec![1.0, 4.0]);
     assert_eq!(samples(&[]).take_range(0..1), Vec::<f32>::new());
@@ -280,9 +283,49 @@ fn rule015_zero_overlap_and_empty_sides_append() {
 }
 
 #[test]
-fn rule015_non_finite_values_spread_even_at_zero_weight() {
-    assert_values(&overlapped(&[1.0, 1.0], &[INF, 1.0], 2), &[NAN, 1.0]);
-    assert_values(&overlapped(&[1.0], &[NAN], 1), &[NAN]);
+fn rule015_non_finite_values_blend_as_silence() {
+    assert_values(&overlapped(&[1.0, 1.0], &[INF, 1.0], 2), &[1.0, 1.0]);
+    assert_values(&overlapped(&[1.0], &[NAN], 1), &[0.5]);
+}
+
+fn overlapped_frames(tail: &[f32], head: &[f32], frames: usize, channels: usize) -> Vec<f32> {
+    let mut buffer = samples(tail);
+    buffer.overlap_frames_with(&samples(head), frames, channels);
+    buffer.into_vec()
+}
+
+#[test]
+fn overlap_frames_gives_every_channel_the_same_gain() {
+    assert_values(
+        &overlapped_frames(&[1.0; 6], &[3.0; 6], 3, 2),
+        &[1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
+    );
+    assert_values(
+        &overlapped_frames(&[1.0; 4], &[3.0; 4], 1, 2),
+        &[1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
+    );
+}
+
+#[test]
+fn overlap_frames_drops_partial_frames() {
+    assert_values(
+        &overlapped_frames(&[1.0, 2.0, 9.0], &[3.0, 4.0, 9.0], 0, 2),
+        &[1.0, 2.0, 3.0, 4.0],
+    );
+}
+
+#[test]
+fn strip_silent_frames_keeps_whole_frames() {
+    let mut buffer = samples(&[0.0, 0.9, 0.0, 0.0, f32::NAN, 0.0, 0.0, 0.0, 0.7]);
+    buffer.strip_silent_frames(0..3, 0.1, 2);
+    assert_values(&buffer.into_vec(), &[0.0, 0.9, 0.0, 0.0]);
+}
+
+#[test]
+fn strip_silent_frames_leaves_frames_outside_the_range() {
+    let mut buffer = samples(&[0.0; 6]);
+    buffer.strip_silent_frames(1..2, 0.1, 2);
+    assert_values(&buffer.into_vec(), &[0.0; 4]);
 }
 
 fn faded_in(values: &[f32], n: usize) -> Vec<f32> {
@@ -351,9 +394,10 @@ fn rule016_fades_with_zero_span_or_empty_buffer_do_nothing() {
 }
 
 #[test]
-fn rule016_fades_do_not_sanitise_non_finite_samples() {
-    assert_values(&faded_in(&[INF, NAN], 2), &[NAN, NAN]);
-    assert_values(&faded_out(&[NAN, INF], 2), &[NAN, NAN]);
+fn rule016_fades_silence_non_finite_samples() {
+    assert_values(&faded_in(&[INF, NAN], 2), &[0.0, 0.0]);
+    assert_values(&faded_out(&[NAN, INF], 2), &[0.0, 0.0]);
+    assert_values(&crossfaded(&[1.0, INF, NAN, 1.0], 2), &[0.0, 0.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -436,10 +480,13 @@ fn rule017_cutoffs_clamp_out_of_range_ranges() {
 }
 
 #[test]
-#[allow(clippy::reversed_empty_ranges)]
 fn rule017_cutoffs_ignore_reversed_ranges() {
-    assert_values(&above(&[1.0, 2.0, 3.0], 10..1, 0.0), &[1.0, 2.0, 3.0]);
-    assert_values(&below(&[1.0, 2.0, 3.0], 10..1, 9.0), &[1.0, 2.0, 3.0]);
+    let reversed = Range { start: 10, end: 1 };
+    assert_values(
+        &above(&[1.0, 2.0, 3.0], reversed.clone(), 0.0),
+        &[1.0, 2.0, 3.0],
+    );
+    assert_values(&below(&[1.0, 2.0, 3.0], reversed, 9.0), &[1.0, 2.0, 3.0]);
 }
 
 #[test]
@@ -476,11 +523,13 @@ fn rule017_strip_drops_single_samples_not_whole_frames() {
 }
 
 #[test]
-#[allow(clippy::reversed_empty_ranges)]
 fn rule017_strip_clamps_ranges() {
     assert_values(&stripped(&[1.0, 0.0, 3.0], 1..100, 0.0), &[1.0, 3.0]);
     assert_values(&stripped(&[0.0, 0.0], 5..9, 0.0), &[0.0, 0.0]);
-    assert_values(&stripped(&[0.0, 0.0], 2..1, 0.0), &[0.0, 0.0]);
+    assert_values(
+        &stripped(&[0.0, 0.0], Range { start: 2, end: 1 }, 0.0),
+        &[0.0, 0.0],
+    );
     assert_values(&stripped(&[0.0, 0.0, 0.0], 1..2, 0.0), &[0.0, 0.0]);
     assert_values(&stripped(&[], 0..1, 0.0), &[]);
 }
