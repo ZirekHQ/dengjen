@@ -8,9 +8,11 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const DATA: [i16; 5] = [0, 100, -100, 32767, -32768];
-const OPEN_ERROR: &str = "could not open the RIFF/WAVE stream for writing";
-const SAMPLE_ERROR: &str = "could not append a PCM sample to the WAVE stream";
-const SYNC_ERROR: &str = "could not finalize the RIFF/WAVE chunk sizes";
+const OPEN_ERROR: &str =
+    "could not open the RIFF/WAVE stream for writing: IO error: synthetic write failure";
+const SAMPLE_ERROR: &str =
+    "could not append a PCM sample to the WAVE stream: IO error: synthetic write failure";
+const SYNC_ERROR: &str = "could not finalize the RIFF/WAVE chunk sizes: synthetic seek failure";
 
 fn expected_wave(samples: &[i16], rate: u32, channels: u16) -> Vec<u8> {
     let data_len = samples.len() as u32 * 2;
@@ -397,9 +399,12 @@ fn rule155_read_only_directory_preserves_the_existing_file() {
 #[test]
 fn rule155_temp_file_that_cannot_be_created_errors() {
     let probe = Path::new("/dev/.dengjen_audio_ops_root_probe");
-    if std::fs::File::create_new(probe).is_ok() {
+    let denied = std::fs::File::create_new(probe)
+        .err()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+    if !denied {
         let _ = std::fs::remove_file(probe);
-        eprintln!("skipping: this process can write into /dev, so /dev/full could be replaced");
+        eprintln!("skipping: /dev is not proven read-only, so /dev/full could be replaced");
         return;
     }
     let message = write_wave_samples_to_file(Path::new("/dev/full"), DATA.iter(), 22050, 1, 2)

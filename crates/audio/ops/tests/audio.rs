@@ -58,7 +58,7 @@ fn rule078_duration_counts_frames() {
 
 #[test]
 fn rule078_sample_rate_zero() {
-    assert_eq!(clip(1, 0, Some(5.0)).duration_ms(), f32::INFINITY);
+    assert_eq!(clip(1, 0, Some(5.0)).duration_ms(), 0.0);
     assert_eq!(clip(1, 0, Some(5.0)).real_time_factor(), Some(0.0));
     assert_eq!(clip(0, 0, None).duration_ms(), 0.0);
     assert_eq!(clip(0, 0, Some(5.0)).real_time_factor(), Some(0.0));

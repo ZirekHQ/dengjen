@@ -1,6 +1,5 @@
 use riff_wave::WaveWriter;
 use std::error::Error;
-use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Cursor, Seek, Write};
@@ -21,6 +20,9 @@ impl fmt::Display for WaveWriterError {
 const SAMPLE_WIDTH: u32 = 2;
 /// The WAV block align field (`channels * SAMPLE_WIDTH`) is 16-bit.
 const MAX_CHANNELS: u16 = u16::MAX / 2;
+/// Counts chars, not bytes: at 4 bytes each, a temporary file name stays below the 255-byte limit
+/// of common file systems.
+const TEMP_STEM_CHARS: usize = 48;
 
 pub(crate) fn fail(message: impl Into<String>) -> WaveWriterError {
     WaveWriterError(message.into())
@@ -107,16 +109,23 @@ where
     check_at_start(&mut buffer)?;
     let samples = whole_frames(samples, channels)?;
     let bits = (SAMPLE_WIDTH * 8) as u16;
-    let mut writer = WaveWriter::new(channels, sample_rate, bits, buffer)
-        .map_err(|_| fail("could not open the RIFF/WAVE stream for writing"))?;
+    let mut writer = WaveWriter::new(channels, sample_rate, bits, buffer).map_err(|source| {
+        fail(format!(
+            "could not open the RIFF/WAVE stream for writing: {source}"
+        ))
+    })?;
     for sample in samples {
-        writer
-            .write_sample_i16(sample)
-            .map_err(|_| fail("could not append a PCM sample to the WAVE stream"))?;
+        writer.write_sample_i16(sample).map_err(|source| {
+            fail(format!(
+                "could not append a PCM sample to the WAVE stream: {source}"
+            ))
+        })?;
     }
-    writer
-        .sync_header()
-        .map_err(|_| fail("could not finalize the RIFF/WAVE chunk sizes"))
+    writer.sync_header().map_err(|source| {
+        fail(format!(
+            "could not finalize the RIFF/WAVE chunk sizes: {source}"
+        ))
+    })
 }
 
 /// Saves `samples` as a WAV file at `path`, with the format limits of
@@ -199,20 +208,34 @@ fn discard(temp: &Path, action: &str, subject: &Path, source: &io::Error) -> Wav
 fn temp_sibling(path: &Path) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}.{unique}.tmp", std::process::id()));
-    path.with_file_name(name)
+    let stem: String = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .take(TEMP_STEM_CHARS)
+        .collect();
+    path.with_file_name(format!(".{stem}.{}.{unique}.tmp", std::process::id()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn fresh_dir() -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("dengjen-wave-{}-{nanos}", std::process::id());
+        let dir = temp_sibling(&std::env::temp_dir().join(name));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn rule155_failed_write_keeps_the_old_file_and_removes_the_temp_file() {
-        let dir = std::env::temp_dir().join(format!("dengjen-failed-write-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = fresh_dir();
         let path = dir.join("out.wav");
         std::fs::write(&path, b"old").unwrap();
 
@@ -235,7 +258,8 @@ mod tests {
 
     #[test]
     fn failed_cleanup_is_reported_after_the_first_failure() {
-        let missing = std::env::temp_dir().join(format!("dengjen-no-temp-{}", std::process::id()));
+        let dir = fresh_dir();
+        let missing = dir.join("missing");
         let source = io::Error::other("disk full");
 
         let error = discard(&missing, "could not write wave bytes to", &missing, &source);
@@ -243,5 +267,18 @@ mod tests {
         let message = error.to_string();
         let expected = format!("disk full; could not remove `{}`: ", missing.display());
         assert!(message.contains(&expected), "{message}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn temp_name_stays_short_for_a_long_destination_name() {
+        let dir = fresh_dir();
+        let path = dir.join(format!("{}.wav", "é".repeat(120)));
+
+        replace_file(&path, b"data").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        assert!(temp_sibling(&path).file_name().unwrap().len() < 255);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

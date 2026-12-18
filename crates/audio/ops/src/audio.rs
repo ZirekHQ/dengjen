@@ -48,10 +48,11 @@ impl Audio {
         self.samples.is_empty()
     }
 
-    /// Duration of the whole frames in milliseconds. Returns 0 without a whole frame.
+    /// Duration of the whole frames in milliseconds. Returns 0 without a whole frame or with a
+    /// sample rate of 0.
     pub fn duration_ms(&self) -> f32 {
         let frames = self.len() / self.info.num_channels.max(1);
-        if frames == 0 {
+        if frames == 0 || self.info.sample_rate == 0 {
             return 0.0;
         }
         frames as f32 / self.info.sample_rate as f32 * 1000.0

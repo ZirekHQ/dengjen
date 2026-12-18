@@ -4,7 +4,7 @@ Audio post-processing primitives shared across dengjen-tts's speech synthesis pi
 
 Exposes `Audio`/`AudioSamples`/`AudioInfo` sample types alongside functions for writing synthesized audio out as WAV, either to a buffer or to a file.
 
-For interleaved audio, use `overlap_frames_with` and `strip_silent_frames`; `overlap_with` and `strip_silence` work on single samples, so they suit mono audio only. A channel count of 0 counts as 1. Overlaps, fades and the Hann window treat non-finite samples in the processed span as silence.
+For interleaved audio, use the frame methods: `overlap_frames_with`, `strip_silent_frames`, `fade_in_frames`, `fade_out_frames`, `crossfade_frames` and `apply_hanning_window_frames`. Their sample-level counterparts suit mono audio only. The frame methods and `Audio::duration_ms` treat a channel count of 0 as 1; the WAV writers reject 0, so pass 1 for mono data. Overlaps, fades and the Hann window treat non-finite samples in the processed span as silence.
 
 WAV writing fails when the sample count does not fill whole frames, when the output stream is not at position 0, or when a header value is outside what the format supports.
 

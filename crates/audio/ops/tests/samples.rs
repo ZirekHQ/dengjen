@@ -178,27 +178,22 @@ fn rule018_non_finite_samples_become_zero_and_do_not_set_the_peak() {
 }
 
 #[test]
-fn rule018_limit_zero_silences_non_silent_audio() {
+fn rule018_limit_zero_silences_the_buffer() {
     assert_values(&normalized(&[0.5, -2.0, NAN], 0.0), &[0.0, 0.0, 0.0]);
+    assert_values(&normalized(&[0.0, 0.0, INF], 0.0), &[0.0, 0.0, 0.0]);
 }
 
 #[test]
-fn rule018_limit_zero_turns_all_zero_audio_into_nan() {
-    assert_values(&normalized(&[0.0, 0.0, INF], 0.0), &[NAN, NAN, 0.0]);
-}
-
-#[test]
-fn rule018_negative_limit_amplifies_quiet_audio_to_its_magnitude() {
-    assert_values(&normalized(&[0.5, -0.25], -1.0), &[1.0, -0.5]);
-    assert_values(&normalized(&[2.0, -1.0], -1.0), &[1.0, -0.5]);
-    assert_values(&normalized(&[0.0], -1.0), &[NAN]);
+fn rule018_negative_limit_silences_the_buffer() {
+    assert_values(&normalized(&[0.5, -0.25], -1.0), &[0.0, 0.0]);
+    assert_values(&normalized(&[0.0], -1.0), &[0.0]);
 }
 
 #[test]
 fn rule018_non_finite_limits() {
-    assert_values(&normalized(&[0.5, NAN], NAN), &[NAN, 0.0]);
-    assert_values(&normalized(&[0.5, 0.0], INF), &[NAN, NAN]);
-    assert_values(&normalized(&[0.5, -0.5, 0.0], NINF), &[INF, NINF, NAN]);
+    assert_values(&normalized(&[0.5, NAN], NAN), &[0.0, 0.0]);
+    assert_values(&normalized(&[0.5, -0.5], NINF), &[0.0, 0.0]);
+    assert_values(&normalized(&[2.0, 0.0], INF), &[2.0, 0.0]);
 }
 
 #[test]
@@ -493,8 +488,8 @@ fn rule017_cutoffs_ignore_reversed_ranges() {
 fn rule017_cutoffs_with_non_finite_samples_and_cutoffs() {
     assert_values(&above(&[NAN], 0..1, 0.5), &[0.0]);
     assert_values(&below(&[NAN], 0..1, 0.5), &[0.0]);
-    assert_values(&above(&[INF, NINF], 0..2, 0.0), &[0.0, NINF]);
-    assert_values(&below(&[INF, NINF], 0..2, 0.0), &[INF, 0.0]);
+    assert_values(&above(&[INF, NINF], 0..2, 0.0), &[0.0, 0.0]);
+    assert_values(&below(&[INF, NINF], 0..2, 0.0), &[0.0, 0.0]);
     assert_values(&above(&[1.0, -1.0], 0..2, NAN), &[0.0, 0.0]);
     assert_values(&below(&[1.0, -1.0], 0..2, NAN), &[0.0, 0.0]);
 }
@@ -535,8 +530,52 @@ fn rule017_strip_clamps_ranges() {
 }
 
 #[test]
-fn rule017_strip_keeps_infinities_and_drops_nan() {
-    assert_values(&stripped(&[INF, NAN, NINF, 0.0], 0..4, 0.5), &[INF, NINF]);
+fn rule017_strip_drops_non_finite_samples() {
+    assert_values(&stripped(&[INF, NAN, NINF, 1.0], 0..4, 0.5), &[1.0]);
+}
+
+#[test]
+fn strip_silent_frames_treats_non_finite_as_silence() {
+    let mut buffer = samples(&[INF, 0.0, NINF, 0.8, NAN, NAN]);
+    buffer.strip_silent_frames(0..3, 0.1, 2);
+    assert_values(buffer.as_slice(), &[NINF, 0.8]);
+}
+
+#[test]
+fn strip_silent_frames_with_an_empty_range_only_drops_the_partial_frame() {
+    let mut buffer = samples(&[0.0, 0.0, 0.5]);
+    buffer.strip_silent_frames(0..0, 0.1, 2);
+    assert_values(buffer.as_slice(), &[0.0, 0.0]);
+}
+
+#[test]
+fn fades_give_every_channel_of_a_frame_the_same_gain() {
+    let half = (PI / 4.0).sin();
+    let mut buffer = samples(&[1.0; 5]);
+    buffer.fade_in_frames(2, 2);
+    assert_values(buffer.as_slice(), &[0.0, 0.0, half, half]);
+
+    let mut buffer = samples(&[1.0; 4]);
+    buffer.fade_out_frames(2, 2);
+    assert_values(buffer.as_slice(), &[half, half, 0.0, 0.0]);
+
+    let mut buffer = samples(&[1.0; 9]);
+    buffer.crossfade_frames(2, 2);
+    assert_values(buffer.as_slice(), &[0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn hann_window_gives_every_channel_of_a_frame_the_same_gain() {
+    let mut mono = samples(&[1.0; 4]);
+    mono.apply_hanning_window().unwrap();
+    let mut stereo = samples(&[1.0; 9]);
+    stereo.apply_hanning_window_frames(2).unwrap();
+    let expected: Vec<f32> = mono
+        .into_vec()
+        .into_iter()
+        .flat_map(|gain| [gain, gain])
+        .collect();
+    assert_values(stereo.as_slice(), &expected);
 }
 
 #[test]

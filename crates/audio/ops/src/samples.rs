@@ -18,8 +18,14 @@ fn finite_or_silence(sample: f32) -> f32 {
     }
 }
 
-fn scale(sample: &mut f32, gain: f32) {
-    *sample = finite_or_silence(*sample) * gain;
+fn scale_frame(frame: &mut [f32], gain: f32) {
+    frame
+        .iter_mut()
+        .for_each(|sample| *sample = finite_or_silence(*sample) * gain);
+}
+
+fn is_audible(sample: f32, threshold: f32) -> bool {
+    sample.is_finite() && sample.abs() > threshold
 }
 
 /// Quarter sine rising from 0 at `position` 0 to 1 at `position == span`.
@@ -27,11 +33,11 @@ fn fade_gain(position: usize, span: f32) -> f32 {
     (position as f32 / span * PI / 2.0).sin()
 }
 
-fn apply_fade<'a>(samples: impl Iterator<Item = &'a mut f32>, length: usize, span: f32) {
-    samples
+fn apply_fade<'a>(frames: impl Iterator<Item = &'a mut [f32]>, length: usize, span: f32) {
+    frames
         .take(length)
         .enumerate()
-        .for_each(|(position, sample)| scale(sample, fade_gain(position, span)));
+        .for_each(|(position, frame)| scale_frame(frame, fade_gain(position, span)));
 }
 
 fn overlap_gain(offset: usize, span: f32) -> f32 {
@@ -106,16 +112,17 @@ impl AudioSamples {
     }
 
     /// Only peaks above `max_value` are scaled down to it. Non-finite samples become 0 and do not
-    /// set the peak.
+    /// set the peak. A limit that is not above 0, NaN included, silences the buffer.
     pub fn normalize(&mut self, max_value: f32) {
         let peak = self
             .0
             .iter()
             .filter(|sample| sample.is_finite())
             .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
-        let divisor = peak.max(max_value) / max_value.abs();
+        let audible = max_value > 0.0;
+        let divisor = (peak / max_value).max(1.0);
         self.0.iter_mut().for_each(|sample| {
-            *sample = if sample.is_finite() {
+            *sample = if audible && sample.is_finite() {
                 *sample / divisor
             } else {
                 0.0
@@ -123,15 +130,28 @@ impl AudioSamples {
         });
     }
 
+    /// Multiplies the buffer by a Hann window. For mono audio; see
+    /// [`Self::apply_hanning_window_frames`] for interleaved audio.
     pub fn apply_hanning_window(&mut self) -> Result<(), AudioOpsError> {
+        self.apply_hanning_window_frames(1)
+    }
+
+    /// [`Self::apply_hanning_window`] for interleaved audio: the window spans the frames, and
+    /// every channel of a frame has the same gain. Drops a trailing partial frame.
+    pub fn apply_hanning_window_frames(
+        &mut self,
+        num_channels: usize,
+    ) -> Result<(), AudioOpsError> {
+        let channels = num_channels.max(1);
+        self.drop_partial_frame(channels);
         if self.0.is_empty() {
             return Ok(());
         }
-        let gains = window::hann(self.0.len())?;
+        let gains = window::hann(self.len() / channels)?;
         self.0
-            .iter_mut()
+            .chunks_exact_mut(channels)
             .zip(gains)
-            .for_each(|(sample, gain)| scale(sample, gain));
+            .for_each(|(frame, gain)| scale_frame(frame, gain));
         Ok(())
     }
 
@@ -144,7 +164,8 @@ impl AudioSamples {
     }
 
     /// [`Self::overlap_with`] for interleaved audio: the overlap counts frames, and every channel
-    /// of a frame has the same gain. Drops a trailing partial frame of either buffer.
+    /// of a frame has the same gain. Drops a trailing partial frame of `self` and ignores one of
+    /// `other`.
     pub fn overlap_frames_with(
         &mut self,
         other: &Self,
@@ -153,7 +174,7 @@ impl AudioSamples {
     ) {
         let channels = num_channels.max(1);
         let other_len = other.len() - other.len() % channels;
-        self.0.truncate(self.len() - self.len() % channels);
+        self.drop_partial_frame(channels);
         let overlap = overlap_frames
             .min(self.len() / channels)
             .min(other_len / channels);
@@ -178,46 +199,74 @@ impl AudioSamples {
     }
 
     /// Fades in the first `fade_samples` samples. The gain rises from 0 at the start and stays
-    /// below 1 within the faded span.
+    /// below 1 within the faded span. For mono audio; see [`Self::fade_in_frames`] for
+    /// interleaved audio.
     pub fn fade_in(&mut self, fade_samples: usize) {
-        let length = fade_samples.min(self.len());
-        apply_fade(self.0.iter_mut(), length, length as f32);
+        self.fade_in_frames(fade_samples, 1);
+    }
+
+    /// [`Self::fade_in`] for interleaved audio: the fade counts frames, and every channel of a
+    /// frame has the same gain. Drops a trailing partial frame.
+    pub fn fade_in_frames(&mut self, fade_frames: usize, num_channels: usize) {
+        let channels = num_channels.max(1);
+        self.drop_partial_frame(channels);
+        let length = fade_frames.min(self.len() / channels);
+        apply_fade(self.0.chunks_exact_mut(channels), length, length as f32);
     }
 
     /// Fades out the last `fade_samples` samples. The gain rises from 0 at the end and stays
-    /// below 1 within the faded span.
+    /// below 1 within the faded span. For mono audio; see [`Self::fade_out_frames`] for
+    /// interleaved audio.
     pub fn fade_out(&mut self, fade_samples: usize) {
-        let length = fade_samples.min(self.len());
-        apply_fade(self.0.iter_mut().rev(), length, length as f32);
+        self.fade_out_frames(fade_samples, 1);
+    }
+
+    /// [`Self::fade_out`] for interleaved audio: the fade counts frames, and every channel of a
+    /// frame has the same gain. Drops a trailing partial frame.
+    pub fn fade_out_frames(&mut self, fade_frames: usize, num_channels: usize) {
+        let channels = num_channels.max(1);
+        self.drop_partial_frame(channels);
+        let length = fade_frames.min(self.len() / channels);
+        let frames = self.0.chunks_exact_mut(channels).rev();
+        apply_fade(frames, length, length as f32);
     }
 
     /// Fades both ends, each over at most half the buffer, reaching full gain. Does nothing when
-    /// that length is below 2.
+    /// that length is below 2. For mono audio; see [`Self::crossfade_frames`] for interleaved
+    /// audio.
     pub fn crossfade(&mut self, fade_samples: usize) {
-        let length = fade_samples.min(self.len() / 2);
+        self.crossfade_frames(fade_samples, 1);
+    }
+
+    /// [`Self::crossfade`] for interleaved audio: the lengths count frames, and every channel of
+    /// a frame has the same gain. Drops a trailing partial frame.
+    pub fn crossfade_frames(&mut self, fade_frames: usize, num_channels: usize) {
+        let channels = num_channels.max(1);
+        self.drop_partial_frame(channels);
+        let length = fade_frames.min(self.len() / channels / 2);
         if length < 2 {
             return;
         }
         let span = (length - 1) as f32;
-        apply_fade(self.0.iter_mut(), length, span);
-        apply_fade(self.0.iter_mut().rev(), length, span);
+        apply_fade(self.0.chunks_exact_mut(channels), length, span);
+        apply_fade(self.0.chunks_exact_mut(channels).rev(), length, span);
     }
 
-    /// Zeroes each sample in the range that is not below `cutoff`, NaN included. Compares signed
+    /// Zeroes each sample in the range that is not finite or not below `cutoff`. Compares signed
     /// values, not magnitudes.
     pub fn zero_samples_above(&mut self, sample_range: Range<usize>, cutoff: f32) {
         self.zero_unless(sample_range, |sample| sample < cutoff);
     }
 
-    /// Zeroes each sample in the range that is not above `cutoff`, NaN included. Compares signed
+    /// Zeroes each sample in the range that is not finite or not above `cutoff`. Compares signed
     /// values, not magnitudes.
     pub fn zero_samples_below(&mut self, sample_range: Range<usize>, cutoff: f32) {
         self.zero_unless(sample_range, |sample| sample > cutoff);
     }
 
-    /// Removes single samples, not whole frames, whose magnitude does not exceed the threshold.
-    /// NaN samples are removed too. For mono audio; see [`Self::strip_silent_frames`] for
-    /// interleaved audio.
+    /// Removes single samples, not whole frames, that are not finite or whose magnitude does not
+    /// exceed the threshold. For mono audio; see [`Self::strip_silent_frames`] for interleaved
+    /// audio.
     pub fn strip_silence(&mut self, sample_range: Range<usize>, silence_threshold: f32) {
         let range = self.clamp_range(sample_range);
         let kept: Vec<f32> = self
@@ -226,13 +275,13 @@ impl AudioSamples {
             .skip(range.start)
             .take(range.len())
             .copied()
-            .filter(|sample| sample.abs() > silence_threshold)
+            .filter(|&sample| is_audible(sample, silence_threshold))
             .collect();
         self.0.splice(range, kept);
     }
 
-    /// Removes each frame of `frame_range` in which no sample's magnitude exceeds the threshold,
-    /// including frames of NaN samples. Drops a trailing partial frame.
+    /// Removes each frame of `frame_range` in which no finite sample's magnitude exceeds the
+    /// threshold. Drops a trailing partial frame.
     pub fn strip_silent_frames(
         &mut self,
         frame_range: Range<usize>,
@@ -240,13 +289,19 @@ impl AudioSamples {
         num_channels: usize,
     ) {
         let channels = num_channels.max(1);
+        self.drop_partial_frame(channels);
+        if frame_range.is_empty() || frame_range.start >= self.len() / channels {
+            return;
+        }
         self.0 = self
             .0
             .chunks_exact(channels)
             .enumerate()
             .filter(|(index, frame)| {
                 !frame_range.contains(index)
-                    || frame.iter().any(|sample| sample.abs() > silence_threshold)
+                    || frame
+                        .iter()
+                        .any(|&sample| is_audible(sample, silence_threshold))
             })
             .flat_map(|(_, frame)| frame.iter().copied())
             .collect();
@@ -260,11 +315,7 @@ impl AudioSamples {
         let kept_frames = self
             .0
             .chunks_exact(channels)
-            .rposition(|frame| {
-                frame
-                    .iter()
-                    .any(|sample| sample.is_finite() && sample.abs() > threshold)
-            })
+            .rposition(|frame| frame.iter().any(|&sample| is_audible(sample, threshold)))
             .map_or(0, |last| last + 1);
         self.0.truncate(kept_frames * channels);
     }
@@ -287,8 +338,12 @@ impl AudioSamples {
             .iter_mut()
             .skip(range.start)
             .take(range.len())
-            .filter(|sample| !keep(**sample))
+            .filter(|sample| !(sample.is_finite() && keep(**sample)))
             .for_each(|sample| *sample = 0.0);
+    }
+
+    fn drop_partial_frame(&mut self, channels: usize) {
+        self.0.truncate(self.len() - self.len() % channels);
     }
 }
 
