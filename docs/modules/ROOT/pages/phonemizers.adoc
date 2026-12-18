@@ -45,6 +45,9 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |Mandarin Chinese, with real tone extraction (needs the `pinyin` Cargo feature).
 |===
 
+MeloTTS's `phonemizer.model_dir` and Piper's `pinyin_model_dir` name a folder inside the voice
+directory. A voice config with an absolute path or a `..` component fails to load.
+
 MeloTTS's pinyin path and Piper's `hebrew`/`pinyin`/`openjtalk` paths are the ones with dedicated,
 tone-, pitch-accent-, or diacritic-aware handling; espeak-backed paths get IPA phonemes only.
 
