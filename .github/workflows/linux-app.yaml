@@ -9,6 +9,7 @@ on:
     paths:
       - "apps/linux/**"
       - "crates/app/**"
+      - "crates/audio/**"
       - "crates/dengjen/**"
       - "crates/voices/**"
       - ".github/workflows/linux-app.yaml"
@@ -16,6 +17,7 @@ on:
     paths:
       - "apps/linux/**"
       - "crates/app/**"
+      - "crates/audio/**"
       - "crates/dengjen/**"
       - "crates/voices/**"
       - ".github/workflows/linux-app.yaml"
