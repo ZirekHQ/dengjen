@@ -61,17 +61,20 @@ fn split_syllable(pinyin: &str) -> Option<PinyinToken> {
 /// The table from toneless bopomofo to toneless pinyin.
 pub(crate) struct Syllables(HashMap<String, String>);
 
-fn load_error(cause: impl std::fmt::Display) -> DengjenError {
+fn load_error(path: &Path, cause: impl std::fmt::Display) -> DengjenError {
     DengjenError::PhonemizationError(format!(
-        "Failed to load pinyin phonemizer model files: {cause}"
+        "Failed to load pinyin phonemizer model file {}: {cause}",
+        path.display()
     ))
 }
 
 impl Syllables {
     pub(crate) fn load(model_dir: &Path) -> DengjenResult<Self> {
-        let raw = std::fs::read_to_string(model_dir.join("bopomofo_to_pinyin_wo_tune_dict.json"))
-            .map_err(load_error)?;
-        serde_json::from_str(&raw).map(Self).map_err(load_error)
+        let path = model_dir.join("bopomofo_to_pinyin_wo_tune_dict.json");
+        let raw = std::fs::read_to_string(&path).map_err(|e| load_error(&path, e))?;
+        serde_json::from_str(&raw)
+            .map(Self)
+            .map_err(|e| load_error(&path, e))
     }
 
     fn pinyin(&self, bopomofo: &str) -> Option<String> {

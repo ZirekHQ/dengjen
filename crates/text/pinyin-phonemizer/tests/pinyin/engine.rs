@@ -164,6 +164,34 @@ fn rule145_char_id_is_the_index_in_the_sorted_polyphonic_list() {
 }
 
 #[test]
+fn rule145_char_id_does_not_depend_on_the_file_order() {
+    let mut dir = ModelDir::polyphonic("char_id");
+    let (first, rest): (Vec<&str>, Vec<&str>) = dir
+        .polyphonic
+        .lines()
+        .partition(|line| line.starts_with('长'));
+    dir.polyphonic = [first, rest].concat().join("\n");
+    assert_eq!(sentences(&dir.engine(), "行长"), [label(0) + &label(1)]);
+}
+
+#[test]
+fn rule202_malformed_json_table_is_an_error_that_names_the_file() {
+    for file in [
+        "char_bopomofo_dict.json",
+        "bopomofo_to_pinyin_wo_tune_dict.json",
+    ] {
+        let dir = ModelDir::identity().write();
+        std::fs::write(dir.path().join(file), "{").expect("write");
+        match create_error(&dir) {
+            DengjenError::PhonemizationError(message) => {
+                assert!(message.contains(file), "{file}: {message}")
+            }
+            other => panic!("{file}: unexpected error {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn rule145_wrong_output_shape_is_an_inference_error() {
     for (model, expected) in [
         ("width_too_small", "output width 127"),

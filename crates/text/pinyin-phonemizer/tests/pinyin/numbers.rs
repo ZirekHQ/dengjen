@@ -7,6 +7,46 @@ fn assert_normalized(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_hyphen_straight_after_a_word_joins_a_name() {
+    assert_normalized(&[
+        ("歼-20", "歼-二十"),
+        ("东风-41好", "东风-四十一好"),
+        ("F-16", "F-十六"),
+        ("歼\u{2212}20", "歼\u{2212}二十"),
+        ("歼－20", "歼-二十"),
+    ]);
+}
+
+#[test]
+fn a_hyphen_after_a_value_word_unit_or_currency_is_a_minus() {
+    assert_normalized(&[
+        ("气温-5", "气温负五"),
+        ("温度-5", "温度负五"),
+        ("结果为-5", "结果为负五"),
+        ("他是-5", "他是负五"),
+        ("降到-5", "降到负五"),
+        ("降至-5", "降至负五"),
+        ("约-5", "约负五"),
+        ("从-5到5", "从负五到五"),
+        ("室外-5℃", "室外零下五度"),
+        ("下跌-5%", "下跌负百分之五"),
+        ("亏损-$5", "亏损负五美元"),
+        ("他说，-5", "他说，负五"),
+        ("好 -5", "好 负五"),
+    ]);
+}
+
+#[test]
+fn both_ends_of_a_range_share_the_unit_and_the_wording() {
+    assert_normalized(&[
+        ("-5℃--1", "零下五度到零下一"),
+        ("10%-20", "百分之十到百分之二十"),
+        ("2024-2025年", "二零二四到二零二五年"),
+        ("5-2025年", "五到二零二五年"),
+    ]);
+}
+
+#[test]
 fn rule010_integers_use_place_units_and_single_zero_for_gaps() {
     assert_normalized(&[
         ("0", "零"),

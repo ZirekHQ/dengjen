@@ -90,8 +90,9 @@ mod tests {
         let error = Pinyin::load(&config("g2pw"), Path::new("voice/config.json"))
             .err()
             .unwrap();
+        let first_table = Path::new("voice").join("g2pw").join("MONOPHONIC_CHARS.txt");
         assert!(
-            matches!(error, DengjenError::PhonemizationError(_)),
+            matches!(&error, DengjenError::PhonemizationError(m) if m.contains(&first_table.display().to_string())),
             "{error}"
         );
     }

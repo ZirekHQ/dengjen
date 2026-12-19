@@ -69,3 +69,32 @@ pub(crate) fn tokenize(tokenizer: &Tokenizer, text: &str) -> DengjenResult<Token
         Ok(tokenized)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::tokenize;
+    use tokenizers::Tokenizer;
+
+    fn word_pieces() -> Tokenizer {
+        r###"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],"normalizer":null,"pre_tokenizer":null,"post_processor":null,"decoder":null,"model":{"type":"WordPiece","unk_token":"[UNK]","continuing_subword_prefix":"##","max_input_chars_per_word":100,"vocab":{"[UNK]":0,"a":1,"##bc":2}}}"###
+            .parse()
+            .expect("tokenizer")
+    }
+
+    #[test]
+    fn each_character_of_a_word_points_at_the_piece_that_covers_it() {
+        let tokenized = tokenize(&word_pieces(), "abc a").expect("tokenize");
+        assert_eq!(tokenized.tokens, ["a", "##bc", "a"]);
+        assert_eq!(
+            tokenized.token_of_char,
+            [Some(0), Some(1), Some(1), None, Some(2)]
+        );
+    }
+
+    #[test]
+    fn an_unknown_word_is_one_token_for_all_its_characters() {
+        let tokenized = tokenize(&word_pieces(), "xyz").expect("tokenize");
+        assert_eq!(tokenized.tokens, ["[UNK]"]);
+        assert_eq!(tokenized.token_of_char, [Some(0); 3]);
+    }
+}

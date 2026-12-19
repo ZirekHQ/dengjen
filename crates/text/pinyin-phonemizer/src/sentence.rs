@@ -40,7 +40,8 @@ pub(crate) fn split(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The token for a character that has no reading, or an error when dropping it would lose a word.
+/// For a character with no reading: a letter, digit or unsupported currency sign is an error.
+/// Other characters return `None`, except those in `KEPT_PUNCTUATION`, which pass through.
 // RULE-009, RULE-099
 pub(crate) fn unread(c: char) -> DengjenResult<Option<PinyinToken>> {
     if c.is_alphanumeric() || is_unsupported_currency(c) {

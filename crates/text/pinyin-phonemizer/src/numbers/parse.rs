@@ -157,6 +157,18 @@ fn signed_currency(text: &[char]) -> (bool, Option<&'static str>, &[char]) {
     (before || after, word, text)
 }
 
+impl Quantity {
+    /// Whether this is a bare number with as many digits as a year.
+    pub(super) fn could_be_year(&self) -> bool {
+        !self.negative
+            && self.currency.is_none()
+            && self.unit.is_none()
+            && self.fraction.is_empty()
+            && self.magnitude.is_empty()
+            && self.integer.len() == YEAR_DIGITS
+    }
+}
+
 /// Reads one quantity from the start of `text`.
 // RULE-068, RULE-069, RULE-070
 pub(super) fn quantity(text: &[char], can_group: bool) -> Option<(Quantity, &[char])> {

@@ -7,7 +7,7 @@ const UNPOINTED: &str = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}";
 
 #[test]
 fn real_model_restores_points_and_phonemizes() {
-    let Ok(model_path) = std::env::var("DENGJEN_NAKDIMON_TEST_MODEL_PATH") else {
+    let Some(model_path) = std::env::var_os("DENGJEN_NAKDIMON_TEST_MODEL_PATH") else {
         eprintln!("skipping: DENGJEN_NAKDIMON_TEST_MODEL_PATH not set");
         return;
     };

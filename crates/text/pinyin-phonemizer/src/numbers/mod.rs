@@ -41,19 +41,27 @@ impl Quantity {
     }
 }
 
-/// A range shares the unit that is written only once.
+/// Gives each end of a range what only the other end writes.
+fn share(from: &mut Quantity, to: &mut Quantity) {
+    if from.unit.is_none() && to.unit == Some(Unit::Percent) {
+        from.unit = to.unit;
+    }
+    if to.unit.is_none() && from.unit == Some(Unit::Percent) {
+        to.unit = from.unit;
+    }
+    if to.currency.is_none() {
+        to.currency = from.currency.take();
+    }
+    from.year |= to.year && from.could_be_year();
+}
+
 fn range(mut from: Quantity, mut to: Quantity) -> String {
     let cold = from
         .unit
         .or(to.unit)
         .is_some_and(|unit| unit == Unit::Celsius);
-    if from.unit.is_none() && to.unit == Some(Unit::Percent) {
-        from.unit = to.unit;
-    }
-    if to.currency.is_none() {
-        to.currency = from.currency.take();
-    }
-    format!("{}到{}", from.spoken(cold), to.alone())
+    share(&mut from, &mut to);
+    format!("{}到{}", from.spoken(cold), to.spoken(cold))
 }
 
 /// Two hyphenated quantities are a range; a longer chain, such as a date, has no range word.
@@ -128,11 +136,29 @@ fn without_repeated_currency(found: Vec<Quantity>, after: &[char]) -> String {
     spoken
 }
 
+/// Words after which a hyphenated number is a value, not the number in a name.
+const VALUE_WORDS: [&str; 9] = ["气温", "温度", "为", "是", "到", "至", "约", "从", "零下"];
+
+/// Whether the hyphen that starts `text` links a number to the name before it, as in `歼-20`.
+fn joins_name(before: &[char], text: &[char], found: &[Quantity]) -> bool {
+    let after_word = before.last().is_some_and(|c| c.is_alphabetic());
+    let measured = found
+        .iter()
+        .any(|quantity| quantity.unit.is_some() || quantity.currency.is_some());
+    let after_value_word = VALUE_WORDS.iter().any(|word| {
+        word.chars()
+            .rev()
+            .eq(before.iter().rev().copied().take(word.chars().count()))
+    });
+    text.first().is_some_and(|&c| is_minus(c)) && after_word && !measured && !after_value_word
+}
+
 /// Appends the reading of what starts at `at`, and returns where the next reading starts.
 fn speak(chars: &[char], at: usize, spoken: &mut String) -> usize {
     let (before, rest) = chars.split_at(at);
     let can_group = !matches!(before, [.., d, ','] if d.is_ascii_digit());
-    if let Some((found, after)) = chain(rest, can_group) {
+    let number = chain(rest, can_group).filter(|(found, _)| !joins_name(before, rest, found));
+    if let Some((found, after)) = number {
         spoken.push_str(&without_repeated_currency(found, after));
         return chars.len() - after.len();
     }
