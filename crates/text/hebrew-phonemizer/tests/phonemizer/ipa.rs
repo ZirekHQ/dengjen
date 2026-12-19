@@ -1,6 +1,4 @@
-mod common;
-
-use common::{assert_pointed, engine, sentences};
+use crate::common::{assert_pointed, engine, sentences};
 
 #[test]
 fn rule_003_bet_kaf_pe_take_another_sound_with_dagesh() {

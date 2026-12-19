@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use dengjen_hebrew_phonemizer::{create_nakdimon_engine, text_to_hebrew_phonemes, NakdimonEngine};
 use dengjen_tts_core::DengjenError;
 use std::path::PathBuf;

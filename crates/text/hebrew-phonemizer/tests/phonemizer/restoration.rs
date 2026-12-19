@@ -1,6 +1,4 @@
-mod common;
-
-use common::{assert_pointed, engine, message, sentences};
+use crate::common::{assert_pointed, engine, message, sentences};
 use dengjen_hebrew_phonemizer::text_to_hebrew_phonemes;
 
 #[test]

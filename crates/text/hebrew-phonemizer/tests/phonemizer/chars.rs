@@ -1,6 +1,4 @@
-mod common;
-
-use common::engine;
+use crate::common::engine;
 
 const SHIN: char = '\u{05E9}';
 

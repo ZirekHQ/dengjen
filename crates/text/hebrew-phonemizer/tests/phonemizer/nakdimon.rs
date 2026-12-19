@@ -1,6 +1,4 @@
-mod common;
-
-use common::{engine, fixture, message};
+use crate::common::{self, engine, fixture, message};
 use dengjen_hebrew_phonemizer::{create_nakdimon_engine, num_classes};
 use ort::value::Shape;
 
