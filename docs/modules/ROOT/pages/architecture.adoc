@@ -1,39 +1,58 @@
 = Architecture
 
-This page shows dengjen-tts's own structure as a https://c4model.com/[C4]
+This page shows dengjen's own structure as a https://c4model.com/[C4]
 Container, Component, and Code diagram. For how it fits into the wider
 ZirekHQ speech stack, see the
 https://zirekhq.github.io/home/architecture.html[org-wide System Context
-diagram].
+diagram]. For which repository owns each feature, see the
+https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md[org architecture page].
 
 == Container
 
-dengjen-tts is a single Rust workspace exposing the same synthesis engine
-through four different frontends. Go and Java bindings call the C ABI
-frontend directly rather than being separate frontends of their own.
+Dengjen is a single Rust workspace exposing the same synthesis engine through
+several frontends. Go and Java bindings call the C ABI frontend directly rather
+than being separate frontends of their own. The Android (JNI) and Apple
+(XCFramework) bindings build on the C APIs, and the Linux desktop app uses the
+Rust crates directly.
 
 [source,mermaid]
 ----
 C4Container
-    Person(caller, "Caller", "CLI user, bound language, or another process")
+    Person(caller, "Caller", "CLI user, bound language, app, or another process")
 
-    System_Boundary(dengjen, "dengjen-tts") {
+    System_Boundary(dengjen, "dengjen") {
         Container(cli, "dengjen", "Rust binary")
+        Container(grpc, "dengjen-tts-grpc", "gRPC server", "Vendored by dengjen-nvda")
         Container(capi, "libdengjen", "C ABI", "Consumed by the Go and Java bindings")
         Container(pyext, "pydengjen", "Python extension")
-        Container(grpc, "dengjen-tts-grpc", "gRPC server", "Vendored by dengjen-nvda")
+        Container(speechd, "sd_dengjen", "Speech Dispatcher module")
+        Container(sapi, "dengjen-sapi", "Windows SAPI5 voice")
+        Container(mobile, "JNI and Apple libraries", "C ABI", "dengjen-capi-jni-*, libdengjen-apple")
+        Container(linuxapp, "dengjen-gtk", "Linux desktop app")
         Container(engine, "Synthesis engine", "Rust library", "See Component diagram")
     }
 
     Rel(caller, cli, "Invokes")
+    Rel(caller, grpc, "Calls over gRPC")
     Rel(caller, capi, "Calls, via Go/Java bindings")
     Rel(caller, pyext, "Imports")
-    Rel(caller, grpc, "Calls over gRPC")
+    Rel(caller, speechd, "Speaks through Speech Dispatcher")
+    Rel(caller, sapi, "Speaks through SAPI5")
+    Rel(caller, mobile, "Links, on Android and Apple")
+    Rel(caller, linuxapp, "Uses")
     Rel(cli, engine, "Uses")
+    Rel(grpc, engine, "Uses")
     Rel(capi, engine, "Uses")
     Rel(pyext, engine, "Uses")
-    Rel(grpc, engine, "Uses")
+    Rel(speechd, engine, "Uses")
+    Rel(sapi, engine, "Uses")
+    Rel(mobile, capi, "Wraps")
+    Rel(linuxapp, engine, "Uses")
 ----
+
+The diagram shows speech synthesis. `libdengjen-stt`, `libdengjen-voices` and
+`libdengjen-app` are the C APIs for recognition, the voice catalogue and the
+logic the apps share.
 
 == Component
 
@@ -45,20 +64,33 @@ that adds prosody post-processing and parallel/batched dispatch.
 ----
 C4Component
     Container_Boundary(engine, "Synthesis engine") {
+        Component(loader, "dengjen-voice-loader", "Rust crate", "Picks the model backend for a voice config")
         Component(core, "dengjen-tts-core", "Rust crate", "Defines the DengjenModel trait and shared types (Audio, SynthesisConfig, DengjenError)")
         Component(synth, "DengjenSpeechSynthesizer", "Rust struct (dengjen-tts / synth crate)", "Wraps an inner DengjenModel; applies prosody and dispatches via a rayon thread pool")
         Component(piper, "dengjen-tts-piper", "Rust crate", "VitsModel / VitsStreamingModel")
         Component(kokoro, "dengjen-tts-kokoro", "Rust crate", "KokoroModel")
         Component(melotts, "dengjen-tts-melotts", "Rust crate", "MeloTTSModel")
-        Component(audioops, "dengjen-audio-ops", "Rust crate", "Sonic port, used for prosody (pitch/speed) adjustment")
+        Component(phonemizer, "dengjen-phonemizer", "Rust crate", "Picks eDeng or eSpeak-ng for a language")
+        Component(audioops, "dengjen-audio-ops", "Rust crate", "Audio post-processing; rate and pitch through libsonic")
     }
 
+    Component_Ext(edeng, "eDeng", "Rust crates", "Text to phonemes")
+    Component_Ext(espeak, "eSpeak-ng", "C library", "Bridge for languages eDeng lacks; espeak feature only")
+
+    Rel(loader, piper, "Loads")
+    Rel(loader, kokoro, "Loads")
+    Rel(loader, melotts, "Loads")
     Rel(synth, core, "Implements")
     Rel(piper, core, "Implements")
     Rel(kokoro, core, "Implements")
     Rel(melotts, core, "Implements")
     Rel(synth, piper, "Wraps one model, e.g.")
     Rel(synth, audioops, "Post-processes via")
+    Rel(piper, phonemizer, "Phonemizes via")
+    Rel(kokoro, phonemizer, "Phonemizes via")
+    Rel(melotts, phonemizer, "Phonemizes via")
+    Rel(phonemizer, edeng, "Kurmanji")
+    Rel(phonemizer, espeak, "Other languages and some voices")
 ----
 
 == Code
@@ -96,7 +128,7 @@ classDiagram
 
 == Versioning
 
-All 13 published crates share a single lockstep version via
+All published crates share a single lockstep version via
 `[workspace.package].version` in the root `Cargo.toml`, rather than letting
 each crate version independently. A one-line fix in a single low-level crate
 (e.g. `dengjen-audio-ops`) still forces a version bump and republish of every
@@ -104,12 +136,11 @@ crate, including unrelated ones, but the tradeoff is deliberate: any two
 crate versions that match are known to be compatible, with no compatibility
 matrix to consult.
 
-Sibling repo `dengjen-piper-rs` piloted a hybrid split (lockstep core,
-independent versions for `espeak-rs-sys`/`espeak-rs`) and reverted it back to
-a single shared version, judging it simpler to reason about. dengjen-tts
-follows the same precedent and keeps lockstep versioning for all crates.
-`scripts/next-version.sh` and `scripts/bump-version.sh` continue to encode
-this assumption.
+The now archived `dengjen-piper-rs` repository piloted a hybrid split (lockstep
+core, independent versions for `espeak-rs-sys`/`espeak-rs`) and reverted it back
+to a single shared version, judging it simpler to reason about. Dengjen follows
+the same precedent. `scripts/next-version.sh` and `scripts/bump-version.sh`
+encode this assumption.
 
 == Phonemization
 
@@ -117,14 +148,17 @@ this assumption.
 standalone `Phonemizer` trait. Below the models, one routing crate,
 `dengjen-phonemizer`, decides which engine turns a language's text into IPA:
 eSpeak-ng (`dengjen-espeak-phonemizer`) or https://github.com/ZirekHQ/eDeng[eDeng].
-Its `EDENG_LANGUAGES` table is the only place that names a language's engine.
-Retiring a language from eSpeak-ng means listing it there and loading its eDeng
-language pack in the same crate. Piper, Kokoro, and MeloTTS call
-`dengjen-phonemizer` for every IPA phonemization and never call eSpeak-ng
-directly. Piper follows the table; Kokoro and MeloTTS pin the eSpeak-ng backend,
-because their voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
-(`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) produce
-other representations and are still called directly by the models that use them.
+Its `EDENG_LANGUAGES` table routes each language.
+Today it lists Kurmanji (`ku`), under the `kurmanji` feature. Retiring a language
+from eSpeak-ng means listing it there and loading its eDeng language pack in the
+same crate. Piper, Kokoro, and MeloTTS reach eSpeak-ng and eDeng only through
+`dengjen-phonemizer`. Piper follows the table, except that a `ku` voice stays on
+eSpeak-ng when it sets `kurmanji_use_espeak` or when Piper's own `kurmanji`
+feature is off. Kokoro and MeloTTS pin the eSpeak-ng backend, because their
+voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
+(`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) are still
+called directly by the models that use them. New pronunciation rules and word
+lists go in eDeng, not here.
 
 What differs per backend, and what a shared `Phonemizer` trait would have to
 paper over, is the adaptation from a phonemizer crate's output to that

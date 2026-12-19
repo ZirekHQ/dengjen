@@ -7,6 +7,7 @@ Cross-platform Rust engine for neural speech models: text to speech (Piper, Koko
 - `crates/frontends/*`: C API, JNI, CLI, gRPC, Python, SAPI and speechd frontends. `bindings/{android,apple,go,java}`: platform bindings.
 - `crates/workspace-hack` (cargo-hakari): after adding, removing or changing the features of a dependency, run `cargo hakari generate` and commit the result.
 - Docs site: `docs/modules/ROOT/pages` (Antora).
+- Architecture: [`architecture.adoc`](docs/modules/ROOT/pages/architecture.adoc) for this repository, and the org-wide [architecture page](https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md). Read both before you add a crate, a frontend or a dependency between them. Update `architecture.adoc` in the same change, and the org page in a linked pull request in `ZirekHQ/.github`.
 
 # Rust Code Standards & Architecture
 - **Error Handling**:
@@ -58,3 +59,13 @@ Cross-platform Rust engine for neural speech models: text to speech (Piper, Koko
 - Name branches `<type>/<issue>_<snake_case_description>` (`<issue>` is the bare number, e.g. `745`), or `<type>/NO_ISSUE_<snake_case_description>` when no issue exists.
 - Contributors must sign the CLA (`CLA.md`).
 - Keep pre-existing issues unrelated to the assigned issue out of the change; file an issue for them instead.
+
+# Org rules
+These hold in every ZirekHQ repository. The reasons are in the [decision records](https://github.com/ZirekHQ/.github/blob/main/docs/decisions/README.md); the full list is [`ZirekHQ/.github/AGENTS.md`](https://github.com/ZirekHQ/.github/blob/main/AGENTS.md). If a rule here and a rule above disagree, open an issue in `ZirekHQ/.github` instead of choosing one.
+- Nothing derived from eSpeak NG outside espeak-ng-oxide and the current Kurmanji data in eDeng's `edeng-kmr`: no code, data files, rules or recorded output.
+- espeak-ng-oxide is a bridge for languages eDeng lacks: only dengjen's `espeak` feature reaches it, App Store builds leave it out, and it retires one language at a time.
+- Text-to-phoneme rules, lexicons and normalization belong in eDeng. dengjen picks a language's phonemizer only in `dengjen-phonemizer`.
+- eDeng is MPL-2.0 (`edeng-kmr` GPL until the clean pack). App Store builds use only permissive or MPL-2.0 dependencies.
+- Every language data file names its real source and licence.
+- A language moves to eDeng only with voices trained on its sound set.
+- Each feature has one owning repository; check the [ownership table](https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md#who-owns-what) before adding one.
