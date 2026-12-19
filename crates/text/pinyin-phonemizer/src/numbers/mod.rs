@@ -58,9 +58,12 @@ fn share(from: &mut Quantity, to: &mut Quantity, after: &[char]) {
     from.year |= to.year && from.could_be_year();
 }
 
-/// Whether `after` starts with a year or unit word, so the number before it is no percentage.
+/// Whether `after` starts with a year word, a unit word or a currency sign that closes the number,
+/// so the number before it is no percentage.
 fn names_what_was_counted(after: &[char]) -> bool {
-    starts_with_word(after, "年") || starts_with_unit_word(after)
+    starts_with_word(after, "年")
+        || starts_with_unit_word(after)
+        || starts_with_currency_sign(after)
 }
 
 fn range(mut from: Quantity, mut to: Quantity, after: &[char]) -> String {
@@ -227,12 +230,25 @@ fn starts_with_unit_word(after: &[char]) -> bool {
             .any(|word| starts_with_word(after, word))
 }
 
-/// Whether `after` starts with a currency sign that no digit follows, as in `5€`. A sign before a
-/// digit opens the next number, as in `15 ¥5999`. Spaces are skipped.
+/// Whether `after` starts with a currency sign that closes the number before it, as in `5€` or
+/// `5€-10€`. A sign before a digit opens the next number, as in `15 ¥5999`, and so does a sign
+/// after a space that starts a signed number, as in `52 $-100`. Spaces are skipped.
 fn starts_with_currency_sign(after: &[char]) -> bool {
-    let mut rest = after.iter().copied().filter(|&c| c != ' ');
-    rest.next().is_some_and(|c| currency_word(c).is_some())
-        && !rest.next().is_some_and(|c| ascii_form(c).is_ascii_digit())
+    let start = after.iter().position(|&c| c != ' ').unwrap_or(after.len());
+    let sign = after.get(start..).unwrap_or_default();
+    match sign.split_first() {
+        Some((&c, rest)) if currency_word(c).is_some() => {
+            !digit_follows(rest) && (start == 0 || quantity(sign, true).is_none())
+        }
+        _ => false,
+    }
+}
+
+/// Whether the first character of `text` that is not a space is a digit.
+fn digit_follows(text: &[char]) -> bool {
+    text.iter()
+        .find(|&&c| c != ' ')
+        .is_some_and(char::is_ascii_digit)
 }
 
 /// Whether `word` can follow both ends of a range: a currency sign or a word of letters.
@@ -262,17 +278,22 @@ fn counts(before: &[char], word: &[char]) -> bool {
 }
 
 /// Whether the hyphen that starts `text` joins two numbers followed by the same word, as in
-/// `20度-30度`.
+/// `20度-30度`, or joins a number that [`counts`] a currency sign to a second number that opens
+/// with the same sign, as in `5€-€10`.
 fn links_measures(before: &[char], text: &[char]) -> bool {
     let Some((_, numbers)) = text.split_first().filter(|(&c, _)| is_minus(c)) else {
         return false;
     };
-    let Some((_, after)) = quantity(numbers, true) else {
+    let Some((to, after)) = quantity(numbers, true) else {
         return false;
     };
-    (1..=LONGEST_MEASURE)
-        .filter_map(|length| after.get(..length))
-        .any(|word| is_measure(word) && counts(before, word))
+    let repeats_sign = before.last().is_some_and(|&c| {
+        currency_word(c).is_some() && currency_word(c) == to.currency && counts(before, &[c])
+    });
+    repeats_sign
+        || (1..=LONGEST_MEASURE)
+            .filter_map(|length| after.get(..length))
+            .any(|word| is_measure(word) && counts(before, word))
 }
 
 /// Whether the hyphen that starts `text` links a number to the name before it, as in `歼-20`.

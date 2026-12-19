@@ -70,6 +70,9 @@ fn a_percent_sign_is_not_shared_with_an_end_that_cannot_be_a_percentage() {
     assert_normalized(&[
         ("利率5%-10年期", "利率百分之五到十年期"),
         ("10%-$5", "百分之十到五美元"),
+        ("5%-10€", "百分之五到十欧元"),
+        ("5%-10$", "百分之五到十美元"),
+        ("5%-10", "百分之五到百分之十"),
     ]);
 }
 
@@ -109,6 +112,7 @@ fn a_written_unit_after_the_chain_makes_it_no_phone_number() {
     assert_normalized(&[
         ("010-100元", "零一零到一百元"),
         ("010-100€", "零一零到一百欧元"),
+        ("010-100€-200€", "零一零到一百欧元到二百欧元"),
     ]);
 }
 
@@ -135,6 +139,9 @@ fn a_currency_sign_after_the_number_is_a_written_unit() {
         ("利润-5€", "利润负五欧元"),
         ("利润-5$", "利润负五美元"),
         ("5€-10€", "五欧元到十欧元"),
+        ("5€-€10", "五欧元到十欧元"),
+        ("5¥-￥10", "五元到十元"),
+        ("利润-5€-10€", "利润负五欧元到十欧元"),
     ]);
 }
 
@@ -143,6 +150,7 @@ fn the_currency_sign_of_the_next_amount_is_no_unit_of_the_name() {
     assert_normalized(&[
         ("iPhone-15 ¥5999", "iPhone-十五 五千九百九十九元"),
         ("B-52 $100", "B-五十二 一百美元"),
+        ("B-52 $-100", "B-五十二 负一百美元"),
         ("歼-20 €5", "歼-二十 五欧元"),
     ]);
 }

@@ -82,3 +82,24 @@ fn needs_vowels(word: &str) -> bool {
         && !word.chars().any(is_vowel_point)
         && !word.contains(&shuruk[..].iter().collect::<String>())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::keep_written_dots;
+
+    #[test]
+    fn rule_212_a_written_shin_dot_replaces_the_model_sin_dot() {
+        assert_eq!(
+            keep_written_dots("\u{05E9}\u{05C1}", "\u{05E9}\u{05C2}\u{05B7}"),
+            "\u{05E9}\u{05C1}\u{05B7}"
+        );
+    }
+
+    #[test]
+    fn rule_212_a_written_sin_dot_replaces_the_model_shin_dot() {
+        assert_eq!(
+            keep_written_dots("\u{05E9}\u{05C2}", "\u{05E9}\u{05C1}\u{05B7}"),
+            "\u{05E9}\u{05C2}\u{05B7}"
+        );
+    }
+}
