@@ -27,6 +27,12 @@ only confirms that you may submit the work under the current licence.
 If an AI tool produced any part of your change, say so in the pull request or issue: name the tool,
 the model and the parts it produced (section 5 of the CLA).
 
+## Org rules
+
+Every ZirekHQ repository follows the [org rules](https://github.com/ZirekHQ/.github/blob/main/AGENTS.md): nothing derived from eSpeak NG outside espeak-ng-oxide and the current Kurmanji data in eDeng's `edeng-kmr`, pronunciation rules and word lists in eDeng, a named source and licence for every language data file, and one owning repository per feature. The [decision records](https://github.com/ZirekHQ/.github/blob/main/docs/decisions/README.md) explain why.
+
+Before you add a feature, check which repository owns it on the org [architecture page](https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md). This repository's structure is in [`architecture.adoc`](../docs/modules/ROOT/pages/architecture.adoc); update it in the same pull request when your change alters it.
+
 ## Commit signing (recommended)
 
 A signed commit lets anyone verify it actually came from you, not someone spoofing your name and
