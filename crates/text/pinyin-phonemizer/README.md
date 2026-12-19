@@ -9,8 +9,8 @@ Resolves each character's pinyin via dictionary lookup, routing configured polyp
 - Numbers, percentages, Celsius temperatures and currency amounts are spelled in Chinese before conversion.
 - A hyphen between two numbers reads as `到`. A longer chain, such as a date, has no range word.
 - A hyphen straight after a letter or Chinese character joins a name, so `歼-20` reads as
-  `歼二十`. It reads as minus when the number has `%`, `℃`, a currency sign, `万` or `亿`, or is
-  followed by `度` or `元`. It also reads as minus after `气温`, `温度`, `为`, `是`, `到`, `至`,
+  `歼-二十`. It reads as minus when the number has `%`, `℃`, a currency sign, `百`, `千`, `万`
+  or `亿`, or is followed by `度` or `元`. It also reads as minus after `气温`, `温度`, `为`, `是`, `到`, `至`,
   `约`, `从` or `零下`, with or without `了`.
 - Any other hyphen before a number reads as minus.
 - Comma groups of three (`1,000`) are one number. Full-width digits read like ASCII digits.
