@@ -105,6 +105,14 @@ fn an_area_code_starts_a_number_that_reads_digit_by_digit() {
 }
 
 #[test]
+fn a_written_unit_after_the_chain_makes_it_no_phone_number() {
+    assert_normalized(&[
+        ("010-100元", "零一零到一百元"),
+        ("010-100€", "零一零到一百欧元"),
+    ]);
+}
+
+#[test]
 fn a_name_that_ends_like_a_value_word_keeps_its_hyphen() {
     assert_normalized(&[("华为-5", "华为-五"), ("华为-5元", "华为负五元")]);
 }

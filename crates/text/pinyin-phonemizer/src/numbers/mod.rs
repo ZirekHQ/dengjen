@@ -78,8 +78,12 @@ fn hyphenated(chain: &[Quantity]) -> String {
 }
 
 /// Whether the chain is an area code of three or more digits that starts with zero, followed by
-/// one number. Neither part has a unit, currency, fraction, magnitude or sign.
-fn is_phone_number(chain: &[Quantity]) -> bool {
+/// one number. Neither part has a unit, currency, fraction, magnitude or sign, and `after` starts
+/// with no unit word or closing currency sign.
+fn is_phone_number(chain: &[Quantity], after: &[char]) -> bool {
+    if starts_with_unit_word(after) || starts_with_currency_sign(after) {
+        return false;
+    }
     let bare = |quantity: &Quantity| {
         quantity.unit.is_none()
             && quantity.currency.is_none()
@@ -101,7 +105,7 @@ fn digit_by_digit(chain: &[Quantity]) -> String {
 
 /// Two hyphenated quantities are a range; a phone number or a longer chain, such as a date, is not.
 fn spoken_chain(mut chain: Vec<Quantity>, after: &[char]) -> String {
-    if is_phone_number(&chain) {
+    if is_phone_number(&chain, after) {
         return digit_by_digit(&chain);
     }
     if chain.len() == 2 {
