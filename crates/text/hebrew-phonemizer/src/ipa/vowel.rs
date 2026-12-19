@@ -23,8 +23,8 @@ const POINTS: [(char, Nucleus); 12] = [
     (HATAF_PATAH, Nucleus::Vowel('a')),
     (HATAF_SEGOL, Nucleus::Vowel('e')),
     (HATAF_QAMATS, Nucleus::Vowel('o')),
-    (HOLAM, Nucleus::Vowel('o')),
     (SHEVA, Nucleus::Sheva),
+    (HOLAM, Nucleus::Vowel('o')),
 ];
 
 pub(super) fn nucleus(glyph: &Glyph) -> Option<Nucleus> {

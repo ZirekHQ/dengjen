@@ -114,12 +114,19 @@ fn rule_004_vowel_precedence_when_a_letter_has_two_points() {
         ("ב\u{05B4}\u{05B5}", "vˈi"),
         ("ב\u{05B6}\u{05B7}", "vˈe"),
         ("ב\u{05B7}\u{05B1}", "vˈa"),
+        ("ב\u{05B0}\u{05B9}", "vˈe"),
     ]);
 }
 
 #[test]
 fn rule_004_holam_male_and_shuruk_on_vav() {
-    assert_pointed(&[("בוֹ", "vˈo"), ("בוּ", "vˈu"), ("וּ", "ˈu"), ("וַּ", "vˈa")]);
+    assert_pointed(&[
+        ("בוֹ", "vˈo"),
+        ("בוּ", "vˈu"),
+        ("וּ", "ˈu"),
+        ("וַּ", "vˈa"),
+        ("ו\u{05B4}\u{05B9}", "vˈi"),
+    ]);
 }
 
 #[test]

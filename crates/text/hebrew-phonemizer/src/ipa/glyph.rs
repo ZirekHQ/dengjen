@@ -1,6 +1,6 @@
 //! A letter with its points.
 
-use crate::script::{DAGESH, GERESH, HIRIQ, HOLAM, VAV, YOD};
+use crate::script::{is_vowel_point, DAGESH, GERESH, HIRIQ, HOLAM, VAV, YOD};
 use unicode_normalization::char::is_combining_mark;
 
 #[derive(Debug, Clone)]
@@ -21,8 +21,13 @@ impl Glyph {
         self.letter == VAV && self.has(DAGESH) && super::vowel::nucleus(self).is_none()
     }
 
+    /// A vav with a holam, no dagesh and no other vowel point is the vowel `o`.
     pub(super) fn is_holam_male(&self) -> bool {
-        self.letter == VAV && self.has(HOLAM) && !self.has(DAGESH)
+        let other_vowel = self
+            .marks
+            .iter()
+            .any(|&mark| mark != HOLAM && is_vowel_point(mark));
+        self.letter == VAV && self.has(HOLAM) && !self.has(DAGESH) && !other_vowel
     }
 
     pub(super) fn takes_yod(&self, next: Option<&Glyph>) -> bool {

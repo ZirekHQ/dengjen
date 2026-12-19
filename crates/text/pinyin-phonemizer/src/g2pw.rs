@@ -48,9 +48,12 @@ impl Readings {
     fn query(&self, c: char) -> Option<(usize, Vec<f32>)> {
         let id = self.candidates.keys().position(|&key| key == c)?;
         let allowed = self.candidates.get(&c)?;
-        let mask = (0..self.labels.len())
-            .map(|label| f32::from(u8::from(allowed.contains(&label))))
-            .collect();
+        let mut mask = vec![0.0; self.labels.len()];
+        for &label in allowed {
+            if let Some(slot) = mask.get_mut(label) {
+                *slot = 1.0;
+            }
+        }
         Some((id, mask))
     }
 }

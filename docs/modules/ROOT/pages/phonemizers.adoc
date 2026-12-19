@@ -22,7 +22,7 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 
 |Piper
 |`phoneme_type: "hebrew"`
-|Hebrew only (Nakdimon diacritization + IPA; needs the `hebrew` Cargo feature). The model restores only words without a vowel point or shuruk. Fully pointed text runs no model. Text with no sound yields no sentence.
+|Hebrew only (Nakdimon diacritization + IPA; needs the `hebrew` Cargo feature). The model restores only words without a vowel point or shuruk, and a written dagesh, shin dot or sin dot stays. Fully pointed text runs no model. Text with no sound yields no sentence.
 
 |Piper
 |`phoneme_type: "pinyin"`

@@ -6,7 +6,7 @@ The Nakdimon ONNX model restores the points of words written without them. The c
 
 ## Behavior
 
-- Restoration works per word. A word with a vowel point or a shuruk keeps its own points.
+- Restoration works per word. A word with a vowel point or a shuruk keeps its own points. A written dagesh, shin dot or sin dot stays in every word.
 - Fully pointed text runs no model.
 - A holam reads `o`, unless the same letter also carries another vowel point.
 - A pointed alef or ayin is a glottal stop.

@@ -257,7 +257,7 @@ mod tests {
         );
         std::fs::write(&config_path, json).unwrap();
         let loaded = load_config(&config_path);
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
         match loaded?.phonemizer {
             PhonemizerConfig::Pinyin { model_dir } => {
                 Ok(model_dir.strip_prefix(&dir).unwrap().to_path_buf())

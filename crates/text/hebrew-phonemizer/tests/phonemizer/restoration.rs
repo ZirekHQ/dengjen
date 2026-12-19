@@ -48,8 +48,13 @@ fn rule_212_word_with_only_a_dagesh_takes_the_model_points() {
 }
 
 #[test]
-fn rule_212_word_with_only_a_shin_dot_takes_the_model_points() {
-    assert_eq!(sentences(&engine("patah"), "שׂם בת"), ["ʃˈam vatˈa"]);
+fn rule_212_word_with_only_a_sin_dot_keeps_it_and_takes_the_model_vowels() {
+    assert_eq!(sentences(&engine("patah"), "שׂם בת"), ["sˈam vatˈa"]);
+}
+
+#[test]
+fn rule_212_written_dagesh_survives_restoration() {
+    assert_eq!(sentences(&engine("patah"), "בּג בת"), ["bagˈa vatˈa"]);
 }
 
 #[test]
@@ -72,7 +77,7 @@ fn rule_212_meteg_alone_does_not_make_a_word_pointed() {
 
 #[test]
 fn rule_212_precomposed_letter_with_only_a_dot_takes_the_model_points() {
-    assert_eq!(sentences(&engine("patah"), "\u{FB31}ג"), ["vagˈa"]);
+    assert_eq!(sentences(&engine("patah"), "\u{FB31}ג"), ["bagˈa"]);
 }
 
 #[test]

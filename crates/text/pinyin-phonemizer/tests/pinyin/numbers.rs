@@ -74,6 +74,72 @@ fn a_percent_sign_is_not_shared_with_an_end_that_cannot_be_a_percentage() {
 }
 
 #[test]
+fn two_numbers_with_the_same_word_are_a_range() {
+    assert_normalized(&[
+        ("100元-200元", "一百元到二百元"),
+        ("20度-30度", "二十度到三十度"),
+        ("3亿元-5亿元", "三亿元到五亿元"),
+        ("2万人-3万人", "二万人到三万人"),
+        ("5千米-10千米", "五千米到十千米"),
+        ("2024年-2025年", "二零二四年到二零二五年"),
+    ]);
+}
+
+#[test]
+fn a_minus_before_a_written_unit_or_after_a_loss_is_kept() {
+    assert_normalized(&[
+        ("利润-5美元", "利润负五美元"),
+        ("利润-5欧元", "利润负五欧元"),
+        ("利润-5英镑", "利润负五英镑"),
+        ("室外-5摄氏度", "室外负五摄氏度"),
+        ("亏损-5", "亏损负五"),
+    ]);
+}
+
+#[test]
+fn an_area_code_starts_a_number_that_reads_digit_by_digit() {
+    assert_normalized(&[
+        ("联系电话010-62781234", "联系电话零一零-六二七八一二三四"),
+        ("0755-8321", "零七五五-八三二一"),
+    ]);
+}
+
+#[test]
+fn a_name_that_ends_like_a_value_word_keeps_its_hyphen() {
+    assert_normalized(&[("华为-5", "华为-五"), ("华为-5元", "华为负五元")]);
+}
+
+#[test]
+fn a_currency_sign_and_a_percent_sign_stay_on_their_own_end() {
+    assert_normalized(&[
+        ("$5-10%", "五美元到百分之十"),
+        ("$100-20%", "一百美元到百分之二十"),
+        ("5%-10元", "百分之五到十元"),
+        ("$2024-2025年", "二千零二十四美元到二零二五年"),
+        ("10%-2万", "百分之十到二万"),
+        ("5万-10%", "五万到百分之十"),
+    ]);
+}
+
+#[test]
+fn a_currency_sign_after_the_number_is_a_written_unit() {
+    assert_normalized(&[
+        ("利润-5€", "利润负五欧元"),
+        ("利润-5$", "利润负五美元"),
+        ("5€-10€", "五欧元到十欧元"),
+    ]);
+}
+
+#[test]
+fn a_word_that_starts_with_yuan_is_not_the_written_currency() {
+    assert_normalized(&[
+        ("¥100元旦", "一百元元旦"),
+        ("¥100元宵", "一百元元宵"),
+        ("¥100元", "一百元"),
+    ]);
+}
+
+#[test]
 fn a_comma_grouped_number_is_not_a_year() {
     assert_normalized(&[("1,000-2000年", "一千到二零零零年")]);
 }
