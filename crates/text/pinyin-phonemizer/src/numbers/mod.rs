@@ -60,9 +60,7 @@ fn share(from: &mut Quantity, to: &mut Quantity, after: &[char]) {
 
 /// Whether `after` starts with a year or unit word, so the number before it is no percentage.
 fn names_what_was_counted(after: &[char]) -> bool {
-    std::iter::once("年")
-        .chain(UNIT_WORDS)
-        .any(|word| starts_with_word(after, word))
+    starts_with_word(after, "年") || starts_with_unit_word(after)
 }
 
 fn range(mut from: Quantity, mut to: Quantity, after: &[char]) -> String {
@@ -191,7 +189,19 @@ const NAMES_ENDING_IN_VALUE_WORD: [&str; 1] = ["华为"];
 const UNIT_WORDS: [&str; 6] = ["度", "元", "美元", "欧元", "英镑", "摄氏度"];
 
 /// Words that start with `元` without naming the currency.
-const WORDS_STARTING_WITH_YUAN: [&str; 4] = ["元旦", "元宵", "元月", "元素"];
+const WORDS_STARTING_WITH_YUAN: [&str; 11] = [
+    "元旦",
+    "元宵",
+    "元月",
+    "元素",
+    "元件",
+    "元器件",
+    "元气",
+    "元老",
+    "元首",
+    "元宝",
+    "元年",
+];
 
 /// The longest word, in characters, that both ends of a range can repeat. A longer word, such as
 /// `平方公里`, does not make a range.
@@ -201,17 +211,24 @@ fn is_measured(found: &[Quantity], after: &[char]) -> bool {
     let marked = |quantity: &Quantity| {
         quantity.unit.is_some() || quantity.currency.is_some() || !quantity.magnitude.is_empty()
     };
-    found.iter().any(marked)
-        || UNIT_WORDS.iter().any(|word| starts_with_word(after, word))
-        || starts_with_currency_sign(after)
+    found.iter().any(marked) || starts_with_unit_word(after) || starts_with_currency_sign(after)
 }
 
-/// Whether `after` starts with a currency sign, as in `5€`.
+/// Whether `after` starts with a string of `UNIT_WORDS`, unless it starts with a string of
+/// `WORDS_STARTING_WITH_YUAN`.
+fn starts_with_unit_word(after: &[char]) -> bool {
+    UNIT_WORDS.iter().any(|word| starts_with_word(after, word))
+        && !WORDS_STARTING_WITH_YUAN
+            .iter()
+            .any(|word| starts_with_word(after, word))
+}
+
+/// Whether `after` starts with a currency sign that no digit follows, as in `5€`. A sign before a
+/// digit opens the next number, as in `15 ¥5999`. Spaces are skipped.
 fn starts_with_currency_sign(after: &[char]) -> bool {
-    after
-        .iter()
-        .find(|&&c| c != ' ')
-        .is_some_and(|&c| currency_word(c).is_some())
+    let mut rest = after.iter().copied().filter(|&c| c != ' ');
+    rest.next().is_some_and(|c| currency_word(c).is_some())
+        && !rest.next().is_some_and(|c| ascii_form(c).is_ascii_digit())
 }
 
 /// Whether `word` can follow both ends of a range: a currency sign or a word of letters.

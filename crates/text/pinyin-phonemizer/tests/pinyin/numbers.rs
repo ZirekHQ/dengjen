@@ -131,11 +131,23 @@ fn a_currency_sign_after_the_number_is_a_written_unit() {
 }
 
 #[test]
+fn the_currency_sign_of_the_next_amount_is_no_unit_of_the_name() {
+    assert_normalized(&[
+        ("iPhone-15 ¥5999", "iPhone-十五 五千九百九十九元"),
+        ("B-52 $100", "B-五十二 一百美元"),
+        ("歼-20 €5", "歼-二十 五欧元"),
+    ]);
+}
+
+#[test]
 fn a_word_that_starts_with_yuan_is_not_the_written_currency() {
     assert_normalized(&[
         ("¥100元旦", "一百元元旦"),
         ("¥100元宵", "一百元元宵"),
+        ("¥100元件", "一百元元件"),
         ("¥100元", "一百元"),
+        ("5%-10元旦特惠", "百分之五到百分之十元旦特惠"),
+        ("歼-20元旦亮相", "歼-二十元旦亮相"),
     ]);
 }
 
