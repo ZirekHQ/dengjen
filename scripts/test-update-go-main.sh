@@ -48,14 +48,19 @@ main_count() { git -C "$work/$1.git" rev-list --count main; }
 assert_eq() { [[ "$1" == "$2" ]] || fail "$3: expected '$2', got '$1'"; }
 
 new_remote latest v0.1.0
+echo old > "$work/latest/dropped.go"
+git -C "$work/latest" add dropped.go
+git -C "$work/latest" commit -q -m dropped
+git -C "$work/latest" push -q origin HEAD:main
 release latest v1.0.0
-run latest v1.0.0 >/dev/null
+assert_eq "$(run latest v1.0.0)" \
+  $'::notice::removed from main: dropped.go\nmain now holds v1.0.0' "a release that drops a file"
 assert_eq "$(main_files latest)" "README.md renovate.json v1.0.0.go " \
   "main takes the release tree and keeps renovate.json"
-assert_eq "$(main_count latest)" 2 "main keeps its history"
+assert_eq "$(main_count latest)" 3 "main keeps its history"
 
 assert_eq "$(run latest v1.0.0)" "main already holds v1.0.0" "a re-run"
-assert_eq "$(main_count latest)" 2 "a re-run adds no commit"
+assert_eq "$(main_count latest)" 3 "a re-run adds no commit"
 
 new_remote older v1.10.0
 release older v1.9.0

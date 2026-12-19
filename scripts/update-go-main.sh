@@ -37,6 +37,11 @@ if [[ "$(git rev-parse 'origin/main^{tree}')" == "$tree" ]]; then
   exit 0
 fi
 
+removed="$(git diff --name-only --no-renames --diff-filter=D origin/main "$tree" | paste -sd ' ' -)"
+if [[ -n "$removed" ]]; then
+  echo "::notice::removed from main: ${removed}"
+fi
+
 commit="$(git commit-tree "$tree" -p origin/main -m "release: ${version}")"
 git push --quiet origin "${commit}:refs/heads/main"
 echo "main now holds ${version}"
