@@ -6,7 +6,7 @@ The crate ships no espeak-ng source, because the language data alone exceeds cra
 
 ## Building offline
 
-Set `ESPEAK_NG_SOURCE` to an espeak-ng checkout or a `.tar.gz` of one (GitHub's archive layout, with a leading directory) and the build skips the download.
+Set `ESPEAK_NG_SOURCE` to an espeak-ng checkout or a `.tar.gz` of one (GitHub's archive layout, with a leading directory) and the build skips the download. `build.rs` patches a copy of that source, and the build fails if a patch does not fit. The commit in `espeak-ng.lock` always fits; another commit fits only while it still holds the text each patch replaces.
 
 ## Re-pinning
 
