@@ -10,11 +10,24 @@ locate it:
 
 [cols="1,3"]
 |===
-| `catalogue_url` | The catalogue file, for example `https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json`.
-| `files_base_url` | The prefix the per-file paths in the catalogue are appended to.
+| `catalogue_url` | The catalogue file. The command line uses the official list, `https://github.com/ZirekHQ/dengjen-voices-catalogue/releases/latest/download/voices.json`.
+| `files_base_url` | The prefix the per-file paths in the catalogue are appended to. The official list needs `https://huggingface.co/rhasspy/piper-voices/resolve`.
 |===
 
-To use a mirror or a regional CDN, change both settings. No code change is needed.
+The rules depend on the catalogue address:
+
+* *The official list* holds Piper's voices, with a SHA-256 digest for every file and the Piper
+  revision at the start of every file path. It loads only with a valid https://jedisct1.github.io/minisign/[minisign]
+  signature, which the voice manager downloads from the same address plus `.minisig`. The signature
+  also holds a version number: a list with a lower version than the cached one is refused with its
+  own error, `VoiceError::OlderCatalogue` in Rust, `VOICES_ERR_OLDER_CATALOGUE` in C and
+  `FAILED_PRECONDITION` over gRPC. The cached list stays.
+* *Any other address* needs no signature. Use your own list to control which voices are offered.
+* *Piper's own `voices.json`* on Hugging Face has only MD5 digests. Its addresses are refused with an
+  error that names the official list.
+
+To download the files from a mirror, change `files_base_url` and keep the paths of the list. To serve
+the list itself from another address, change `catalogue_url` too; the signature is then not checked.
 
 URLs must be `https`, except `http` to `localhost`, `127.0.0.1` or `::1` for testing.
 
@@ -41,16 +54,15 @@ The command line selects these models with `dengjen voices --speech-models`, the
 
 == Verification
 
-Every file is checked against the catalogue digest before the voice is installed: `sha256_digest`
-when present, otherwise `md5_digest`. MD5 detects corruption but not tampering, so use a catalogue
-with SHA-256 digests for mirrors you do not control. A file that is larger than the catalogue size
-or fails its digest is discarded and the install fails; nothing is installed. A download that ends
-early is kept and resumed by the next install.
+Every file is checked against its `sha256_digest` in the catalogue before the voice is installed. A
+file that is larger than the catalogue size or fails its digest is discarded and the install fails;
+nothing is installed. A download that ends early is kept and resumed by the next install.
 
-Set `DENGJEN_REQUIRE_SHA256=1` to refuse installing any voice that has a file without a `sha256_digest`.
-The voice manager reads it when it is created. The upstream Piper catalogue publishes only
-`md5_digest`, so with this set its voices fail to install until a mirror adds SHA-256 digests. A
-catalogue entry whose `sha256_digest` is malformed is rejected whole, even beside a valid `md5_digest`.
+A voice with a file that has only an `md5_digest` is listed, but its install fails before any
+download. `DENGJEN_REQUIRE_SHA256` has no effect, because the digest is always required.
+
+A catalogue is rejected whole when a file has no digest or a malformed one, when a voice has no
+files, or when a path is unsafe or has a segment over 255 bytes.
 
 == Interrupted installs
 
@@ -62,7 +74,7 @@ file. In the C API, `libdengjenVoicesCancel` stops the installs in flight on a h
 
 == Replacing and removing
 
-An install replaces an existing copy atomically: the old copy moves to
+An install replaces an existing copy in two renames: the old copy moves to
 `<voices_dir>/.old/<model_type>/<key>` and is deleted once the new one is in place; a failed replace
 restores it. `remove` parks the voice in `<voices_dir>/.trash/<model_type>/<key>` before deleting it.
 Both take a per-voice lock, so a concurrent call for the same voice fails with `VOICES_ERR_BUSY`.
@@ -74,7 +86,8 @@ voice. `installed()` does not recover it, so until then the voice reads as not i
 
 The staging, lock, backup and trash directories (`.staging`, `.locks`, `.old`, `.trash`) are
 namespaced by model type under `voices_dir`, so several model types can share one `voices_dir`
-without colliding. The catalogue cache under `.catalogue` is shared and keyed by URL.
+without colliding. The catalogue cache under `.catalogue` is shared and keyed by URL. Programs that
+share a `voices_dir` take turns to update it through the lock file `.catalogue.lock`.
 
 == Offline use
 

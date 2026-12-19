@@ -209,6 +209,9 @@ pub(crate) fn voice_status(error: VoiceError) -> Status {
         VoiceError::CatalogueParse(_) | VoiceError::UnsafePath(_) => {
             Status::failed_precondition("The voice catalogue is invalid")
         }
+        VoiceError::OlderCatalogue(_) => Status::failed_precondition(
+            "The voice catalogue is older than the one already downloaded",
+        ),
         VoiceError::Network(_) => Status::unavailable("Could not reach the voice server"),
         VoiceError::DigestMismatch(_) | VoiceError::SizeMismatch(_) => {
             Status::data_loss("A downloaded voice file failed verification")
@@ -306,7 +309,7 @@ pub(crate) mod tests {
 
     pub(crate) const KEY: &str = "ku_TR-test-medium";
     const CATALOGUE_URL: &str = "https://voices.test/voices.json";
-    const ABC_MD5: &str = "900150983cd24fb0d6963f7d28e17f72";
+    const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     struct InMemoryTransport(HashMap<String, Vec<u8>>);
 
@@ -326,7 +329,7 @@ pub(crate) mod tests {
     }
 
     fn catalogue_json() -> String {
-        let file = format!(r#"{{"size_bytes": 3, "md5_digest": "{ABC_MD5}"}}"#);
+        let file = format!(r#"{{"size_bytes": 3, "sha256_digest": "{ABC_SHA256}"}}"#);
         format!(
             r#"{{"{KEY}": {{"key": "{KEY}", "name": "test", "quality": "medium", "num_speakers": 1,
                 "language": {{"code": "ku_TR", "family": "ku"}},
@@ -582,6 +585,10 @@ pub(crate) mod tests {
                 VoiceError::CatalogueParse("bad".into()),
                 Code::FailedPrecondition,
             ),
+            (
+                VoiceError::OlderCatalogue("u".into()),
+                Code::FailedPrecondition,
+            ),
             (VoiceError::Network("down".into()), Code::Unavailable),
             (VoiceError::DigestMismatch(path.clone()), Code::DataLoss),
             (VoiceError::SizeMismatch(path.clone()), Code::DataLoss),
@@ -605,11 +612,20 @@ pub(crate) mod tests {
             VoiceError::SizeMismatch(path.clone()),
             VoiceError::Io(path, std::io::ErrorKind::PermissionDenied),
             VoiceError::Network("GET https://internal.example/x failed".into()),
+            VoiceError::OlderCatalogue("https://internal.example/x".into()),
         ] {
             let message = voice_status(error).message().to_owned();
             assert!(!message.contains("/secret"), "{message}");
             assert!(!message.contains("internal.example"), "{message}");
         }
+    }
+
+    #[test]
+    fn an_older_catalogue_has_its_own_message() {
+        assert_eq!(
+            voice_status(VoiceError::OlderCatalogue("u".into())).message(),
+            "The voice catalogue is older than the one already downloaded"
+        );
     }
 
     #[test]

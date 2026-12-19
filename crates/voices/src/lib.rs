@@ -1,20 +1,27 @@
+//! Voice catalogue, resumable verified download, install and removal.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
 )]
 
-pub(crate) mod archive;
+mod archive;
 pub mod catalogue;
 pub mod digest;
+mod download;
+mod durable;
 pub mod error;
-pub(crate) mod idle;
+mod idle;
 pub mod layout;
 pub mod manager;
-pub(crate) mod speech;
-pub(crate) mod store;
+mod progress;
+mod resume;
+mod signature;
+mod source;
+mod speech;
+mod store;
 pub mod transport;
-pub(crate) mod validate;
+mod validate;
 
 pub use catalogue::{Catalogue, Language, Voice, VoiceFile};
 pub use digest::Digest;

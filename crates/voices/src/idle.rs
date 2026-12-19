@@ -1,5 +1,7 @@
+//! Fails a body read that waits too long for the next bytes (RULE-213).
+
 use std::io::{self, Read};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 const CHUNK: usize = 64 * 1024;
@@ -12,8 +14,7 @@ type Chunk = io::Result<Vec<u8>>;
 /// total deadline to bound a thread whose read never returns.
 pub(crate) struct IdleTimeout {
     chunks: Receiver<Chunk>,
-    pending: Vec<u8>,
-    taken: usize,
+    pending: io::Cursor<Vec<u8>>,
     idle: Duration,
 }
 
@@ -23,37 +24,29 @@ impl IdleTimeout {
         std::thread::spawn(move || pump(body, &sender));
         Self {
             chunks,
-            pending: Vec::new(),
-            taken: 0,
+            pending: io::Cursor::default(),
             idle,
         }
     }
 
-    fn refill(&mut self) -> io::Result<()> {
+    fn next_chunk(&self) -> Chunk {
         match self.chunks.recv_timeout(self.idle) {
-            Ok(chunk) => chunk.map(|bytes| self.hold(bytes)),
+            Ok(chunk) => chunk,
             Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
-            Err(RecvTimeoutError::Disconnected) => {
-                self.hold(Vec::new());
-                Ok(())
-            }
+            Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
         }
-    }
-
-    fn hold(&mut self, bytes: Vec<u8>) {
-        self.pending = bytes;
-        self.taken = 0;
     }
 }
 
-fn pump(mut body: impl Read, sender: &std::sync::mpsc::SyncSender<Chunk>) {
+/// Sends chunks until the end of `body`, which is an empty chunk or an error.
+fn pump(mut body: impl Read, sender: &SyncSender<Chunk>) {
     let mut buffer = vec![0u8; CHUNK];
     loop {
         let chunk = body
             .read(&mut buffer)
             .map(|n| buffer.get(..n).unwrap_or_default().to_vec());
-        let finished = !matches!(chunk, Ok(ref bytes) if !bytes.is_empty());
-        if sender.send(chunk).is_err() || finished {
+        let more = chunk.as_ref().is_ok_and(|bytes| !bytes.is_empty());
+        if sender.send(chunk).is_err() || !more {
             return;
         }
     }
@@ -61,16 +54,10 @@ fn pump(mut body: impl Read, sender: &std::sync::mpsc::SyncSender<Chunk>) {
 
 impl Read for IdleTimeout {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if self.taken == self.pending.len() {
-            self.refill()?;
+        if self.pending.position() == self.pending.get_ref().len() as u64 {
+            self.pending = io::Cursor::new(self.next_chunk()?);
         }
-        let ready = self.pending.get(self.taken..).unwrap_or_default();
-        let n = ready.len().min(out.len());
-        if let Some((from, to)) = ready.get(..n).zip(out.get_mut(..n)) {
-            to.copy_from_slice(from);
-        }
-        self.taken += n;
-        Ok(n)
+        self.pending.read(out)
     }
 }
 

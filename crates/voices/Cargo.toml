@@ -16,6 +16,7 @@ bzip2 = "0.6"
 dengjen-stt.workspace = true
 fd-lock = "4"
 md-5 = "0.11"
+minisign-verify = "0.3.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -24,5 +25,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+minisign = "0.11"
 proptest = "1"
 tempfile = "3"

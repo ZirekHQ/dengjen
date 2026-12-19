@@ -27,6 +27,7 @@ pub mod error_codes {
     pub const VOICES_ERR_NOT_INSTALLED: i32 = 69;
     pub const VOICES_ERR_IO: i32 = 70;
     pub const VOICES_ERR_NO_CATALOGUE: i32 = 71;
+    pub const VOICES_ERR_OLDER_CATALOGUE: i32 = 72;
 }
 
 /// Bumped on any incompatible change to the exported functions or structs.
@@ -80,6 +81,7 @@ impl From<VoiceError> for VoicesFFIError {
         let code = match &error {
             VoiceError::Network(_) => error_codes::VOICES_ERR_NETWORK,
             VoiceError::CatalogueParse(_) => error_codes::VOICES_ERR_CATALOGUE_PARSE,
+            VoiceError::OlderCatalogue(_) => error_codes::VOICES_ERR_OLDER_CATALOGUE,
             VoiceError::NoCatalogue => error_codes::VOICES_ERR_NO_CATALOGUE,
             VoiceError::UnknownVoice(_) => error_codes::VOICES_ERR_UNKNOWN_VOICE,
             VoiceError::InvalidKey(_) => error_codes::VOICES_ERR_INVALID_KEY,
@@ -514,6 +516,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     const KEY: &str = "ku_TR-test-medium";
+    const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     fn c(text: &str) -> CString {
         CString::new(text).unwrap()
@@ -599,13 +602,12 @@ mod tests {
     }
 
     fn serve() -> String {
+        let abc = serde_json::json!({"size_bytes": 3, "sha256_digest": ABC_SHA256});
         let catalogue = serde_json::json!({ KEY: {
             "key": KEY, "name": "test", "quality": "medium", "num_speakers": 1,
             "language": {"code": "ku_TR", "family": "ku"},
             "files": {
-                "ku/test/a.onnx": {"size_bytes": 3, "md5_digest": "900150983cd24fb0d6963f7d28e17f72"},
-                "ku/test/a.onnx.json": {"size_bytes": 3, "md5_digest": "900150983cd24fb0d6963f7d28e17f72"},
-                "ku/test/MODEL_CARD": {"size_bytes": 3, "md5_digest": "900150983cd24fb0d6963f7d28e17f72"}
+                "ku/test/a.onnx": abc, "ku/test/a.onnx.json": abc, "ku/test/MODEL_CARD": abc
             }
         }});
         let routes: HashMap<String, Vec<u8>> = HashMap::from([
@@ -700,6 +702,7 @@ mod tests {
         let errors = [
             VoiceError::Network(String::new()),
             VoiceError::CatalogueParse(String::new()),
+            VoiceError::OlderCatalogue(String::new()),
             VoiceError::NoCatalogue,
             VoiceError::UnknownVoice(String::new()),
             VoiceError::InvalidKey(String::new()),
@@ -717,7 +720,14 @@ mod tests {
             .collect();
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 12);
+        assert_eq!(codes.len(), 13);
+    }
+
+    #[test]
+    fn an_older_catalogue_is_code_72() {
+        let VoicesFFIError(code, message) = VoiceError::OlderCatalogue("u".into()).into();
+        assert_eq!(code, 72);
+        assert_eq!(message, "u is older than the catalogue already downloaded");
     }
 
     #[test]

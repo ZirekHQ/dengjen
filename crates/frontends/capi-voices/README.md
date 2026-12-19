@@ -12,8 +12,9 @@ VoicesConfig config = {
     .struct_size = sizeof(VoicesConfig),
     .voices_dir = "/home/me/.local/share/dengjen/voices",
     .model_type = "piper",
-    .catalogue_url = "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json",
-    .files_base_url = "https://huggingface.co/rhasspy/piper-voices/resolve/main",
+    .catalogue_url =
+        "https://github.com/ZirekHQ/dengjen-voices-catalogue/releases/latest/download/voices.json",
+    .files_base_url = "https://huggingface.co/rhasspy/piper-voices/resolve",
 };
 /* Reports a failed call, releases its message and re-arms err for the next call. */
 static bool failed(ExternError *err) {
@@ -44,14 +45,16 @@ failed(&err);
 libdengjenVoicesClose(v);
 ```
 
-- `catalogue_url` and `files_base_url` are plain settings: point them at a mirror to leave
-  Hugging Face.
+- `catalogue_url` above is the official list. It loads only with a valid signature, which the fetch
+  downloads from the same address plus `.minisig`. Any other address needs no signature. Piper's own
+  `voices.json` addresses are refused, because that list has only MD5 digests.
+- `files_base_url` can point at a mirror that keeps the paths of the list. Paths in the official
+  list start with the Piper revision.
 - `model_type = "stt"` manages the built-in speech recognition models. Pass `""` for
   `catalogue_url`, which is unused, and `""` for `files_base_url` to download from the
   sherpa-onnx release. Each model installs into `<voices_dir>/stt/<key>/`.
-- Digests: `sha256_digest` is verified when the catalogue carries it, otherwise `md5_digest`.
-  MD5 only detects corruption, so prefer a catalogue with SHA-256 for untrusted mirrors. Set
-  `DENGJEN_REQUIRE_SHA256=1` to refuse installing a voice that has a file without `sha256_digest`.
+- Digests: a voice installs only when each of its files has a `sha256_digest` in the catalogue.
+  Otherwise the install fails with `VOICES_ERR_CATALOGUE_PARSE` before any download.
 - `libdengjenVoicesCancel(handle)` stops the installs in flight on that handle at the next chunk
   (`VOICES_ERR_CANCELLED`); installs started afterwards are unaffected, and a cancel issued before
   an install begins is not remembered. A cancelled or interrupted install keeps its partial files;
@@ -66,4 +69,5 @@ libdengjenVoicesClose(v);
 - `libdengjenVoicesLoadCachedCatalogue` reads the catalogue cached by the last fetch for offline
   use. A failed fetch never falls back to the cache by itself.
 - Error codes are the `VOICES_ERR_*` constants in `libdengjen_voices.h`; `VOICES_ERR_BUSY` means
-  another call (or process) is installing or removing the same voice.
+  another call (or process) is installing or removing the same voice. `VOICES_ERR_OLDER_CATALOGUE`
+  means the official address served a list with a lower version than the cached one, which stays.

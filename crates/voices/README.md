@@ -8,19 +8,38 @@ one definition of the installed-voice layout, the default voices directory and t
 language filter.
 
 ```rust
-use dengjen_voices::{Config, UreqTransport, VoiceManager};
+use dengjen_voices::{
+    Config, UreqTransport, VoiceManager, PIPER_CATALOGUE_URL, PIPER_FILES_BASE_URL,
+    PIPER_MODEL_TYPE,
+};
 
 let config = Config {
     voices_dir: "/home/me/.local/share/dengjen/voices".into(),
-    model_type: "piper".into(),
-    catalogue_url: "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json".into(),
-    files_base_url: "https://huggingface.co/rhasspy/piper-voices/resolve/main".into(),
+    model_type: PIPER_MODEL_TYPE.into(),
+    catalogue_url: PIPER_CATALOGUE_URL.into(),
+    files_base_url: PIPER_FILES_BASE_URL.into(),
 };
 let manager = VoiceManager::new(config, UreqTransport::new())?;
 manager.fetch_catalogue()?;
 let kurmanji = manager.list(Some("ku"))?;
 manager.install("ku_TR-berfin_renas-medium", &mut |p| eprintln!("{}/{}", p.done, p.total), &|| false)?;
 ```
+
+## Voice lists
+
+- **Official list** (`PIPER_CATALOGUE_URL`): Piper's voices with a SHA-256 digest for every file and
+  the Piper revision in every file path. It loads only with a valid minisign signature, which
+  `fetch_catalogue` downloads from the same address plus `.minisig`. The cached copy is verified
+  again each time it is loaded.
+- **Your own list** (any other address): needs no signature. A voice installs only when each of its
+  files has a SHA-256 digest.
+- **Piper's own `voices.json`** has only MD5 digests. Its addresses are refused with an error that
+  names the official list.
+
+The signature also holds a version number. `fetch_catalogue` refuses an official list with a lower
+version than the cached one with `VoiceError::OlderCatalogue`, and the cached list stays. The first
+download has no cached list to compare with, so any correctly signed version is accepted. If a server
+keeps sending an old list that is not older than the cached one, the crate does not detect it.
 
 ## Speech recognition models
 
@@ -31,6 +50,8 @@ SHA-256 and removes the archive. `<voices_dir>/stt/<key>/` is the directory `Rec
 Progress and `Voice::total_bytes` count the archive until the model is installed; unpacking reports
 no progress but honours cancellation.
 
+## Behaviour
+
 Layout under `voices_dir`: `<model_type>/<key>/` holds installed voices with a `voice.json` sidecar.
 Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each namespaced by model type
 (`.staging/<model_type>/<key>`), so model types can share one `voices_dir`; the catalogue cache in
@@ -39,6 +60,8 @@ Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each names
 - A voice is either fully installed or absent: files are verified in staging and the directory is
   renamed into place. An existing install is moved to `.old/` first, so no rename targets an
   existing directory (required on Windows); a failed replace restores it.
+- The staged files are synced to disk before the swap. On Unix the directories are synced too, and
+  the swap is synced before the previous voice is deleted.
 - A backup stranded in `.old/` by a crash is restored by the next install or removal of that voice.
   `installed()` does not recover it, so until then the voice reads as not installed.
 - `remove` parks the voice in `.trash/` before deleting it, so an interrupted removal never leaves a
@@ -51,12 +74,15 @@ Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each names
   I/O error and the installed voice stays as it was.
 - `install` and `remove` take an OS advisory lock per key; a concurrent call returns
   `VoiceError::Busy`.
-- Catalogue file paths and keys are validated; a catalogue with an unsafe path or a file without a
-  digest is rejected as a whole.
+- `fetch_catalogue` compares and saves the list under an OS advisory lock, `.catalogue.lock`. A
+  concurrent fetch waits for it, so an older list never replaces a newer one.
+- A catalogue is rejected as a whole when it has an unsafe path, a path segment over 255 bytes, a
+  file without a digest or a voice without files.
 - `UreqTransport` honours `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, follows up to
   five `https` redirects (also to other hosts; digests still gate every file) and fails a body read
-  that stalls for 30 seconds (`UreqTransport::with_stall_timeout` changes that); one request is
-  cut after an hour, and the next install resumes it.
+  that stalls for 30 seconds (`UreqTransport::with_stall_timeout` changes that). One connection
+  lives for at most an hour; a download that is still running then continues on a new connection
+  when the server supports ranges.
 - The C API is `libdengjen-voices` (`crates/frontends/capi-voices`).
 
 ## Support
