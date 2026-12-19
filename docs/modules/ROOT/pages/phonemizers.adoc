@@ -1,10 +1,26 @@
 = Phonemizer language coverage
 
-dengjen-tts phonemizes text through three dedicated crates under `crates/text/`
-(`dengjen-espeak-phonemizer`, `dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`) that
-Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phonemizer` trait
-(see xref:architecture.adoc[Architecture] for why). Language support is therefore a property of
-*which phonemizer a voice manifest selects*, not a single project-wide language list.
+dengjen-tts phonemizes text through dedicated crates under `crates/text/`. Every IPA
+phonemization goes through `dengjen-phonemizer`, which sends each language to eSpeak-ng
+(`dengjen-espeak-phonemizer`) or to https://github.com/ZirekHQ/eDeng[eDeng]. The Hebrew and pinyin
+phonemizers (`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`) and the OpenJTalk path are
+model-specific and stay outside that table. Piper, Kokoro, and MeloTTS each adapt the output to
+their own phoneme representation (see xref:architecture.adoc[Architecture]). Language support is
+therefore a property of *which phonemizer a voice manifest selects*, not a single project-wide
+language list.
+
+== Which engine reads a language
+
+`EDENG_LANGUAGES` in `crates/text/phonemizer/src/lib.rs` lists the languages eDeng reads; every
+other language goes to eSpeak-ng. Today the list holds only Kurmanji (`ku`), and only when the
+`kurmanji` Cargo feature is on. A Piper voice can keep a listed language on eSpeak-ng with
+`"kurmanji_use_espeak": true` (Kurmanji is the only language with such an override). The table
+applies to Piper only: Kokoro and MeloTTS always use eSpeak-ng, because their voices are trained on
+its phonemes.
+
+Moving a language to eDeng means adding it to that list and loading its eDeng language pack in
+`dengjen-phonemizer`. The move changes the phonemes every Piper voice in that language receives.
+Voices trained on eSpeak-ng's phonemes for the language need retraining on eDeng's before the move.
 
 == What's actually wired up today
 
@@ -15,6 +31,10 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |Piper
 |`phoneme_type: "espeak"` (default)
 |Whatever espeak-ng voice the manifest's `espeak.voice` field names — see the full list below.
+
+|Piper
+|`phoneme_type: "kurmanji"`, or `espeak.voice: "ku"`
+|Kurmanji through eDeng's Kurmanji pack (needs the `kurmanji` Cargo feature).
 
 |Piper
 |`phoneme_type: "text"`

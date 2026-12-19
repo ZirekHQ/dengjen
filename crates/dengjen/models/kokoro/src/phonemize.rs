@@ -35,9 +35,13 @@ pub fn espeak_language_for_voice(voice: &str) -> DengjenResult<&'static str> {
 
 #[cfg(feature = "espeak")]
 pub fn text_to_kokoro_phonemes(text: &str, language: &str) -> DengjenResult<Vec<String>> {
-    let sentences = dengjen_espeak_phonemizer::text_to_phonemes(text, language, None, true, false)
-        .map_err(|e| DengjenError::PhonemizationError(e.to_string()))?;
-    Ok(sentences.iter().map(|s| espeak_ipa_to_kokoro(s)).collect())
+    let sentences =
+        dengjen_phonemizer::phonemize(dengjen_phonemizer::Backend::Espeak, text, language)?;
+    Ok(sentences
+        .sentences()
+        .iter()
+        .map(|s| espeak_ipa_to_kokoro(s))
+        .collect())
 }
 
 #[cfg(not(feature = "espeak"))]
@@ -91,7 +95,7 @@ mod tests {
         match text_to_kokoro_phonemes(text, language) {
             Ok(sentences) => Some(sentences),
             Err(DengjenError::PhonemizationError(msg))
-                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
+                if dengjen_phonemizer::espeak::test_may_skip_without_data(&msg) =>
             {
                 eprintln!(
                     "Skipping: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY to the directory containing `espeak-ng-data`."
@@ -214,5 +218,26 @@ mod tests {
     #[test]
     fn espeak_ipa_to_kokoro_composes_syllabic_consonant() {
         assert_eq!(espeak_ipa_to_kokoro("bˈʌʔn\u{0329}."), "bˈʌtᵊn.");
+    }
+
+    #[cfg(feature = "espeak")]
+    #[test]
+    fn text_to_kokoro_phonemes_keeps_kurmanji_on_espeak_whatever_the_routing_table_says() {
+        let _guard = lock_espeak();
+        let Some(result) = phonemize_or_skip("Xwendekar 3,5 pirtûk xwendin.", "ku") else {
+            return;
+        };
+        let espeak = dengjen_phonemizer::phonemize(
+            dengjen_phonemizer::Backend::Espeak,
+            "Xwendekar 3,5 pirtûk xwendin.",
+            "ku",
+        )
+        .expect("eSpeak-ng phonemized the same text a moment ago");
+        let expected: Vec<String> = espeak
+            .sentences()
+            .iter()
+            .map(|s| espeak_ipa_to_kokoro(s))
+            .collect();
+        assert_eq!(result, expected);
     }
 }

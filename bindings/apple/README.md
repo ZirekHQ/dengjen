@@ -12,7 +12,7 @@ bindings/apple/scripts/build-xcframework.sh [debug|release]
 
 Needs macOS with Xcode, `llvm`, `protobuf` and `espeak-ng` from Homebrew. The result is `target/apple/Libdengjen.xcframework.zip` plus its `.sha256`. `IPHONEOS_DEPLOYMENT_TARGET` (default 16.0) and `MACOSX_DEPLOYMENT_TARGET` (default 13.0) set the minimum OS.
 
-`APPLE_FEATURES` picks the Cargo features (default `espeak,coreml,voices`) and `APPLE_TARGETS` the slices (default all three), so a Mac app that needs no eSpeak-ng can build `APPLE_FEATURES=coreml,voices APPLE_TARGETS=aarch64-apple-darwin`. Kurmanji Piper voices use the built-in Kurmanji phonemizer either way.
+`APPLE_FEATURES` picks the Cargo features (default `espeak,coreml,voices`) and `APPLE_TARGETS` the slices (default all three), so a Mac app that needs no eSpeak-ng can build `APPLE_FEATURES=coreml,voices APPLE_TARGETS=aarch64-apple-darwin`. Kurmanji Piper voices use eDeng's Kurmanji pack either way, unless the voice config sets `"kurmanji_use_espeak": true`, which needs the `espeak` feature.
 
 ## Use
 

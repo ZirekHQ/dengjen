@@ -139,14 +139,13 @@ jobs:
           bash .github/scripts/wait-for-crate.sh dengjen-tts-core "$VERSION"
           bash .github/scripts/wait-for-crate.sh dengjen-voices "$VERSION"
 
-      - name: publish tier 3 (dengjen-hebrew-phonemizer, dengjen-kurmanji-phonemizer, dengjen-pinyin-phonemizer)
+      - name: publish tier 3 (dengjen-hebrew-phonemizer, dengjen-pinyin-phonemizer)
         if: env.PACKAGE_ONLY != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           bash .github/scripts/publish-crate-if-needed.sh dengjen-hebrew-phonemizer "$VERSION"
-          bash .github/scripts/publish-crate-if-needed.sh dengjen-kurmanji-phonemizer "$VERSION"
           bash .github/scripts/publish-crate-if-needed.sh dengjen-pinyin-phonemizer "$VERSION"
       - name: wait for tier 3 to index
         if: env.DRY_RUN != 'true' && env.PACKAGE_ONLY != 'true'
@@ -154,7 +153,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           bash .github/scripts/wait-for-crate.sh dengjen-hebrew-phonemizer "$VERSION"
-          bash .github/scripts/wait-for-crate.sh dengjen-kurmanji-phonemizer "$VERSION"
           bash .github/scripts/wait-for-crate.sh dengjen-pinyin-phonemizer "$VERSION"
 
       - name: publish tier 4 (dengjen-espeak-phonemizer)
@@ -168,6 +166,18 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: bash .github/scripts/wait-for-crate.sh dengjen-espeak-phonemizer "$VERSION"
+
+      - name: publish tier 4b (dengjen-phonemizer)
+        if: env.PACKAGE_ONLY != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/publish-crate-if-needed.sh dengjen-phonemizer "$VERSION"
+      - name: wait for tier 4b to index
+        if: env.DRY_RUN != 'true' && env.PACKAGE_ONLY != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash .github/scripts/wait-for-crate.sh dengjen-phonemizer "$VERSION"
 
       - name: publish tier 5 (dengjen-tts-piper, dengjen-tts-kokoro, dengjen-tts-melotts)
         if: env.PACKAGE_ONLY != 'true'

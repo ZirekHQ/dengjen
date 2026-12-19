@@ -11,6 +11,7 @@ on:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/text/phonemizer/**"
       - "crates/voices/**"
       - "crates/dengjen/loader/**"
       - ".github/workflows/sapi.yaml"
@@ -18,6 +19,7 @@ on:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/text/phonemizer/**"
       - "crates/voices/**"
       - "crates/dengjen/loader/**"
       - ".github/workflows/sapi.yaml"
