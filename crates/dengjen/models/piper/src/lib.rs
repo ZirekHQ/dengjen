@@ -4,7 +4,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
 )]
 
-use dengjen_phonemizer::{backend_for, Backend};
+use dengjen_phonemizer::Backend;
 use dengjen_tts_core::{
     write_ignoring_poison, AudioInfo, DengjenError, DengjenModel, DengjenResult, Phonemes,
 };
@@ -169,19 +169,17 @@ trait VitsModelCommons {
             return handled;
         }
         let voice = &config.espeak.voice;
-        let backend = if config.kurmanji_use_espeak {
-            Backend::Espeak
-        } else {
-            backend_for(voice)
-        };
+        let backend = config.espeak_backend();
         if backend == Backend::Espeak && !cfg!(feature = "espeak") {
             return Err(DengjenError::PhonemizationError(
                 "This voice requires espeak-based phonemization, but the `espeak` feature (GPL-3.0-or-later, via espeak-ng) is disabled".to_string(),
             ));
         }
         #[cfg(feature = "espeak")]
-        let text = self.get_engines().diacritize(voice, text)?;
-        dengjen_phonemizer::phonemize(backend, &text, voice)
+        let diacritized = self.get_engines().diacritize(voice, text)?;
+        #[cfg(feature = "espeak")]
+        let text: &str = &diacritized;
+        dengjen_phonemizer::phonemize(backend, text, voice)
     }
     fn get_audio_output_info(&self) -> DengjenResult<AudioInfo> {
         Ok(AudioInfo {

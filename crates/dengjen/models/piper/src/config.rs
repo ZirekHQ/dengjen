@@ -1,4 +1,5 @@
 use crate::synth_config::PiperSynthesisConfig;
+use dengjen_phonemizer::{backend_for, Backend};
 use dengjen_tts_core::{DengjenError, DengjenResult};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -78,7 +79,7 @@ pub struct ModelConfig {
 
 impl ModelConfig {
     /// Phoneme type to dispatch on. `ku` espeak voices resolve to `Kurmanji` when
-    /// `dengjen-phonemizer` routes `ku` to eDeng, unless `kurmanji_use_espeak` is set.
+    /// [`Self::espeak_backend`] picks eDeng for them.
     pub(crate) fn effective_phoneme_type(&self) -> PhonemeType {
         match self.phoneme_type.unwrap_or_default() {
             PhonemeType::Espeak if self.routes_to_kurmanji() => PhonemeType::Kurmanji,
@@ -86,10 +87,23 @@ impl ModelConfig {
         }
     }
 
+    /// The backend for an `espeak` voice: `dengjen-phonemizer`'s choice, except that a `ku`
+    /// voice stays on eSpeak NG when it sets `kurmanji_use_espeak` or when this crate's own
+    /// `kurmanji` feature is off, even if feature unification turned on eDeng's Kurmanji pack.
+    pub(crate) fn espeak_backend(&self) -> Backend {
+        let voice = self.espeak.voice.as_str();
+        match backend_for(voice) {
+            Backend::Edeng
+                if voice == "ku" && (self.kurmanji_use_espeak || !cfg!(feature = "kurmanji")) =>
+            {
+                Backend::Espeak
+            }
+            other => other,
+        }
+    }
+
     fn routes_to_kurmanji(&self) -> bool {
-        self.espeak.voice == "ku"
-            && !self.kurmanji_use_espeak
-            && dengjen_phonemizer::backend_for("ku") == dengjen_phonemizer::Backend::Edeng
+        self.espeak.voice == "ku" && self.espeak_backend() == Backend::Edeng
     }
 }
 
