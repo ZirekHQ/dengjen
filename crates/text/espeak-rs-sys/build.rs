@@ -256,8 +256,8 @@ fn apply_source_patch(root: &Path, patch: &SourcePatch) -> Result<(), String> {
     }
     if text.matches(&find).count() != 1 {
         return Err(format!(
-            "{} does not hold the text the patch expects exactly once; re-check the patch after \
-             moving the espeak-ng pin",
+            "{} does not hold the text the patch expects exactly once; ESPEAK_NG_SOURCE must \
+             fit the patches for the pinned commit, and a new pin needs its patches re-checked",
             path.display()
         ));
     }
@@ -306,6 +306,19 @@ pub(crate) fn materialize_espeak_ng_source(
             extract_tar_gz(&bytes, dst);
         }
     }
+}
+
+/// Leaves a patched source tree at `dst`. Errors if a patch does not fit, wherever the source
+/// came from.
+pub(crate) fn prepare_espeak_ng_source(
+    override_path: Option<&Path>,
+    lock_text: &str,
+    dst: &Path,
+    patches: &[SourcePatch],
+) -> Result<(), String> {
+    discard_stale_patched_source(dst, patches);
+    materialize_espeak_ng_source(override_path, lock_text, dst);
+    apply_source_patches(dst, patches)
 }
 
 /// Drops the leading `espeak-ng-<commit>/` component that GitHub archives add; anything
@@ -778,15 +791,13 @@ fn main() {
         source_override,
         espeak_dst.display()
     );
-    discard_stale_patched_source(&espeak_dst, SOURCE_PATCHES);
-    materialize_espeak_ng_source(source_override.as_deref(), &lock_text, &espeak_dst);
-    match apply_source_patches(&espeak_dst, SOURCE_PATCHES) {
-        Ok(()) => {}
-        Err(e) if source_override.is_some() => {
-            println!("cargo:warning=building ESPEAK_NG_SOURCE unpatched: {e}");
-        }
-        Err(e) => panic!("{e}"),
-    }
+    prepare_espeak_ng_source(
+        source_override.as_deref(),
+        &lock_text,
+        &espeak_dst,
+        SOURCE_PATCHES,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
 
     let mut bindgen_builder = bindgen::Builder::default()
         .header("wrapper.h")

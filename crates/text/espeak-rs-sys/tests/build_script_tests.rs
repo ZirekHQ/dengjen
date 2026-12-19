@@ -8,8 +8,8 @@ use build_script::{
     copy_folder, discard_stale_patched_source, ensure_libs_installed, entry_is_safe,
     espeak_ng_data_dir_const_source, extract_lib_assets, extract_tar_gz, is_below_a_symlink,
     materialize_espeak_ng_source, parse_clang_libraries_dir, parse_source_lock,
-    resolve_espeak_ng_source, resolved_pcaudio_lib, resolved_sonic_lib, source_url, stripped_path,
-    system_link_libs, verify_tar_sha256,
+    prepare_espeak_ng_source, resolve_espeak_ng_source, resolved_pcaudio_lib, resolved_sonic_lib,
+    source_url, stripped_path, system_link_libs, verify_tar_sha256,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -235,6 +235,35 @@ fn an_unchanged_patch_set_keeps_the_patched_tree() {
     discard_stale_patched_source(&root, TEST_PATCH);
     assert!(root.join("f.c").exists());
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn an_override_source_a_patch_does_not_fit_is_rejected() {
+    let src = patch_fixture("override-drift", "x;\n");
+    let dst = scratch_path("override-drift-dst").join("espeak-ng");
+    let error = prepare_espeak_ng_source(Some(&src), "", &dst, TEST_PATCH).unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "{} does not hold the text the patch expects exactly once; ESPEAK_NG_SOURCE must \
+             fit the patches for the pinned commit, and a new pin needs its patches re-checked",
+            dst.join("f.c").display()
+        )
+    );
+    std::fs::remove_dir_all(&src).unwrap();
+    std::fs::remove_dir_all(dst.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn an_override_source_is_patched_in_the_copy_only() {
+    let src = patch_fixture("override-patched", "a;\n");
+    let dst = scratch_path("override-patched-dst").join("espeak-ng");
+    prepare_espeak_ng_source(Some(&src), "", &dst, TEST_PATCH).unwrap();
+    let read = |root: &Path| std::fs::read_to_string(root.join("f.c")).unwrap();
+    assert_eq!(read(&dst), "a;\nb;\n");
+    assert_eq!(read(&src), "a;\n");
+    std::fs::remove_dir_all(&src).unwrap();
+    std::fs::remove_dir_all(dst.parent().unwrap()).unwrap();
 }
 
 #[test]
