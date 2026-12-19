@@ -1,4 +1,6 @@
 use crate::config::{ModelConfig, PhonemeType};
+#[cfg(feature = "kurmanji")]
+use dengjen_phonemizer::Backend;
 #[cfg(any(test, not(feature = "kurmanji")))]
 use dengjen_tts_core::DengjenError;
 use dengjen_tts_core::{DengjenResult, Phonemes};
@@ -74,7 +76,7 @@ pub(crate) fn phonemize_dispatch(
         PhonemeType::Pinyin => Some(engines.pinyin.phonemize(text)),
         PhonemeType::Openjtalk => Some(engines.openjtalk.phonemize(text, phoneme_id_map)),
         #[cfg(feature = "kurmanji")]
-        PhonemeType::Kurmanji => Some(dengjen_kurmanji_phonemizer::text_to_kurmanji_phonemes(text)),
+        PhonemeType::Kurmanji => Some(dengjen_phonemizer::phonemize(Backend::Edeng, text, "ku")),
         #[cfg(not(feature = "kurmanji"))]
         PhonemeType::Kurmanji => Some(Err(DengjenError::PhonemizationError(
             "Phonemization for phoneme_type `Kurmanji` requires the `kurmanji` feature".to_string(),

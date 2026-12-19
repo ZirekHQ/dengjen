@@ -485,11 +485,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "dengjen-kurmanji-phonemizer"
+name = "dengjen-phonemizer"
 version = "5.1.0"
 dependencies = [
  "dengjen-tts-core",
- "unicode-normalization",
+ "edeng",
+ "edeng-kmr",
  "workspace-hack",
 ]
 
@@ -529,7 +530,7 @@ dependencies = [
 name = "dengjen-tts-piper"
 version = "5.1.0"
 dependencies = [
- "dengjen-kurmanji-phonemizer",
+ "dengjen-phonemizer",
  "dengjen-tts-core",
  "ndarray",
  "ort",
@@ -615,6 +616,33 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "edeng"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "291bc6acef7d5d76791432a07d55b0078a2a18e059ef8dded0ff8a411f2fa120"
+dependencies = [
+ "edeng-normalize",
+ "serde",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "edeng-kmr"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65fc092314332a24df11d8f2578220d75eea57b0f9ea92e6dae7591872543e0e"
+dependencies = [
+ "edeng",
+]
+
+[[package]]
+name = "edeng-normalize"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf6031d923e0d2ce84aeb1d1ebe21c0c9014092c39d4620a3b927a5ddfa5206c"
 
 [[package]]
 name = "either"

@@ -35,9 +35,12 @@ pub fn espeak_language_for_voice(voice: &str) -> DengjenResult<&'static str> {
 
 #[cfg(feature = "espeak")]
 pub fn text_to_kokoro_phonemes(text: &str, language: &str) -> DengjenResult<Vec<String>> {
-    let sentences = dengjen_espeak_phonemizer::text_to_phonemes(text, language, None, true, false)
-        .map_err(|e| DengjenError::PhonemizationError(e.to_string()))?;
-    Ok(sentences.iter().map(|s| espeak_ipa_to_kokoro(s)).collect())
+    let sentences = dengjen_phonemizer::text_to_phonemes(text, language)?;
+    Ok(sentences
+        .sentences()
+        .iter()
+        .map(|s| espeak_ipa_to_kokoro(s))
+        .collect())
 }
 
 #[cfg(not(feature = "espeak"))]
@@ -91,7 +94,7 @@ mod tests {
         match text_to_kokoro_phonemes(text, language) {
             Ok(sentences) => Some(sentences),
             Err(DengjenError::PhonemizationError(msg))
-                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
+                if dengjen_phonemizer::espeak::test_may_skip_without_data(&msg) =>
             {
                 eprintln!(
                     "Skipping: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY to the directory containing `espeak-ng-data`."

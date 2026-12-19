@@ -77,8 +77,8 @@ pub struct ModelConfig {
 }
 
 impl ModelConfig {
-    /// Phoneme type to dispatch on. `ku` espeak voices resolve to `Kurmanji`
-    /// when the `kurmanji` feature is on, unless `kurmanji_use_espeak` is set.
+    /// Phoneme type to dispatch on. `ku` espeak voices resolve to `Kurmanji` when
+    /// `dengjen-phonemizer` routes `ku` to eDeng, unless `kurmanji_use_espeak` is set.
     pub(crate) fn effective_phoneme_type(&self) -> PhonemeType {
         match self.phoneme_type.unwrap_or_default() {
             PhonemeType::Espeak if self.routes_to_kurmanji() => PhonemeType::Kurmanji,
@@ -87,7 +87,9 @@ impl ModelConfig {
     }
 
     fn routes_to_kurmanji(&self) -> bool {
-        cfg!(feature = "kurmanji") && self.espeak.voice == "ku" && !self.kurmanji_use_espeak
+        self.espeak.voice == "ku"
+            && !self.kurmanji_use_espeak
+            && dengjen_phonemizer::backend_for("ku") == dengjen_phonemizer::Backend::Edeng
     }
 }
 

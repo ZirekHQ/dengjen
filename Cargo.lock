@@ -842,7 +842,6 @@ name = "dengjen-espeak-phonemizer"
 version = "5.1.0"
 dependencies = [
  "dengjen-espeak-rs-sys",
- "dengjen-kurmanji-phonemizer",
  "ffi-support",
  "once_cell",
  "workspace-hack",
@@ -875,13 +874,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "dengjen-kurmanji-phonemizer"
+name = "dengjen-phonemizer"
 version = "5.1.0"
 dependencies = [
+ "dengjen-espeak-phonemizer",
  "dengjen-tts-core",
  "edeng",
  "edeng-kmr",
- "unicode-normalization",
  "workspace-hack",
 ]
 
@@ -1049,7 +1048,7 @@ dependencies = [
 name = "dengjen-tts-kokoro"
 version = "5.1.0"
 dependencies = [
- "dengjen-espeak-phonemizer",
+ "dengjen-phonemizer",
  "dengjen-tts-core",
  "ndarray",
  "ort",
@@ -1064,7 +1063,7 @@ dependencies = [
 name = "dengjen-tts-melotts"
 version = "5.1.0"
 dependencies = [
- "dengjen-espeak-phonemizer",
+ "dengjen-phonemizer",
  "dengjen-pinyin-phonemizer",
  "dengjen-tts-core",
  "ndarray",
@@ -1080,9 +1079,8 @@ dependencies = [
 name = "dengjen-tts-piper"
 version = "5.1.0"
 dependencies = [
- "dengjen-espeak-phonemizer",
  "dengjen-hebrew-phonemizer",
- "dengjen-kurmanji-phonemizer",
+ "dengjen-phonemizer",
  "dengjen-pinyin-phonemizer",
  "dengjen-tashkeel",
  "dengjen-tts-core",

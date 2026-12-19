@@ -114,11 +114,15 @@ this assumption.
 == Phonemization
 
 `phonemize_text` lives on `DengjenModel` itself rather than behind a
-standalone `Phonemizer` trait. The crate layout under `crates/text/`
-(`dengjen-espeak-phonemizer`, `dengjen-hebrew-phonemizer`,
-`dengjen-pinyin-phonemizer`) already provides the reuse: Piper, Kokoro, and MeloTTS each pull in the phonemizer crates they
-need as optional Cargo dependencies and call them directly, without
-re-implementing espeak/Hebrew/pinyin phonemization per backend.
+standalone `Phonemizer` trait. Below the models, one routing crate,
+`dengjen-phonemizer`, decides which engine turns a language's text into IPA:
+eSpeak-ng (`dengjen-espeak-phonemizer`) or https://github.com/ZirekHQ/eDeng[eDeng].
+Its `EDENG_LANGUAGES` table is the only place that names a language's engine,
+so retiring a language from eSpeak-ng is a one-line change there. Piper,
+Kokoro, and MeloTTS call `dengjen-phonemizer` for every IPA phonemization and
+never call eSpeak-ng directly. The model-specific phonemizers
+(`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) produce
+other representations and are still called directly by the models that use them.
 
 What differs per backend, and what a shared `Phonemizer` trait would have to
 paper over, is the adaptation from a phonemizer crate's output to that
@@ -126,7 +130,8 @@ model's own phoneme representation:
 
 * Piper (`crates/dengjen/models/piper/src/lib.rs`) dispatches on the voice's
   configured phoneme type, optionally diacritizes via libtashkeel first, and
-  produces IPA strings shaped for its `phoneme_id_map`.
+  produces IPA strings shaped for its `phoneme_id_map`. It is the one model
+  that can pin a backend (`kurmanji_use_espeak`).
 * MeloTTS (`crates/dengjen/models/melotts/src/phonemize.rs`) dispatches
   through its own `PhonemizerBackend` enum and reshapes the engine output
   into `(phone, tone)` pairs, a representation Piper and Kokoro don't use.
@@ -138,4 +143,6 @@ None of the three share an output shape beyond the sentence-list `Phonemes`
 wrapper `DengjenModel` already returns. A `Phonemizer` trait sitting between
 `DengjenModel` and the phonemizer crates would either flatten to a type none
 of the backends actually want, or grow per-model associated types that just
-rename today's per-model dispatch functions. The coupling is deliberate.
+rename today's per-model dispatch functions. So the shared layer is the
+language-to-engine routing in `dengjen-phonemizer`, which returns that same
+sentence list, and each model keeps its own adaptation.

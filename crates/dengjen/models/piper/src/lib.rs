@@ -4,8 +4,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
 )]
 
-#[cfg(feature = "espeak")]
-use dengjen_espeak_phonemizer::text_to_phonemes;
+use dengjen_phonemizer::{backend_for, Backend};
 use dengjen_tts_core::{
     write_ignoring_poison, AudioInfo, DengjenError, DengjenModel, DengjenResult, Phonemes,
 };
@@ -159,7 +158,6 @@ trait VitsModelCommons {
             pads_after,
         )
     }
-    #[cfg(feature = "espeak")]
     fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         let config = self.get_config();
         if let Some(handled) = phonemize_dispatch(
@@ -171,30 +169,19 @@ trait VitsModelCommons {
             return handled;
         }
         let voice = &config.espeak.voice;
-        let source = self.get_engines().diacritize(voice, text)?;
-
-        text_to_phonemes(&source, voice, None, true, false)
-            .map(Phonemes::from)
-            .map_err(|e| {
-                DengjenError::PhonemizationError(format!(
-                    "Failed to phonemize given text using espeak-ng. Error: {e}"
-                ))
-            })
-    }
-    #[cfg(not(feature = "espeak"))]
-    fn do_phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
-        let config = self.get_config();
-        phonemize_dispatch(
-            config.effective_phoneme_type(),
-            text,
-            &config.phoneme_id_map,
-            self.get_engines(),
-        )
-        .unwrap_or_else(|| {
-            Err(DengjenError::PhonemizationError(
+        let backend = if config.kurmanji_use_espeak {
+            Backend::Espeak
+        } else {
+            backend_for(voice)
+        };
+        if backend == Backend::Espeak && !cfg!(feature = "espeak") {
+            return Err(DengjenError::PhonemizationError(
                 "This voice requires espeak-based phonemization, but the `espeak` feature (GPL-3.0-or-later, via espeak-ng) is disabled".to_string(),
-            ))
-        })
+            ));
+        }
+        #[cfg(feature = "espeak")]
+        let text = self.get_engines().diacritize(voice, text)?;
+        dengjen_phonemizer::phonemize(backend, &text, voice)
     }
     fn get_audio_output_info(&self) -> DengjenResult<AudioInfo> {
         Ok(AudioInfo {
@@ -497,7 +484,7 @@ mod tests {
             Ok(_) => panic!("expected a PhonemizationError, got Ok"),
         };
         assert!(
-            msg.contains(dengjen_espeak_phonemizer::ESPEAKNG_INIT_FAILURE_MARKER),
+            msg.contains(dengjen_phonemizer::espeak::ESPEAKNG_INIT_FAILURE_MARKER),
             "wrapped message lost the inner espeak-ng error text: {msg:?}"
         );
     }

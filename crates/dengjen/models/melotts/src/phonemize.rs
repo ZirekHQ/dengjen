@@ -88,7 +88,7 @@ mod tests {
         match espeak_phone_tone_pairs(text, voice) {
             Ok(pairs) => Some(pairs),
             Err(DengjenError::PhonemizationError(msg))
-                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
+                if dengjen_phonemizer::espeak::test_may_skip_without_data(&msg) =>
             {
                 eprintln!(
                     "Skipping: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY."
