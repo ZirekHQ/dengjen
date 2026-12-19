@@ -26,7 +26,7 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 
 |Piper
 |`phoneme_type: "pinyin"`
-|Mandarin Chinese only.
+|Mandarin Chinese only. Numbers, percentages, Celsius temperatures and currency amounts are spelled in Chinese. A letter, digit or currency sign without a Mandarin reading is an error. MeloTTS's pinyin path shares these rules.
 
 |Piper
 |`phoneme_type: "openjtalk"`
