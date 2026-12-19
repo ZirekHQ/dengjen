@@ -7,7 +7,7 @@ Cross-platform Rust engine for neural speech models: text to speech (Piper, Koko
 - `crates/frontends/*`: C API, JNI, CLI, gRPC, Python, SAPI and speechd frontends. `bindings/{android,apple,go,java}`: platform bindings.
 - `crates/workspace-hack` (cargo-hakari): after adding, removing or changing the features of a dependency, run `cargo hakari generate` and commit the result.
 - Docs site: `docs/modules/ROOT/pages` (Antora).
-- Architecture: [`architecture.adoc`](docs/modules/ROOT/pages/architecture.adoc) for this repository, and the org-wide [architecture page](https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md). Read both before you add a crate, a frontend or a dependency between them, and update them in the same change.
+- Architecture: [`architecture.adoc`](docs/modules/ROOT/pages/architecture.adoc) for this repository, and the org-wide [architecture page](https://github.com/ZirekHQ/.github/blob/main/docs/architecture.md). Read both before you add a crate, a frontend or a dependency between them. Update `architecture.adoc` in the same change, and the org page in a linked pull request in `ZirekHQ/.github`.
 
 # Rust Code Standards & Architecture
 - **Error Handling**:

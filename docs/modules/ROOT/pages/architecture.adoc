@@ -90,7 +90,7 @@ C4Component
     Rel(kokoro, phonemizer, "Phonemizes via")
     Rel(melotts, phonemizer, "Phonemizes via")
     Rel(phonemizer, edeng, "Kurmanji")
-    Rel(phonemizer, espeak, "Other languages")
+    Rel(phonemizer, espeak, "Other languages and some voices")
 ----
 
 == Code
@@ -148,13 +148,14 @@ encode this assumption.
 standalone `Phonemizer` trait. Below the models, one routing crate,
 `dengjen-phonemizer`, decides which engine turns a language's text into IPA:
 eSpeak-ng (`dengjen-espeak-phonemizer`) or https://github.com/ZirekHQ/eDeng[eDeng].
-Its `EDENG_LANGUAGES` table is the only place that names a language's engine.
+Its `EDENG_LANGUAGES` table routes each language.
 Today it lists Kurmanji (`ku`), under the `kurmanji` feature. Retiring a language
 from eSpeak-ng means listing it there and loading its eDeng language pack in the
 same crate. Piper, Kokoro, and MeloTTS reach eSpeak-ng and eDeng only through
-`dengjen-phonemizer`. Piper follows the table unless a voice sets
-`kurmanji_use_espeak`; Kokoro and MeloTTS pin the eSpeak-ng backend, because
-their voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
+`dengjen-phonemizer`. Piper follows the table, except that a `ku` voice stays on
+eSpeak-ng when it sets `kurmanji_use_espeak` or when Piper's own `kurmanji`
+feature is off. Kokoro and MeloTTS pin the eSpeak-ng backend, because their
+voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
 (`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) are still
 called directly by the models that use them. New pronunciation rules and word
 lists go in eDeng, not here.
