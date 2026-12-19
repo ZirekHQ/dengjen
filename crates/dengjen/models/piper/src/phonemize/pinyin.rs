@@ -25,7 +25,14 @@ mod enabled {
                 ));
             };
 
-            let resolved_model_dir = config_path.with_file_name(model_dir);
+            let relative = model_dir.to_str().ok_or_else(|| {
+                DengjenError::InvalidConfiguration(
+                    "`pinyin_model_dir` is not valid UTF-8".to_string(),
+                )
+            })?;
+            let voice_directory = config_path.parent().unwrap_or_else(|| Path::new(""));
+            let resolved_model_dir =
+                dengjen_tts_core::resolve_within(voice_directory, "pinyin_model_dir", relative)?;
             dengjen_pinyin_phonemizer::create_pinyin_engine(&resolved_model_dir)
                 .map(|engine| Self(Some(engine)))
         }
@@ -39,6 +46,55 @@ mod enabled {
                 )),
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "pinyin"))]
+mod tests {
+    use super::Pinyin;
+    use crate::config::ModelConfig;
+    use dengjen_tts_core::DengjenError;
+    use std::path::Path;
+
+    fn config(model_dir: &str) -> ModelConfig {
+        serde_json::from_value(serde_json::json!({
+            "audio": {"sample_rate": 22050},
+            "num_speakers": 1,
+            "speaker_id_map": {},
+            "espeak": {"voice": "en-us"},
+            "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+            "num_symbols": 256,
+            "phoneme_map": {},
+            "phoneme_id_map": {},
+            "phoneme_type": "pinyin",
+            "pinyin_model_dir": model_dir
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_model_dir_outside_the_voice_directory_is_rejected() {
+        for value in ["/models/g2pw", "../g2pw"] {
+            let error = Pinyin::load(&config(value), Path::new("voice/config.json"))
+                .err()
+                .unwrap();
+            assert!(
+                matches!(&error, DengjenError::InvalidConfiguration(m) if m.contains("pinyin_model_dir")),
+                "{value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_model_dir_inside_the_voice_directory_is_opened() {
+        let error = Pinyin::load(&config("g2pw"), Path::new("voice/config.json"))
+            .err()
+            .unwrap();
+        let first_table = Path::new("voice").join("g2pw").join("MONOPHONIC_CHARS.txt");
+        assert!(
+            matches!(&error, DengjenError::PhonemizationError(m) if m.contains(&first_table.display().to_string())),
+            "{error}"
+        );
     }
 }
 

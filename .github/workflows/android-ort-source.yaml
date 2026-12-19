@@ -47,7 +47,7 @@ jobs:
         uses: ./.github/actions/setup-android-ndk # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       - name: Install cargo-ndk and Ninja
         run: |
-          cargo install cargo-ndk --locked
+          cargo install cargo-ndk --version 4.1.2 --locked
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build
       - name: Build ONNX Runtime from source

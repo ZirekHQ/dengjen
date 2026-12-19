@@ -22,11 +22,11 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 
 |Piper
 |`phoneme_type: "hebrew"`
-|Hebrew only (Nakdimon diacritization + IPA; needs the `hebrew` Cargo feature).
+|Hebrew only (Nakdimon diacritization + IPA; needs the `hebrew` Cargo feature). The model restores only words without a vowel point or shuruk, and a written dagesh, shin dot or sin dot stays. Fully pointed text runs no model. Text with no sound yields no sentence.
 
 |Piper
 |`phoneme_type: "pinyin"`
-|Mandarin Chinese only.
+|Mandarin Chinese only. Numbers, percentages, Celsius temperatures and currency amounts are spelled in Chinese. A letter, digit or currency sign without a Mandarin reading is an error. MeloTTS's pinyin path shares these rules.
 
 |Piper
 |`phoneme_type: "openjtalk"`
@@ -44,6 +44,9 @@ Piper, Kokoro, and MeloTTS each call directly rather than through a shared `Phon
 |`{"type": "pinyin", "model_dir": "..."}`
 |Mandarin Chinese, with real tone extraction (needs the `pinyin` Cargo feature).
 |===
+
+MeloTTS's `phonemizer.model_dir` and Piper's `pinyin_model_dir` name a folder inside the voice
+directory. A voice config with an absolute path or a `..` component fails to load.
 
 MeloTTS's pinyin path and Piper's `hebrew`/`pinyin`/`openjtalk` paths are the ones with dedicated,
 tone-, pitch-accent-, or diacritic-aware handling; espeak-backed paths get IPA phonemes only.
