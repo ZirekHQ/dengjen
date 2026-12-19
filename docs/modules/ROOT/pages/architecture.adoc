@@ -152,11 +152,12 @@ Its `EDENG_LANGUAGES` table is the only place that names a language's engine.
 Today it lists Kurmanji (`ku`), under the `kurmanji` feature. Retiring a language
 from eSpeak-ng means listing it there and loading its eDeng language pack in the
 same crate. Piper, Kokoro, and MeloTTS reach eSpeak-ng and eDeng only through
-`dengjen-phonemizer`. Piper follows the table; Kokoro and MeloTTS pin the
-eSpeak-ng backend, because their voices are trained on eSpeak-ng's phonemes. The
-model-specific phonemizers (`dengjen-hebrew-phonemizer`,
-`dengjen-pinyin-phonemizer`, OpenJTalk) are still called directly by the models
-that use them. New pronunciation rules and word lists go in eDeng, not here.
+`dengjen-phonemizer`. Piper follows the table unless a voice sets
+`kurmanji_use_espeak`; Kokoro and MeloTTS pin the eSpeak-ng backend, because
+their voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
+(`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) are still
+called directly by the models that use them. New pronunciation rules and word
+lists go in eDeng, not here.
 
 What differs per backend, and what a shared `Phonemizer` trait would have to
 paper over, is the adaptation from a phonemizer crate's output to that
