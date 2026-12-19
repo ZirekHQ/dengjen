@@ -9,10 +9,10 @@ neither is required.
 Before your first PR is merged, read the [Contributor License Agreement](../CLA.md) and agree to it
 by adding a comment to the PR that holds only this sentence:
 
-> I have read the Zirek Individual Contributor License Agreement, version 1.0, and I agree to it.
+> I have read the Zirek Individual Contributor License Agreement, version 2.0, and I agree to it.
 
 The `CLA` check on the PR turns green once the person who opened it, and every commit author and
-committer, have agreed, each from their own account. You only agree once: the check records it, so your later PRs pass without a
+committer, have agreed, each from their own account. You only agree once per CLA version: the check records it, so your later PRs pass without a
 new comment. If it lists an email instead of your name, that commit's email isn't linked to your
 GitHub account; add the email to your account or amend the commit, then push again.
 
@@ -23,6 +23,9 @@ tracking down every contributor, for example to publish the apps in stores whose
 with the GPL. Dengjen stays GPL-3.0-or-later today, and every release published under that licence
 stays available under it. A Developer Certificate of Origin (DCO) sign-off would not be enough: it
 only confirms that you may submit the work under the current licence.
+
+If an AI tool produced any part of your change, say so in the pull request or issue: name the tool,
+the model and the parts it produced (section 5 of the CLA).
 
 ## Commit signing (recommended)
 

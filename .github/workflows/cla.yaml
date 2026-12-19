@@ -3,9 +3,9 @@ name: CLA
 # Posts a "CLA" commit status on every PR: success once the opener and each commit author and
 # committer (bar natives-bot on Renovate PRs) have agreed to CLA.md, failure otherwise. Make "CLA"
 # a required status check on main. An agreement is a PR comment holding only the sentence from
-# .github/CONTRIBUTING.md. It is recorded once per person as signatures/<login>.json on the orphan
-# `cla-signatures` branch, so later PRs pass without a new comment; the maintainer can also add a
-# file there by hand.
+# .github/CONTRIBUTING.md. It is recorded once per person and version as
+# signatures/<version>/<login>.json on the orphan `cla-signatures` branch, so later PRs pass without
+# a new comment; the maintainer can also add a file there by hand.
 #
 # pull_request_target and issue_comment give a write token on fork PRs too. The job never checks
 # out or runs PR code, and comment text is only compared inside jq, never expanded by the shell.
@@ -33,7 +33,7 @@ jobs:
       group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
     permissions:
-      contents: write        # signatures/<login>.json on the cla-signatures branch
+      contents: write        # signature records on the cla-signatures branch
       statuses: write        # the "CLA" status on the PR head
       pull-requests: write   # the explanatory comment on the PR
       issues: write          # PR comments go through the issues API
@@ -49,7 +49,9 @@ jobs:
           # Space-separated logins that never need to agree. A [bot] login is exempt only when that
           # bot opened the PR, because a commit email can make any author resolve to a bot login.
           ALLOWLIST: austek
-          SENTENCE: I have read the Zirek Individual Contributor License Agreement, version 1.0, and I agree to it.
+          # Change CLA_VERSION, SENTENCE, CLA.md and CONTRIBUTING.md together: everyone agrees again.
+          CLA_VERSION: "2.0"
+          SENTENCE: I have read the Zirek Individual Contributor License Agreement, version 2.0, and I agree to it.
           MARKER: <!-- cla-check -->
         run: |
           set -euo pipefail
@@ -109,7 +111,7 @@ jobs:
             local tree commit
             tree=$(gh api "repos/${REPO}/git/trees" -f "tree[][path]=README.md" -f "tree[][mode]=100644" \
               -f "tree[][type]=blob" \
-              -f "tree[][content]=Agreements to CLA.md, one file per GitHub login, written by .github/workflows/cla.yaml." \
+              -f "tree[][content]=Agreements to CLA.md, one file per version and GitHub login, written by .github/workflows/cla.yaml." \
               --jq .sha)
             commit=$(gh api "repos/${REPO}/git/commits" -f message="Start the CLA signature record" \
               -f tree="$tree" --jq .sha)
@@ -118,18 +120,18 @@ jobs:
           }
 
           is_signed() {
-            gh api "repos/${REPO}/contents/signatures/$1.json?ref=${BRANCH}" >/dev/null 2>&1
+            gh api "repos/${REPO}/contents/signatures/${CLA_VERSION}/$1.json?ref=${BRANCH}" >/dev/null 2>&1
           }
 
           record() {
             local login=$1 url=$2 content
             ensure_branch
             content=$(jq -n --arg login "$login" --argjson pr "$PR" --arg url "$url" \
-              --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              '{login: $login, cla_version: "1.0", pull_request: $pr, comment: $url, recorded_at: $date}' \
+              --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg version "$CLA_VERSION" \
+              '{login: $login, cla_version: $version, pull_request: $pr, comment: $url, recorded_at: $date}' \
               | base64 -w0)
             # Fails with 422 when a concurrent run already recorded the same person.
-            gh api -X PUT "repos/${REPO}/contents/signatures/${login}.json" \
+            gh api -X PUT "repos/${REPO}/contents/signatures/${CLA_VERSION}/${login}.json" \
               -f message="Record CLA agreement from ${login}" -f branch="$BRANCH" -f content="$content" \
               >/dev/null 2>&1 || is_signed "$login"
           }
@@ -180,7 +182,7 @@ jobs:
           > ${SENTENCE}
 
           ${list}
-          You only need to do this once; later pull requests pass on their own. If a commit email is not linked to a GitHub account, add it to your account (Settings, Emails), or amend the commit to use an email that is, and push again."
+          You only need to do this once for each version of the agreement; later pull requests pass on their own. If a commit email is not linked to a GitHub account, add it to your account (Settings, Emails), or amend the commit to use an email that is, and push again."
           fi
 
           # The status goes first, so that a rejected comment cannot lose it.
