@@ -50,6 +50,20 @@ pub struct MeloVoiceConfig {
     pub model_path: PathBuf,
 }
 
+fn confine_phonemizer(
+    voice_directory: &Path,
+    phonemizer: PhonemizerConfig,
+) -> DengjenResult<PhonemizerConfig> {
+    let PhonemizerConfig::Pinyin { model_dir } = phonemizer else {
+        return Ok(phonemizer);
+    };
+    let relative = model_dir.to_str().ok_or_else(|| {
+        DengjenError::InvalidConfiguration("`phonemizer.model_dir` is not valid UTF-8".to_string())
+    })?;
+    dengjen_tts_core::resolve_within(voice_directory, "phonemizer.model_dir", relative)
+        .map(|model_dir| PhonemizerConfig::Pinyin { model_dir })
+}
+
 pub fn load_config(path: &Path) -> DengjenResult<MeloVoiceConfig> {
     let raw = std::fs::read_to_string(path).map_err(|e| {
         DengjenError::FailedToLoadResource(format!(
@@ -65,14 +79,12 @@ pub fn load_config(path: &Path) -> DengjenResult<MeloVoiceConfig> {
         ))
         .with_source(e)
     })?;
-    let model_path = dengjen_tts_core::resolve_within(
-        path.parent().unwrap_or_else(|| Path::new(".")),
-        "model_path",
-        &parsed.model_path,
-    )?;
+    let voice_directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let model_path =
+        dengjen_tts_core::resolve_within(voice_directory, "model_path", &parsed.model_path)?;
     Ok(MeloVoiceConfig {
         audio: parsed.audio,
-        phonemizer: parsed.phonemizer,
+        phonemizer: confine_phonemizer(voice_directory, parsed.phonemizer)?,
         phone_id_map: parsed.phone_id_map,
         tone_id_map: parsed.tone_id_map,
         speaker_id_map: parsed.speaker_id_map,
@@ -233,6 +245,42 @@ mod tests {
         let config = load_config(&config_path).unwrap();
         assert_eq!(config.model_path, dir.join("model.onnx"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn load_with_pinyin_model_dir(name: &str, model_dir: &str) -> DengjenResult<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("dengjen_melo_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.json");
+        let json = BASE_CONFIG_JSON.replace(
+            r#"{"type": "espeak", "voice": "en-us"}"#,
+            &format!(r#"{{"type": "pinyin", "model_dir": "{model_dir}"}}"#),
+        );
+        std::fs::write(&config_path, json).unwrap();
+        let loaded = load_config(&config_path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        match loaded?.phonemizer {
+            PhonemizerConfig::Pinyin { model_dir } => {
+                Ok(model_dir.strip_prefix(&dir).unwrap().to_path_buf())
+            }
+            other => panic!("expected a pinyin phonemizer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_config_resolves_the_pinyin_model_dir_inside_the_voice_directory() {
+        let resolved = load_with_pinyin_model_dir("inside", "g2pw").unwrap();
+        assert_eq!(resolved, PathBuf::from("g2pw"));
+    }
+
+    #[test]
+    fn load_config_rejects_a_pinyin_model_dir_outside_the_voice_directory() {
+        for (name, value) in [("absolute", "/models/g2pw"), ("parent", "../g2pw")] {
+            let error = load_with_pinyin_model_dir(name, value).unwrap_err();
+            assert!(
+                matches!(&error, DengjenError::InvalidConfiguration(m) if m.contains("phonemizer.model_dir")),
+                "{value}: {error}"
+            );
+        }
     }
 
     fn test_phone_id_map() -> HashMap<String, Vec<i64>> {

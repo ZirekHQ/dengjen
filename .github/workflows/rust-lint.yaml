@@ -21,6 +21,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
+  NIGHTLY: nightly-2026-12-15
 
 jobs:
   clippy:
@@ -45,7 +46,7 @@ jobs:
           rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
-      - run: cargo install clippy-sarif sarif-fmt --locked
+      - run: cargo install clippy-sarif@0.8.0 sarif-fmt@0.8.0 --locked
       - name: cargo clippy
         # SonarCloud has no Rust analyzer, so nothing else uploads SARIF for these crates --
         # this pipes clippy's JSON through clippy-sarif instead of standing up CodeQL.
@@ -294,8 +295,8 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: |
-          rustup toolchain install nightly --profile minimal --no-self-update --component rust-src
-          rustup default nightly
+          rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update --component rust-src
+          rustup default "$NIGHTLY"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       - name: locate espeak-ng-data directory
@@ -312,14 +313,14 @@ jobs:
         # test_lazy_stream/test_parallel_stream/test_realtime_stream need real model fixtures not
         # present in CI (same reason CI.yaml's test job excludes dengjen-tts entirely) -- everything
         # else in the same binary, including synthetic-model tests, still runs.
-        run: cargo +nightly test -p libdengjen -p dengjen-tts -Zbuild-std --target x86_64-unknown-linux-gnu -- --skip test_lazy_stream --skip test_parallel_stream --skip test_realtime_stream
+        run: cargo "+$NIGHTLY" test -p libdengjen -p dengjen-tts -Zbuild-std --target x86_64-unknown-linux-gnu -- --skip test_lazy_stream --skip test_parallel_stream --skip test_realtime_stream
       - name: cargo test under AddressSanitizer (dengjen-espeak-phonemizer, single-threaded)
         env:
           RUSTFLAGS: -Z sanitizer=address
           # See .github/asan-suppressions/lsan.txt: espeak-ng's own SetVoiceByName leaks a
           # small voice-table allocation on every voice switch. Vendored upstream C, not ours.
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/asan-suppressions/lsan.txt
-        run: cargo +nightly test -p dengjen-espeak-phonemizer -Zbuild-std --target x86_64-unknown-linux-gnu -- --test-threads=1
+        run: cargo "+$NIGHTLY" test -p dengjen-espeak-phonemizer -Zbuild-std --target x86_64-unknown-linux-gnu -- --test-threads=1
 
   # Build-only smoke check so fuzz targets don't bit-rot -- see CONTRIBUTING.md#fuzzing for why
   # actual fuzzing isn't run here and how to run a target manually.
@@ -337,23 +338,23 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: |
-          rustup toolchain install nightly --profile minimal --no-self-update --component rust-src
-          rustup default nightly
+          rustup toolchain install "$NIGHTLY" --profile minimal --no-self-update --component rust-src
+          rustup default "$NIGHTLY"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: ./.github/actions/refresh-sherpa-build # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
-      - run: cargo install cargo-fuzz --locked
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
       - name: cargo fuzz build (map_phonemes_to_ids)
         working-directory: crates/dengjen/models/piper
-        run: cargo +nightly fuzz build
+        run: cargo "+$NIGHTLY" fuzz build
       - name: cargo fuzz build (normalize_numbers)
         working-directory: crates/text/pinyin-phonemizer
-        run: cargo +nightly fuzz build
+        run: cargo "+$NIGHTLY" fuzz build
       - name: cargo fuzz build (num_classes)
         working-directory: crates/text/hebrew-phonemizer
-        run: cargo +nightly fuzz build
+        run: cargo "+$NIGHTLY" fuzz build
       - name: cargo fuzz build (text_to_phonemes)
         working-directory: crates/text/espeak-phonemizer
-        run: cargo +nightly fuzz build
+        run: cargo "+$NIGHTLY" fuzz build
 
   # audio/ops's bench is self-contained (synthetic samples) so it runs for real here. synth's
   # divan benches need real voice fixtures and run, compared against the merge base, in

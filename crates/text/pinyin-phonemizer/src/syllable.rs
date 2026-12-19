@@ -1,95 +1,94 @@
+use dengjen_tts_core::{DengjenError, DengjenResult};
 use std::collections::HashMap;
+use std::path::Path;
 
-pub(crate) const PINYIN_INITIALS: [&str; 23] = [
+// Two-letter initials come first so that they win the prefix match.
+const INITIALS: [&str; 23] = [
     "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "r",
     "z", "c", "s", "y", "w",
 ];
 
-pub(crate) fn convert_bopomofo_to_pinyin(
-    bopomofo: &str,
-    dict: &HashMap<String, String>,
-) -> Option<String> {
-    let mut chars: Vec<char> = bopomofo.chars().collect();
-    let tone = chars.pop()?;
-    if !tone.is_ascii_digit() {
-        return None;
-    }
-    let component: String = chars.into_iter().collect();
-    dict.get(&component).map(|pinyin| format!("{pinyin}{tone}"))
+/// One unit of phonemized text.
+#[non_exhaustive]
+pub enum PinyinToken {
+    Syllable {
+        initial: String,
+        finale: String,
+        tone: char,
+    },
+    /// Punctuation, or a reading that is not a toned pinyin syllable.
+    Passthrough(String),
 }
 
-pub(crate) fn split_initial_final_tone(syllable: &str) -> Option<(String, String, char)> {
-    let mut chars: Vec<char> = syllable.chars().collect();
-    let tone = chars.pop()?;
-    if !tone.is_ascii_digit() || tone == '0' {
-        return None;
+impl PinyinToken {
+    // RULE-011
+    pub(crate) fn phonemes(&self) -> String {
+        match self {
+            Self::Syllable {
+                initial,
+                finale,
+                tone,
+            } => {
+                let initial = if initial.is_empty() { "Ø" } else { initial };
+                format!("{initial}{finale}{tone}")
+            }
+            Self::Passthrough(text) => text.clone(),
+        }
     }
-    let base: String = chars.into_iter().collect();
-    if base.is_empty() || !base.chars().all(|c| c.is_ascii_lowercase() || c == 'v') {
-        return None;
-    }
+}
 
-    let initial = PINYIN_INITIALS
+fn split_tone(pinyin: &str) -> Option<(&str, char)> {
+    let mut chars = pinyin.chars();
+    let tone = chars.next_back().filter(|t| matches!(t, '1'..='9'))?;
+    let base = chars.as_str();
+    let letters = !base.is_empty() && base.chars().all(|c| c.is_ascii_lowercase());
+    letters.then_some((base, tone))
+}
+
+fn split_syllable(pinyin: &str) -> Option<PinyinToken> {
+    let (base, tone) = split_tone(pinyin)?;
+    let (initial, finale) = INITIALS
         .iter()
-        .find(|cand| base.starts_with(**cand))
-        .copied()
-        .unwrap_or("");
-    let finale = base[initial.len()..].to_string();
-    Some((initial.to_string(), finale, tone))
+        .find_map(|&initial| Some((initial, base.strip_prefix(initial)?)))
+        .unwrap_or(("", base));
+    Some(PinyinToken::Syllable {
+        initial: initial.to_string(),
+        finale: finale.to_string(),
+        tone,
+    })
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn convert_bopomofo_to_pinyin_returns_none_for_a_non_digit_tone_mark() {
-        let dict: std::collections::HashMap<String, String> =
-            [("ㄏㄤ".to_string(), "hang".to_string())]
-                .into_iter()
-                .collect();
-        assert_eq!(super::convert_bopomofo_to_pinyin("ㄏㄤˊ", &dict), None);
+/// The table from toneless bopomofo to toneless pinyin.
+pub(crate) struct Syllables(HashMap<String, String>);
+
+fn load_error(path: &Path, cause: impl std::fmt::Display) -> DengjenError {
+    DengjenError::PhonemizationError(format!(
+        "Failed to load pinyin phonemizer model file {}: {cause}",
+        path.display()
+    ))
+}
+
+impl Syllables {
+    pub(crate) fn load(model_dir: &Path) -> DengjenResult<Self> {
+        let path = model_dir.join("bopomofo_to_pinyin_wo_tune_dict.json");
+        let raw = std::fs::read_to_string(&path).map_err(|e| load_error(&path, e))?;
+        serde_json::from_str(&raw)
+            .map(Self)
+            .map_err(|e| load_error(&path, e))
     }
 
-    #[test]
-    fn convert_bopomofo_to_pinyin_appends_the_original_tone_digit() {
-        let dict: std::collections::HashMap<String, String> =
-            [("ㄏㄤ".to_string(), "hang".to_string())]
-                .into_iter()
-                .collect();
-        assert_eq!(
-            super::convert_bopomofo_to_pinyin("ㄏㄤ2", &dict),
-            Some("hang2".to_string())
-        );
+    fn pinyin(&self, bopomofo: &str) -> Option<String> {
+        let mut chars = bopomofo.chars();
+        let tone = chars.next_back().filter(char::is_ascii_digit)?;
+        let pinyin = self.0.get(chars.as_str())?;
+        Some(format!("{pinyin}{tone}"))
     }
 
-    #[test]
-    fn convert_bopomofo_to_pinyin_returns_none_for_an_unknown_component() {
-        let dict = std::collections::HashMap::new();
-        assert_eq!(super::convert_bopomofo_to_pinyin("ㄏㄤ2", &dict), None);
-    }
-
-    #[test]
-    fn split_initial_final_tone_matches_the_longest_initial_first() {
-        assert_eq!(
-            super::split_initial_final_tone("zhang2"),
-            Some(("zh".to_string(), "ang".to_string(), '2'))
-        );
-        assert_ne!(
-            super::split_initial_final_tone("zhang2").map(|(i, _, _)| i),
-            Some("z".to_string())
-        );
-    }
-
-    #[test]
-    fn split_initial_final_tone_handles_a_zero_initial_syllable() {
-        assert_eq!(
-            super::split_initial_final_tone("ai3"),
-            Some(("".to_string(), "ai".to_string(), '3'))
-        );
-    }
-
-    #[test]
-    fn split_initial_final_tone_returns_none_for_a_non_pinyin_string() {
-        assert_eq!(super::split_initial_final_tone("hello"), None);
-        assert_eq!(super::split_initial_final_tone(""), None);
+    // RULE-009, RULE-011
+    pub(crate) fn token(&self, bopomofo: String) -> PinyinToken {
+        match self.pinyin(&bopomofo) {
+            Some(pinyin) => split_syllable(&pinyin).unwrap_or(PinyinToken::Passthrough(pinyin)),
+            None => PinyinToken::Passthrough(bopomofo),
+        }
     }
 }

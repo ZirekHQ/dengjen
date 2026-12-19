@@ -46,7 +46,7 @@ jobs:
       - id: ndk
         uses: ./.github/actions/setup-android-ndk # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build native libraries
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.home }}
