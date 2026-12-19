@@ -155,7 +155,9 @@ mirror, the gRPC server release, and the Python wheels all track it.
    diff, with nothing further to confirm: [`release.yaml`](workflows/release.yaml) tags that merge
    commit `vX.Y.Z` and runs [`publish-crates.yaml`](workflows/publish-crates.yaml) (crates.io),
    [`publish-java.yaml`](workflows/publish-java.yaml) (Maven Central),
-   [`publish-go.yaml`](workflows/publish-go.yaml) (the `ZirekHQ/dengjen-tts-go` mirror),
+   [`publish-go.yaml`](workflows/publish-go.yaml) (the `ZirekHQ/dengjen-tts-go` mirror, a tag per release; the
+   `go-main` job then moves that repository's `main`, which needs the deploy App on the pull-request rule's bypass
+   list, and fails without holding back the release),
    [`publish-grpc.yaml`](workflows/publish-grpc.yaml) (the gRPC server's GitHub Release), and
    [`publish-python.yaml`](workflows/publish-python.yaml) (wheel build) as jobs of that same run.
    `release.yaml` then uploads the wheels to PyPI (Trusted Publishing for `pydengjen`, registered
