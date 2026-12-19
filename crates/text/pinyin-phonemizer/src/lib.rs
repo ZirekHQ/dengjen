@@ -67,8 +67,8 @@ impl PinyinEngine {
     }
 }
 
-/// Returns the tokens of each sentence. A letter, digit or currency sign with no reading is an
-/// error. Other unread symbols are left out, except pause, dash, space and end punctuation.
+/// Returns the tokens of each sentence. An unread letter, digit or unsupported currency sign is
+/// an error. Other unread symbols are left out, except pause, dash, space and end punctuation.
 pub fn text_to_pinyin_tokens(
     engine: &PinyinEngine,
     text: &str,

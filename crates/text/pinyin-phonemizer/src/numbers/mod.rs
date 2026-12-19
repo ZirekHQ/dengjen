@@ -41,12 +41,13 @@ impl Quantity {
     }
 }
 
-/// Gives each end of a range what only the other end writes.
-fn share(from: &mut Quantity, to: &mut Quantity) {
+/// Fills in the percent sign, currency and year that one end of a range omits.
+fn share(from: &mut Quantity, to: &mut Quantity, before_year: bool) {
     if from.unit.is_none() && to.unit == Some(Unit::Percent) {
         from.unit = to.unit;
     }
-    if to.unit.is_none() && from.unit == Some(Unit::Percent) {
+    let takes_percent = to.currency.is_none() && to.magnitude.is_empty() && !before_year;
+    if to.unit.is_none() && from.unit == Some(Unit::Percent) && takes_percent {
         to.unit = from.unit;
     }
     if to.currency.is_none() {
@@ -55,24 +56,28 @@ fn share(from: &mut Quantity, to: &mut Quantity) {
     from.year |= to.year && from.could_be_year();
 }
 
-fn range(mut from: Quantity, mut to: Quantity) -> String {
+fn range(mut from: Quantity, mut to: Quantity, before_year: bool) -> String {
     let cold = from
         .unit
         .or(to.unit)
         .is_some_and(|unit| unit == Unit::Celsius);
-    share(&mut from, &mut to);
+    share(&mut from, &mut to, before_year);
     format!("{}到{}", from.spoken(cold), to.spoken(cold))
 }
 
-/// Two hyphenated quantities are a range; a longer chain, such as a date, has no range word.
-fn spoken_chain(mut chain: Vec<Quantity>) -> String {
-    if chain.len() == 2 {
-        if let (Some(to), Some(from)) = (chain.pop(), chain.pop()) {
-            return range(from, to);
-        }
-    }
+fn hyphenated(chain: &[Quantity]) -> String {
     let spoken: Vec<String> = chain.iter().map(Quantity::alone).collect();
     spoken.join("-")
+}
+
+/// Two hyphenated quantities are a range; a longer chain, such as a date, has no range word.
+fn spoken_chain(mut chain: Vec<Quantity>, after: &[char]) -> String {
+    if chain.len() == 2 {
+        if let (Some(to), Some(from)) = (chain.pop(), chain.pop()) {
+            return range(from, to, starts_with_word(after, "年"));
+        }
+    }
+    hyphenated(&chain)
 }
 
 /// Reads the quantities joined by hyphens at the start of `text`.
@@ -129,7 +134,7 @@ fn starts_with_word(text: &[char], word: &str) -> bool {
 /// Speaks the chain, leaving out a closing currency word that the text after it already writes.
 fn without_repeated_currency(found: Vec<Quantity>, after: &[char]) -> String {
     let written = closing_currency(&found).filter(|word| starts_with_word(after, word));
-    let mut spoken = spoken_chain(found);
+    let mut spoken = spoken_chain(found, after);
     if let Some(kept) = written.and_then(|word| spoken.strip_suffix(word)) {
         spoken.truncate(kept.len());
     }
@@ -139,26 +144,55 @@ fn without_repeated_currency(found: Vec<Quantity>, after: &[char]) -> String {
 /// Words after which a hyphenated number is a value, not the number in a name.
 const VALUE_WORDS: [&str; 9] = ["气温", "温度", "为", "是", "到", "至", "约", "从", "零下"];
 
-/// Whether the hyphen that starts `text` links a number to the name before it, as in `歼-20`.
-fn joins_name(before: &[char], text: &[char], found: &[Quantity]) -> bool {
-    let after_word = before.last().is_some_and(|c| c.is_alphabetic());
-    let measured = found
-        .iter()
-        .any(|quantity| quantity.unit.is_some() || quantity.currency.is_some());
-    let after_value_word = VALUE_WORDS.iter().any(|word| {
+/// Units written as words, which make the number before them a value.
+const UNIT_WORDS: [&str; 2] = ["度", "元"];
+
+fn is_measured(found: &[Quantity], after: &[char]) -> bool {
+    let marked = |quantity: &Quantity| {
+        quantity.unit.is_some() || quantity.currency.is_some() || !quantity.magnitude.is_empty()
+    };
+    found.iter().any(marked) || UNIT_WORDS.iter().any(|word| starts_with_word(after, word))
+}
+
+/// Whether `before` ends with a value word, with or without a following `了`.
+fn ends_with_value_word(before: &[char]) -> bool {
+    let before = before.strip_suffix(&['了']).unwrap_or(before);
+    VALUE_WORDS.iter().any(|word| {
         word.chars()
             .rev()
             .eq(before.iter().rev().copied().take(word.chars().count()))
-    });
-    text.first().is_some_and(|&c| is_minus(c)) && after_word && !measured && !after_value_word
+    })
+}
+
+/// Whether the hyphen that starts `text` links a number to the name before it, as in `歼-20`.
+fn joins_name(before: &[char], text: &[char]) -> bool {
+    text.first().is_some_and(|&c| is_minus(c))
+        && before.last().is_some_and(|c| c.is_alphabetic())
+        && !ends_with_value_word(before)
+        && chain(text, true).is_some_and(|(found, after)| !is_measured(&found, after))
+}
+
+/// Keeps the hyphen of a name and reads the numbers after it without a sign or a range word.
+fn speak_name(chars: &[char], at: usize, spoken: &mut String) -> Option<usize> {
+    let (before, rest) = chars.split_at(at);
+    if !joins_name(before, rest) {
+        return None;
+    }
+    let (&hyphen, numbers) = rest.split_first()?;
+    let (found, after) = chain(numbers, true)?;
+    spoken.push(hyphen);
+    spoken.push_str(&hyphenated(&found));
+    Some(chars.len() - after.len())
 }
 
 /// Appends the reading of what starts at `at`, and returns where the next reading starts.
 fn speak(chars: &[char], at: usize, spoken: &mut String) -> usize {
+    if let Some(next) = speak_name(chars, at, spoken) {
+        return next;
+    }
     let (before, rest) = chars.split_at(at);
     let can_group = !matches!(before, [.., d, ','] if d.is_ascii_digit());
-    let number = chain(rest, can_group).filter(|(found, _)| !joins_name(before, rest, found));
-    if let Some((found, after)) = number {
+    if let Some((found, after)) = chain(rest, can_group) {
         spoken.push_str(&without_repeated_currency(found, after));
         return chars.len() - after.len();
     }

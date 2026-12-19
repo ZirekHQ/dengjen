@@ -47,6 +47,38 @@ fn both_ends_of_a_range_share_the_unit_and_the_wording() {
 }
 
 #[test]
+fn a_name_made_of_two_numbers_has_no_range_word() {
+    assert_normalized(&[
+        ("波音-737-800", "波音-七百三十七-八百"),
+        ("歼-10-20", "歼-十-二十"),
+    ]);
+}
+
+#[test]
+fn a_unit_word_or_magnitude_makes_the_hyphen_a_minus() {
+    assert_normalized(&[
+        ("室外-5度", "室外负五度"),
+        ("利润-5元", "利润负五元"),
+        ("亏损-3万", "亏损负三万"),
+        ("降到了-5", "降到了负五"),
+        ("零下-5", "零下负五"),
+    ]);
+}
+
+#[test]
+fn a_percent_sign_is_not_shared_with_an_end_that_cannot_be_a_percentage() {
+    assert_normalized(&[
+        ("利率5%-10年期", "利率百分之五到十年期"),
+        ("10%-$5", "百分之十到五美元"),
+    ]);
+}
+
+#[test]
+fn a_comma_grouped_number_is_not_a_year() {
+    assert_normalized(&[("1,000-2000年", "一千到二零零零年")]);
+}
+
+#[test]
 fn rule010_integers_use_place_units_and_single_zero_for_gaps() {
     assert_normalized(&[
         ("0", "零"),

@@ -17,6 +17,8 @@ pub(super) struct Quantity {
     /// `万`, `亿` and the like, written after the digits and spoken before the currency.
     pub(super) magnitude: String,
     pub(super) year: bool,
+    /// Written with comma groups, as in `1,000`.
+    pub(super) grouped: bool,
 }
 
 fn magnitude(text: &[char]) -> (String, &[char]) {
@@ -165,6 +167,7 @@ impl Quantity {
             && self.unit.is_none()
             && self.fraction.is_empty()
             && self.magnitude.is_empty()
+            && !self.grouped
             && self.integer.len() == YEAR_DIGITS
     }
 }
@@ -185,6 +188,7 @@ pub(super) fn quantity(text: &[char], can_group: bool) -> Option<(Quantity, &[ch
         fraction,
         unit,
         magnitude,
+        grouped: integer.grouped,
     };
     Some((found, rest))
 }
