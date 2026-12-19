@@ -88,7 +88,7 @@ mod tests {
         match espeak_phone_tone_pairs(text, voice) {
             Ok(pairs) => Some(pairs),
             Err(DengjenError::PhonemizationError(msg))
-                if dengjen_espeak_phonemizer::test_may_skip_without_data(&msg) =>
+                if dengjen_phonemizer::espeak::test_may_skip_without_data(&msg) =>
             {
                 eprintln!(
                     "Skipping: no espeak-ng data available. Set DENGJEN_ESPEAKNG_DATA_DIRECTORY."
@@ -125,5 +125,26 @@ mod tests {
     fn espeak_phone_tone_pairs_errors_cleanly_when_espeak_disabled() {
         let result = espeak_phone_tone_pairs("hello", "en-US");
         assert!(matches!(result, Err(DengjenError::PhonemizationError(_))));
+    }
+
+    #[cfg(feature = "espeak")]
+    #[test]
+    fn espeak_phone_tone_pairs_keeps_kurmanji_on_espeak_whatever_the_routing_table_says() {
+        let _guard = lock_espeak();
+        let Some(result) = phonemize_or_skip("Xwendekar 3,5 pirtûk xwendin.", "ku") else {
+            return;
+        };
+        let espeak = dengjen_phonemizer::phonemize(
+            dengjen_phonemizer::Backend::Espeak,
+            "Xwendekar 3,5 pirtûk xwendin.",
+            "ku",
+        )
+        .expect("eSpeak-ng phonemized the same text a moment ago");
+        let expected: Vec<Vec<(String, String)>> = espeak
+            .to_vec()
+            .into_iter()
+            .map(|sentence| vec![(sentence, "_".to_string())])
+            .collect();
+        assert_eq!(result, expected);
     }
 }

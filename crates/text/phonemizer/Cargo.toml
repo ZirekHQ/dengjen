@@ -1,0 +1,23 @@
+[package]
+name = "dengjen-phonemizer"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Routes each language to the text-to-phoneme engine that reads it (eSpeak NG or eDeng) for the dengjen-tts speech synthesis engine"
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["espeak"]
+espeak = ["dep:dengjen-espeak-phonemizer"]
+kurmanji = ["dep:edeng", "dep:edeng-kmr"]
+
+[dependencies]
+dengjen-espeak-phonemizer = { workspace = true, optional = true }
+dengjen-tts-core = { workspace = true }
+edeng = { version = "=0.1.0-alpha.1", optional = true }
+edeng-kmr = { version = "=0.1.0-alpha.1", optional = true }
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }

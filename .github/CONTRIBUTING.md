@@ -58,10 +58,10 @@ it.
   runs it and posts the numbers to the job summary.
 - **`synth`** needs real voices. [`synth-bench.yaml`](workflows/synth-bench.yaml) runs on pull
   requests that touch the synth path (`crates/dengjen/synth`, `core`, `models/piper`,
-  `models/kokoro`, `crates/text/espeak-phonemizer`), `crates/audio/**`, `Cargo.lock`,
-  `rust-toolchain.toml`, the fixture manifest or `run-synth-bench.sh`. It benches the merge base
-  and the PR merged onto it on the same runner, with `DIVAN_SAMPLE_SIZE=3` for the Piper benches
-  (Kokoro keeps its own), and writes base-vs-head tables of median times to the job summary. If a
+  `models/kokoro`, `crates/text/espeak-phonemizer`, `crates/text/phonemizer`),
+  `crates/audio/**`, `Cargo.lock`, `rust-toolchain.toml`, the fixture manifest or
+  `run-synth-bench.sh`. It benches the merge base and the PR merged onto it on the same runner,
+  with `DIVAN_SAMPLE_SIZE=3` for the Piper benches (Kokoro keeps its own), and writes base-vs-head tables of median times to the job summary. If a
   PR changes `bench-fixtures.json`, the base run downloads the fixtures pinned by the base's
   manifest instead of reusing the PR's. A case that is 2x or more slower than the base raises a
   warning annotation. The job is advisory and never a required check. Runs on `main` (after each

@@ -5,15 +5,16 @@ pub(super) use enabled::espeak_phone_tone_pairs;
 
 #[cfg(feature = "espeak")]
 mod enabled {
-    use dengjen_tts_core::{DengjenError, DengjenResult};
+    use dengjen_tts_core::DengjenResult;
 
     pub(crate) fn espeak_phone_tone_pairs(
         text: &str,
         voice: &str,
     ) -> DengjenResult<Vec<Vec<(String, String)>>> {
-        let sentences = dengjen_espeak_phonemizer::text_to_phonemes(text, voice, None, true, false)
-            .map_err(|e| DengjenError::PhonemizationError(e.to_string()))?;
+        let sentences =
+            dengjen_phonemizer::phonemize(dengjen_phonemizer::Backend::Espeak, text, voice)?;
         Ok(sentences
+            .to_vec()
             .into_iter()
             .map(|sentence| vec![(sentence, "_".to_string())])
             .collect())
