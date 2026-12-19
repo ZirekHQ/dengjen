@@ -509,9 +509,10 @@ jobs:
           cat > "$dst/README.md" <<EOF
           # dengjen-tts-go
 
-          Go bindings for [dengjen-tts](https://github.com/ZirekHQ/dengjen),
-          published with prebuilt native binaries for linux/amd64,
-          linux/arm64, windows/amd64, and darwin/arm64.
+          Go bindings for [dengjen](https://github.com/ZirekHQ/dengjen) speech
+          synthesis, published with prebuilt native binaries for linux/amd64,
+          linux/arm64, windows/amd64, and darwin/arm64. The \`stt\` package adds
+          speech recognition, except on linux/arm64.
 
           \`\`\`bash
           go get ${STEPS_VERSION_OUTPUTS_MODULE_PATH}@${STEPS_VERSION_OUTPUTS_VERSION}
