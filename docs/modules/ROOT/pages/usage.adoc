@@ -26,7 +26,7 @@ French, Japanese, Korean) or `{"type": "pinyin", "model_dir": "<g2pW model direc
 
 Synthesize text from a file to a WAV file, using the `dengjen` CLI (crate `dengjen-tts-cli`).
 The `speak` argument is a model config path or the key of an installed voice (see
-<<_managing_voices,Managing voices>>).
+<<managing-voices,Managing voices>>).
 
 NOTE: Synthesis moved to the `speak` subcommand. `dengjen <config>` no longer works; use
 `dengjen speak <config>`.

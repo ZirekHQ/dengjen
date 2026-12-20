@@ -102,4 +102,4 @@ automatically.
 == Command line
 
 `dengjen voices list|install|remove|refresh` wraps this crate; `dengjen speak <voice-key>` synthesizes
-with an installed voice. See xref:usage.adoc#_managing_voices[Managing voices].
+with an installed voice. See xref:usage.adoc#managing-voices[Managing voices].
