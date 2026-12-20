@@ -16,6 +16,7 @@ pub(crate) struct IdleTimeout {
     chunks: Receiver<Chunk>,
     pending: io::Cursor<Vec<u8>>,
     idle: Duration,
+    ended: bool,
 }
 
 impl IdleTimeout {
@@ -26,15 +27,22 @@ impl IdleTimeout {
             chunks,
             pending: io::Cursor::default(),
             idle,
+            ended: false,
         }
     }
 
-    fn next_chunk(&self) -> Chunk {
-        match self.chunks.recv_timeout(self.idle) {
+    /// The helper thread always sends the end of the body, so one that stops without it failed.
+    fn next_chunk(&mut self) -> Chunk {
+        let chunk = match self.chunks.recv_timeout(self.idle) {
             Ok(chunk) => chunk,
             Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
-            Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
-        }
+            Err(RecvTimeoutError::Disconnected) if self.ended => Ok(Vec::new()),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(io::Error::other("the download stopped unexpectedly"))
+            }
+        };
+        self.ended |= chunk.as_ref().is_ok_and(Vec::is_empty);
+        chunk
     }
 }
 
@@ -109,6 +117,25 @@ mod tests {
         let reader = IdleTimeout::new(source, Duration::from_millis(200));
         let error = read_all(reader).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_read_after_the_end_returns_no_bytes_again() {
+        let mut reader = IdleTimeout::new(Cursor::new(b"ab"), Duration::from_secs(5));
+        assert_eq!(read_all(&mut reader).unwrap(), b"ab");
+        assert_eq!(reader.read(&mut [0u8; 2]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_source_that_panics_fails_the_read_instead_of_ending_the_body() {
+        struct Panicking;
+        impl Read for Panicking {
+            fn read(&mut self, _out: &mut [u8]) -> io::Result<usize> {
+                panic!("expected by this test")
+            }
+        }
+        let error = read_all(IdleTimeout::new(Panicking, Duration::from_secs(5))).unwrap_err();
+        assert_eq!(error.to_string(), "the download stopped unexpectedly");
     }
 
     #[test]

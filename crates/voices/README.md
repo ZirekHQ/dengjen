@@ -36,10 +36,12 @@ manager.install("ku_TR-berfin_renas-medium", &mut |p| eprintln!("{}/{}", p.done,
 - **Piper's own `voices.json`** has only MD5 digests. Its addresses are refused with an error that
   names the official list.
 
-The signature also holds a version number. `fetch_catalogue` refuses an official list with a lower
-version than the cached one with `VoiceError::OlderCatalogue`, and the cached list stays. The first
-download has no cached list to compare with, so any correctly signed version is accepted. If a server
-keeps sending an old list that is not older than the cached one, the crate does not detect it.
+The signature also holds a version number, and a list signed without one is refused.
+`fetch_catalogue` refuses an official list with a lower version than the cached one with
+`VoiceError::OlderCatalogue`, and the cached list stays. The first download has no cached list to
+compare with, so any correctly signed version is accepted. The same holds when the cached list no
+longer passes its signature check. If a server keeps sending an old list that is not older than the
+cached one, the crate does not detect it.
 
 ## Speech recognition models
 
@@ -59,7 +61,8 @@ Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each names
 
 - A voice is either fully installed or absent: files are verified in staging and the directory is
   renamed into place. An existing install is moved to `.old/` first, so no rename targets an
-  existing directory (required on Windows); a failed replace restores it.
+  existing directory (required on Windows). A failed replace or a failed disk sync moves it back. If
+  that also fails, the old copy stays in `.old/`.
 - The staged files are synced to disk before the swap. On Unix the directories are synced too, and
   the swap is synced before the previous voice is deleted.
 - A backup stranded in `.old/` by a crash is restored by the next install or removal of that voice.
@@ -77,7 +80,8 @@ Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each names
 - `fetch_catalogue` compares and saves the list under an OS advisory lock, `.catalogue.lock`. A
   concurrent fetch waits for it, so an older list never replaces a newer one.
 - A catalogue is rejected as a whole when it has an unsafe path, a path segment over 255 bytes, a
-  file without a digest or a voice without files.
+  file without a digest or a voice without files. The same holds when two files of one voice share a
+  name, or when a file is named `voice.json` or like the partial download of another file.
 - `UreqTransport` honours `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, follows up to
   five `https` redirects (also to other hosts; digests still gate every file) and fails a body read
   that stalls for 30 seconds (`UreqTransport::with_stall_timeout` changes that). One connection

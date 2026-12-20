@@ -64,6 +64,7 @@ fn rule103_a_path_segment_of_255_bytes_is_accepted() {
     assert_eq!(single(&path).map(|catalogue| catalogue.len()), Ok(1));
 }
 
+// Windows limits a whole path to 260 characters, which the folder and this name exceed.
 #[cfg(not(windows))]
 #[test]
 fn rule103_a_file_named_with_exactly_255_bytes_installs() {

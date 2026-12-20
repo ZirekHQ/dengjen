@@ -35,8 +35,16 @@ fn discard(path: &Path) -> VoiceResult<()> {
     }
 }
 
+/// Deletes `path` when it is a link, so that nothing is written or deleted through it.
+pub(crate) fn discard_link(path: &Path) -> VoiceResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => remove_link(path).map_err(io_at(path)),
+        _ => Ok(()),
+    }
+}
+
 /// `<name>.<digest tag>.part`. A name too long for that suffix is replaced by its own hash.
-fn part_name(name: &str, file: &VoiceFile) -> String {
+pub(crate) fn part_name(name: &str, file: &VoiceFile) -> String {
     let suffix = format!(
         ".{}.part",
         file.digest.hex().get(..TAG_LEN).unwrap_or_default()

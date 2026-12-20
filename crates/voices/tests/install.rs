@@ -156,6 +156,35 @@ fn rule203_a_cache_write_failure_keeps_the_previous_catalogue_active() {
 }
 
 #[test]
+fn rule203_a_list_that_cannot_be_written_keeps_the_one_in_use() {
+    let (f, dir) = (Fixture::new(), tmp());
+    let (fake, state) = Fake::serving(&f);
+    let manager = ready(dir.path(), fake);
+    let name = format!("{}.json.tmp", sha256_hex(CATALOGUE_URL.as_bytes()));
+    fs::create_dir(dir.path().join(".catalogue").join(name)).unwrap();
+    state.put(CATALOGUE_URL, &catalogue_json("newer", &[("a.onnx", b"a")]));
+
+    assert!(matches!(manager.fetch_catalogue(), Err(VoiceError::Io(..))));
+
+    assert_eq!(manager.list(None).unwrap()[0].key, KEY);
+}
+
+#[cfg(unix)]
+#[test]
+fn rule203_an_unreadable_cache_file_does_not_block_a_new_unsigned_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let (f, dir) = (Fixture::new(), tmp());
+    let manager = ready(dir.path(), Fake::serving(&f).0);
+    let name = format!("{}.json", sha256_hex(CATALOGUE_URL.as_bytes()));
+    let cached = dir.path().join(".catalogue").join(name);
+    fs::set_permissions(&cached, fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert_eq!(manager.fetch_catalogue(), Ok(1));
+
+    assert_eq!(read(&cached), f.catalogue_json());
+}
+
+#[test]
 fn rule203_set_catalogue_replaces_the_active_catalogue() {
     let (f, dir) = (Fixture::new(), tmp());
     let manager = ready(dir.path(), Fake::serving(&f).0);
@@ -322,6 +351,24 @@ fn rule085_a_resumed_partial_counts_as_done_from_the_first_report() {
         })
     );
     assert!(events.windows(2).all(|pair| pair[0].done <= pair[1].done));
+}
+
+#[test]
+fn rule085_the_first_report_includes_the_resumed_bytes() {
+    let (f, dir) = (Fixture::new(), tmp());
+    let manager = ready(dir.path(), Fake::serving(&f).0);
+    write_at(&part_path(dir.path(), CARD_NAME, &f.card), &f.card[..3]);
+    let mut events = Vec::new();
+
+    manager
+        .install(KEY, &mut |p| events.push(p), &|| false)
+        .unwrap();
+
+    let first = Progress {
+        done: 3,
+        total: f.total(),
+    };
+    assert_eq!(events.first(), Some(&first), "{events:?}");
 }
 
 #[test]
@@ -954,6 +1001,66 @@ fn rule072_a_failed_reinstall_keeps_the_previous_voice() {
     let installed = installed_dir(dir.path());
     assert_eq!(read(&installed.join(ONNX_NAME)), f.onnx);
     assert_eq!(broken.installed().unwrap(), [only_voice()]);
+}
+
+#[test]
+fn rule072_a_link_in_place_of_the_staging_folder_is_not_followed() {
+    let (f, dir, outside) = (Fixture::new(), tmp(), tmp());
+    let kept = outside.path().join("kept.txt");
+    write_at(&kept, b"kept");
+    let staging = staging_dir(dir.path());
+    fs::create_dir_all(staging.parent().unwrap()).unwrap();
+    link_folder(outside.path(), &staging);
+
+    install(&ready(dir.path(), Fake::serving(&f).0)).unwrap();
+
+    assert_eq!(names_in(outside.path()), ["kept.txt"]);
+    assert_eq!(read(&kept), b"kept");
+    assert_eq!(read(&installed_dir(dir.path()).join(JSON_NAME)), f.json);
+}
+
+fn newer_fixture() -> Fixture {
+    Fixture {
+        json: b"{\"audio\":{\"v\":2}}".to_vec(),
+        ..Fixture::new()
+    }
+}
+
+#[test]
+fn rule072_a_cancel_after_the_last_file_keeps_the_old_voice() {
+    let (f, dir) = (Fixture::new(), tmp());
+    install(&ready(dir.path(), Fake::serving(&f).0)).unwrap();
+    let second = ready(dir.path(), Fake::serving(&newer_fixture()).0);
+    let staged = staging_dir(dir.path()).join("voice.json");
+
+    let result = second.install(KEY, &mut |_| {}, &|| staged.exists());
+
+    assert_eq!(result, Err(VoiceError::Cancelled));
+    assert_eq!(read(&installed_dir(dir.path()).join(JSON_NAME)), f.json);
+    assert_eq!(second.installed().unwrap(), [only_voice()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn rule072_a_replace_that_cannot_be_flushed_to_disk_restores_the_old_voice() {
+    use std::os::unix::fs::PermissionsExt;
+    let (f, dir) = (Fixture::new(), tmp());
+    install(&ready(dir.path(), Fake::serving(&f).0)).unwrap();
+    let second = ready(dir.path(), Fake::serving(&newer_fixture()).0);
+    let voices = installed_dir(dir.path()).parent().unwrap().to_owned();
+    fs::set_permissions(&voices, fs::Permissions::from_mode(0o300)).unwrap();
+    let is_root = fs::File::open(&voices).is_ok();
+
+    let result = install(&second);
+
+    fs::set_permissions(&voices, fs::Permissions::from_mode(0o755)).unwrap();
+    if is_root {
+        eprintln!("skipped: root can open every folder");
+        return;
+    }
+    assert!(matches!(result, Err(VoiceError::Io(..))), "{result:?}");
+    assert_eq!(read(&installed_dir(dir.path()).join(JSON_NAME)), f.json);
+    assert_eq!(second.installed().unwrap(), [only_voice()]);
 }
 
 #[test]

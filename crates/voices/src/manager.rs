@@ -3,8 +3,8 @@
 use crate::archive::unpack;
 use crate::catalogue::{Catalogue, Voice};
 use crate::digest::Digest;
-use crate::download::{prune_staging, Downloader};
-use crate::error::{io_at, VoiceError, VoiceResult};
+use crate::download::{discard_link, prune_staging, Downloader};
+use crate::error::{io_at, not_cancelled, VoiceError, VoiceResult};
 use crate::layout::PIPER_CATALOGUE_URL;
 pub use crate::progress::Progress;
 use crate::progress::Reporter;
@@ -127,8 +127,7 @@ impl<T: Transport> VoiceManager<T> {
         let fetched = source.fetch(&self.transport)?;
         let catalogue = Catalogue::from_slice(&fetched.list)?;
         self.store.with_cache_lock(|| {
-            let cached = self.store.read_cache(source.url)?;
-            source.refuse_older(&fetched, cached.as_deref())?;
+            source.refuse_older(&fetched, || self.store.read_cache(source.url))?;
             self.store.write_cache(source.url, &fetched.cached)?;
             Ok(self.adopt(catalogue))
         })
@@ -140,9 +139,11 @@ impl<T: Transport> VoiceManager<T> {
             return count;
         }
         let source = self.source()?;
+        // Held while reading, so a newer list that a fetch adopts meanwhile is never replaced.
+        let mut slot = self.slot();
         let cached = self.store.read_cache(source.url)?;
         let list = source.open_cached(cached.ok_or(VoiceError::NoCatalogue)?)?;
-        Catalogue::from_slice(&list).map(|catalogue| self.adopt(catalogue))
+        Ok(slot.insert(Catalogue::from_slice(&list)?).len())
     }
 
     fn adopt(&self, catalogue: Catalogue) -> usize {
@@ -206,6 +207,10 @@ impl<T: Transport> VoiceManager<T> {
                 None => voice,
             };
             self.store.write_sidecar(&staging, &installed)?;
+            // An unpacked archive is gone, so a cancel from here on would cost a new download.
+            if packed.is_none() {
+                not_cancelled(cancelled)?;
+            }
             self.store.commit(key)
         })
     }
@@ -217,6 +222,7 @@ impl<T: Transport> VoiceManager<T> {
         cancelled: &dyn Fn() -> bool,
     ) -> VoiceResult<PathBuf> {
         let staging = self.store.staging_dir(&voice.key);
+        discard_link(&staging)?;
         fs::create_dir_all(&staging).map_err(io_at(&staging))?;
         prune_staging(&staging, &voice.files)?;
         let mut downloader = Downloader {
@@ -490,7 +496,37 @@ mod tests {
     fn sec003_a_signed_list_without_a_version_is_refused() {
         let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
         let web = replies(&[&list], &[sign_with_comment(&pair, &list, "list")]);
-        assert_unsigned(official(dir.path(), &pair, &web).fetch_catalogue());
+        let expected = format!("{PIPER_CATALOGUE_URL} is signed without a version");
+        assert_eq!(
+            official(dir.path(), &pair, &web).fetch_catalogue(),
+            Err(VoiceError::CatalogueParse(expected))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sec003_no_other_list_is_adopted_while_the_cached_one_is_read() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let web = numbered(&pair, "ku", 1);
+        let manager = official(dir.path(), &pair, &web);
+        assert_eq!(manager.fetch_catalogue(), Ok(1));
+        let cache = fs::read_dir(dir.path().join(".catalogue")).unwrap();
+        let path = cache.map(|entry| entry.unwrap().path()).next().unwrap();
+        let cached = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let mkfifo = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(mkfifo.unwrap().success());
+
+        std::thread::scope(|scope| {
+            let loading = scope.spawn(|| manager.load_cached_catalogue());
+            // Opening a pipe for writing returns only once the load has opened it for reading.
+            let mut pipe = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let slot_is_held = manager.catalogue.try_lock().is_err();
+            std::io::Write::write_all(&mut pipe, &cached).unwrap();
+            drop(pipe);
+            assert_eq!(loading.join().unwrap(), Ok(1));
+            assert!(slot_is_held);
+        });
     }
 
     #[test]

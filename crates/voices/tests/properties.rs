@@ -43,7 +43,7 @@ proptest! {
 
     #[test]
     fn rule103_an_accepted_path_has_only_safe_segments(path in "[A-Za-z0-9_.+/\\\\-]{0,60}") {
-        prop_assume!(!path.ends_with("voice.json"));
+        prop_assume!(!path.to_ascii_lowercase().ends_with("voice.json"));
         match with_path(&path) {
             Ok(_) => prop_assert!(path.split('/').all(stays_in_one_folder)),
             Err(error) => prop_assert_eq!(error, VoiceError::UnsafePath(path)),

@@ -98,6 +98,12 @@ fn swap_in(staging: &Path, target: &Path, old: &Path) -> VoiceResult<()> {
     Ok(())
 }
 
+/// Undoes `swap_in`. When the new voice cannot move back, it stays installed: it is complete.
+fn swap_back(staging: &Path, target: &Path, old: &Path) -> VoiceResult<()> {
+    fs::rename(target, staging).map_err(io_at(target))?;
+    rename_if_exists(old, target).map(|_| ())
+}
+
 fn open_lock_file(path: &Path) -> VoiceResult<fs::File> {
     OpenOptions::new()
         .create(true)
@@ -202,20 +208,31 @@ impl Store {
     }
 
     /// Replaces the installed voice with the staged one. The staged files reach the disk before
-    /// the swap, and the swap reaches the disk before the previous voice is deleted.
+    /// the swap, and the swap reaches the disk before the previous voice is deleted. An error
+    /// leaves the previous voice installed, unless that voice cannot be moved back.
     pub(crate) fn commit(&self, key: &str) -> VoiceResult<()> {
-        let (staging, old) = (self.staging_dir(key), self.old_dir(key));
-        sync_contents(&staging)?;
+        sync_contents(&self.staging_dir(key))?;
         create_dir(&self.voices_dir())?;
         create_dir(&self.work_dir(OLD))?;
         sync_dir(&self.root.join(OLD))?;
         sync_dir(&self.root)?;
-        swap_in(&staging, &self.install_dir(key), &old)?;
-        sync_dir(&self.voices_dir())?;
-        sync_dir(&self.work_dir(OLD))?;
+        self.swap(key)?;
         // The next commit or removal of that key deletes a leftover; the voice is already in place.
-        let _ = remove_dir_if_exists(&old);
+        let _ = remove_dir_if_exists(&self.old_dir(key));
         Ok(())
+    }
+
+    fn swap(&self, key: &str) -> VoiceResult<()> {
+        let (staging, old) = (self.staging_dir(key), self.old_dir(key));
+        let target = self.install_dir(key);
+        swap_in(&staging, &target, &old)?;
+        let synced = sync_dir(&self.voices_dir()).and_then(|()| sync_dir(&self.work_dir(OLD)));
+        if synced.is_err() {
+            if let Err(error) = swap_back(&staging, &target, &old) {
+                log::warn!("cannot put the previous voice {key} back: {error}");
+            }
+        }
+        synced
     }
 
     fn read_sidecar(&self, key: &str) -> Option<Sidecar> {
@@ -308,7 +325,9 @@ impl Store {
         fs::write(&temporary, bytes).map_err(io_at(&temporary))?;
         sync_file(&temporary)?;
         fs::rename(&temporary, &path).map_err(io_at(&path))?;
-        sync_dir(&dir)
+        // The new list is in place: without these flushes a power cut can only bring back the old one.
+        let _ = sync_dir(&dir).and_then(|()| sync_dir(&self.root));
+        Ok(())
     }
 
     pub(crate) fn read_cache(&self, url: &str) -> VoiceResult<Option<Vec<u8>>> {

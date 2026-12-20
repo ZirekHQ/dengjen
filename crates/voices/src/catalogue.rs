@@ -2,6 +2,7 @@
 //! filter (RULE-083).
 
 use crate::digest::Digest;
+use crate::download::part_name;
 use crate::error::{VoiceError, VoiceResult};
 use crate::speech::Packed;
 use crate::validate::{file_name, validate_key};
@@ -99,19 +100,27 @@ impl ListedFile {
     }
 }
 
-/// Files install side by side, so their names must differ on a case-insensitive filesystem.
+/// Files and their partial downloads share one folder, so all their names must differ on a
+/// case-insensitive filesystem.
 fn check_names(files: &[VoiceFile]) -> VoiceResult<()> {
     let mut seen = HashSet::from([SIDECAR.to_owned()]);
-    files.iter().try_for_each(|file| {
-        seen.insert(file_name(&file.path)?.to_lowercase())
+    let mut claim = |file: &VoiceFile, name: &str| {
+        seen.insert(name.to_lowercase())
             .then_some(())
-            .ok_or_else(|| {
-                invalid(format!(
-                    "{} collides with another file or a reserved name",
-                    file.path
-                ))
-            })
+            .ok_or_else(|| collision(file))
+    };
+    files.iter().try_for_each(|file| {
+        let name = file_name(&file.path)?;
+        claim(file, name)?;
+        claim(file, &part_name(name, file))
     })
+}
+
+fn collision(file: &VoiceFile) -> VoiceError {
+    invalid(format!(
+        "{} collides with another file or a reserved name",
+        file.path
+    ))
 }
 
 fn check_total(files: &[VoiceFile]) -> VoiceResult<()> {

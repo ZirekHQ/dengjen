@@ -21,7 +21,8 @@ The rules depend on the catalogue address:
   signature, which the voice manager downloads from the same address plus `.minisig`. The signature
   also holds a version number: a list with a lower version than the cached one is refused with its
   own error, `VoiceError::OlderCatalogue` in Rust, `VOICES_ERR_OLDER_CATALOGUE` in C and
-  `FAILED_PRECONDITION` over gRPC. The cached list stays.
+  `FAILED_PRECONDITION` over gRPC. The cached list stays. Without a cached list that passes its
+  signature check, any correctly signed version is accepted.
 * *Any other address* needs no signature. Use your own list to control which voices are offered.
 * *Piper's own `voices.json`* on Hugging Face has only MD5 digests. Its addresses are refused with an
   error that names the official list.
@@ -62,7 +63,8 @@ A voice with a file that has only an `md5_digest` is listed, but its install fai
 download. `DENGJEN_REQUIRE_SHA256` has no effect, because the digest is always required.
 
 A catalogue is rejected whole when a file has no digest or a malformed one, when a voice has no
-files, or when a path is unsafe or has a segment over 255 bytes.
+files, or when a path is unsafe or has a segment over 255 bytes. The same holds when two files of one
+voice share a name, or when a file is named `voice.json` or like the partial download of another file.
 
 == Interrupted installs
 
@@ -75,8 +77,9 @@ file. In the C API, `libdengjenVoicesCancel` stops the installs in flight on a h
 == Replacing and removing
 
 An install replaces an existing copy in two renames: the old copy moves to
-`<voices_dir>/.old/<model_type>/<key>` and is deleted once the new one is in place; a failed replace
-restores it. `remove` parks the voice in `<voices_dir>/.trash/<model_type>/<key>` before deleting it.
+`<voices_dir>/.old/<model_type>/<key>` and is deleted once the new one is in place. A failed replace
+or a failed disk sync moves it back. If that also fails, the old copy stays in `.old`. `remove` parks
+the voice in `<voices_dir>/.trash/<model_type>/<key>` before deleting it.
 Both take a per-voice lock, so a concurrent call for the same voice fails with `VOICES_ERR_BUSY`.
 
 A backup stranded by a crash during a replace is restored by the next install or removal of that

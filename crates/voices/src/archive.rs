@@ -124,3 +124,38 @@ pub(crate) fn unpack(
         ..voice.clone()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::digest::Digest;
+
+    fn named_by(path: &str) -> Option<&'static str> {
+        let members = [Member {
+            name: "tokens.txt",
+            digest: Digest::Sha256(String::new()),
+        }];
+        wanted(Path::new(path), &members)
+    }
+
+    #[test]
+    fn rule207_a_member_directly_inside_the_top_folder_is_wanted() {
+        for path in ["top/tokens.txt", "./top/tokens.txt"] {
+            assert_eq!(named_by(path), Some("tokens.txt"), "{path}");
+        }
+    }
+
+    #[test]
+    fn rule207_any_other_archive_path_is_ignored() {
+        for path in [
+            "../tokens.txt",
+            "top/../tokens.txt",
+            "/top/tokens.txt",
+            "top/deep/tokens.txt",
+            "tokens.txt",
+            "top/other.txt",
+        ] {
+            assert_eq!(named_by(path), None, "{path}");
+        }
+    }
+}

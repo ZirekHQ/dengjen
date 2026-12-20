@@ -15,6 +15,7 @@ workspace = true
 bzip2 = "0.6"
 dengjen-stt.workspace = true
 fd-lock = "4"
+log = "0.4.18"
 md-5 = "0.11"
 minisign-verify = "0.3.2"
 serde = { version = "1", features = ["derive"] }

@@ -24,15 +24,21 @@ impl TrustedKeys {
         Self(parsed.collect())
     }
 
-    /// The version of `content`, which the trusted comment of a minisign `signature` gives as
-    /// `version:N`. `None` unless one of these keys signed both.
-    pub(crate) fn version(&self, content: &[u8], signature: &[u8]) -> Option<u64> {
+    /// The trusted comment of a minisign `signature` of `content`. `None` unless one of these keys
+    /// signed both.
+    pub(crate) fn trusted_comment(&self, content: &[u8], signature: &[u8]) -> Option<String> {
         let signature = Signature::decode(std::str::from_utf8(signature).ok()?).ok()?;
         self.0
             .iter()
             .any(|key| key.verify(content, &signature, false).is_ok())
-            .then(|| parse_version(signature.trusted_comment()))
-            .flatten()
+            .then(|| signature.trusted_comment().to_owned())
+    }
+
+    /// The version of `content`, which the trusted comment gives as `version:N`.
+    pub(crate) fn version(&self, content: &[u8], signature: &[u8]) -> Option<u64> {
+        self.trusted_comment(content, signature)
+            .as_deref()
+            .and_then(parse_version)
     }
 }
 

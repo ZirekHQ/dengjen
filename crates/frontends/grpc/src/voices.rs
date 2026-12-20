@@ -207,7 +207,7 @@ pub(crate) fn voice_status(error: VoiceError) -> Status {
             Status::failed_precondition("No voice catalogue is loaded; fetch it first")
         }
         VoiceError::CatalogueParse(_) | VoiceError::UnsafePath(_) => {
-            Status::failed_precondition("The voice catalogue is invalid")
+            Status::failed_precondition("The voice catalogue is invalid or has no valid signature")
         }
         VoiceError::OlderCatalogue(_) => Status::failed_precondition(
             "The voice catalogue is older than the one already downloaded",
@@ -618,6 +618,14 @@ pub(crate) mod tests {
             assert!(!message.contains("/secret"), "{message}");
             assert!(!message.contains("internal.example"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_refused_catalogue_names_both_possible_reasons() {
+        assert_eq!(
+            voice_status(VoiceError::CatalogueParse("bad".into())).message(),
+            "The voice catalogue is invalid or has no valid signature"
+        );
     }
 
     #[test]

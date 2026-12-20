@@ -92,7 +92,8 @@ fn host_name(host: &str) -> Vec<u8> {
     name
 }
 
-/// The host and path of `url`, without the parts that can be written in more than one way.
+/// The host and path of `url`, without the parts that can be written in more than one way. The
+/// port is left out, so the official list needs its signature on every port of that host.
 fn host_and_path(url: &str) -> (Vec<u8>, Vec<Vec<u8>>) {
     let url = url.split(['?', '#']).next().unwrap_or_default();
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -167,21 +168,34 @@ impl<'a> Source<'a> {
 
     /// Tries twice: a list published between the two downloads does not match its signature.
     fn fetch_signed(&self, transport: &impl Transport) -> VoiceResult<TrustedList> {
-        for _ in 0..2 {
-            let signed = self.download_signed(transport)?;
-            let version = self.version(&signed);
-            if version.is_some() {
-                return Ok(TrustedList {
-                    cached: [&signed.signature, &[SEPARATOR][..], &signed.list].concat(),
-                    list: signed.list,
-                    version,
-                });
-            }
+        self.trust(self.download_signed(transport)?)
+            .or_else(|_| self.trust(self.download_signed(transport)?))
+    }
+
+    fn trust(&self, signed: Signed) -> VoiceResult<TrustedList> {
+        let version = self.version(&signed);
+        if version.is_none() {
+            return Err(self.refusal(&signed));
         }
-        Err(VoiceError::CatalogueParse(format!(
-            "{} has no valid signature",
-            self.url
-        )))
+        Ok(TrustedList {
+            cached: [&signed.signature, &[SEPARATOR][..], &signed.list].concat(),
+            list: signed.list,
+            version,
+        })
+    }
+
+    fn refusal(&self, signed: &Signed) -> VoiceError {
+        let keys = self.keys;
+        let is_signed = signed.signature.len() <= MAX_SIGNATURE_BYTES
+            && keys
+                .trusted_comment(&signed.list, &signed.signature)
+                .is_some();
+        let reason = if is_signed {
+            "is signed without a version"
+        } else {
+            "has no valid signature"
+        };
+        VoiceError::CatalogueParse(format!("{} {reason}", self.url))
     }
 
     fn download_signed(&self, transport: &impl Transport) -> VoiceResult<Signed> {
@@ -202,19 +216,32 @@ impl<'a> Source<'a> {
             .flatten()
     }
 
-    /// Refuses a signed list that is older than the one in the cache file `cached`.
+    /// Refuses a signed list that is older than the one in the cache file. A list that needs no
+    /// signature has no version, so its cache file is not read.
     pub(crate) fn refuse_older(
         &self,
         fetched: &TrustedList,
-        cached: Option<&[u8]>,
+        read_cache: impl FnOnce() -> VoiceResult<Option<Vec<u8>>>,
     ) -> VoiceResult<()> {
-        let held = cached
-            .and_then(split_cached)
-            .and_then(|signed| self.version(&signed));
-        if self.kind == Kind::Signed && fetched.version < held {
+        if self.kind == Kind::Unsigned {
+            return Ok(());
+        }
+        let held = read_cache()?.and_then(|cached| self.cached_version(&cached));
+        if fetched.version < held {
             return Err(VoiceError::OlderCatalogue(self.url.to_owned()));
         }
         Ok(())
+    }
+
+    fn cached_version(&self, cached: &[u8]) -> Option<u64> {
+        let version = split_cached(cached).and_then(|signed| self.version(&signed));
+        if version.is_none() {
+            log::warn!(
+                "the cached copy of {} is not validly signed, so any version may replace it",
+                self.url
+            );
+        }
+        version
     }
 
     /// The list in a cache file. A signed list that no longer verifies counts as not cached.

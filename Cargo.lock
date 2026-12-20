@@ -1140,6 +1140,7 @@ dependencies = [
  "bzip2 0.6.1",
  "dengjen-stt",
  "fd-lock",
+ "log",
  "md-5",
  "minisign",
  "minisign-verify",

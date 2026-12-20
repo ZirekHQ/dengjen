@@ -162,6 +162,18 @@ fn rule101_malformed_sha256_digests_are_rejected() {
 }
 
 #[test]
+fn rule101_a_file_named_like_another_files_partial_download_collides() {
+    let partial = format!("b/m.onnx.{}.part", &SHA[..16]);
+    let entries = [("a/m.onnx", sha_entry(1)), (&partial, sha_entry(1))];
+    assert_eq!(
+        parse_err(&with_files(&entries)),
+        VoiceError::CatalogueParse(format!(
+            "{partial} collides with another file or a reserved name"
+        ))
+    );
+}
+
+#[test]
 fn rule101_duplicate_and_reserved_file_names_collide() {
     let cases = [
         (
