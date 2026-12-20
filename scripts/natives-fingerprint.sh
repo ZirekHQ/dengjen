@@ -75,10 +75,11 @@ sources() {
       done
 }
 
+# A trailing " (*)" marks a subtree cargo printed earlier, not a new input, so strip it before sorting.
 dependencies() {
   cargo tree --color never --locked "${tree_args[@]}" --target all -e normal,build,features \
-    --prefix none --no-dedupe \
-    | grep -v '(/' | LC_ALL=C sort -u
+    --prefix none \
+    | sed 's| ([*])$||' | grep -v '(/' | LC_ALL=C sort -u
 }
 
 fingerprint() {
