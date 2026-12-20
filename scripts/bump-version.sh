@@ -64,8 +64,9 @@ rm -f crates/dengjen/loader/Cargo.toml.bak
 
 
 cargo check --workspace --quiet
-# apps/linux is its own workspace on path dependencies, so its lock file names their versions too.
-cargo metadata --manifest-path apps/linux/Cargo.toml --format-version 1 >/dev/null
+# apps/linux and the fuzz crates are their own workspaces on path dependencies, so their lock files
+# name the workspace version too.
+bash scripts/sync-lockfiles.sh
 
 echo "Bumped ${old_version} -> ${new_version}:"
-git diff --stat -- Cargo.toml Cargo.lock crates/frontends/python/Cargo.toml crates/dengjen/loader/Cargo.toml apps/linux/Cargo.lock
+git diff --stat -- Cargo.toml Cargo.lock '*/Cargo.lock' crates/frontends/python/Cargo.toml crates/dengjen/loader/Cargo.toml

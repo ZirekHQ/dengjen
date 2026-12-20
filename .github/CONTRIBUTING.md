@@ -59,6 +59,9 @@ with a `seconds` input), carries the corpus between runs, and uploads a crash ar
 is found. To run a target yourself, use `cargo +nightly fuzz run <target>` from the crate that owns
 it.
 
+Each `fuzz/` directory has its own `Cargo.lock`, and so does `apps/linux`. After you change a dependency, run
+`bash scripts/sync-lockfiles.sh` and commit the lock files it updates. CI fails when one is stale.
+
 ## Benchmarks
 
 `crates/audio/ops` and `crates/dengjen/synth` each have `divan` benches.

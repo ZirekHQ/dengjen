@@ -163,6 +163,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cipher"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+dependencies = [
+ "block-buffer",
+ "crypto-common",
+ "inout",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -275,6 +286,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dengjen-phonemizer"
+version = "5.1.0"
+dependencies = [
+ "dengjen-tts-core",
+ "workspace-hack",
+]
+
+[[package]]
 name = "dengjen-tts-core"
 version = "5.1.0"
 dependencies = [
@@ -288,6 +307,7 @@ dependencies = [
 name = "dengjen-tts-piper"
 version = "5.1.0"
 dependencies = [
+ "dengjen-phonemizer",
  "dengjen-tts-core",
  "ndarray",
  "ort",
@@ -430,6 +450,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hmac"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "hmac-sha256"
 version = "1.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -468,6 +497,15 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "inout"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+dependencies = [
+ "hybrid-array",
 ]
 
 [[package]]
@@ -1323,6 +1361,7 @@ dependencies = [
  "bitflags",
  "block-buffer",
  "cc",
+ "cipher",
  "clap",
  "clap_builder",
  "crc32fast",
@@ -1333,6 +1372,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "getrandom 0.4.4",
+ "hmac",
  "http",
  "httparse",
  "indexmap",

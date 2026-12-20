@@ -1,7 +1,8 @@
 name: Refresh natives on Renovate PRs
 
 # Renovate runs as the hosted app and cannot run post-upgrade commands, so a dependency PR that
-# changes Cargo.lock leaves the workspace-hack crate and the Java natives fingerprints stale.
+# changes Cargo.lock leaves the workspace-hack crate, the other lock files and the Java natives
+# fingerprints stale.
 # Do not add this bot to Renovate's gitIgnoredAuthors: Renovate then overwrites its commit in a loop.
 on:
   pull_request:
@@ -43,12 +44,13 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-hakari
-      - name: Regenerate workspace-hack and the natives fingerprints
+      - name: Regenerate workspace-hack, the lock files and the natives fingerprints
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
           cargo hakari generate
+          bash scripts/sync-lockfiles.sh
           scripts/bump-natives-versions.sh "origin/$BASE_REF"
       - name: Capture the refresh as a patch
         id: patch
@@ -102,5 +104,5 @@ jobs:
           git apply --index "$PATCH_DIR/refresh.patch"
           git config user.name "dengjen-natives-bot"
           git config user.email "natives-bot@users.noreply.github.com"
-          git commit -m "chore(deps): refresh the workspace-hack crate and the natives fingerprints NOJIRA"
+          git commit -m "chore(deps): refresh workspace-hack, the lock files and the natives fingerprints NO_ISSUE"
           git push "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${BRANCH}"
