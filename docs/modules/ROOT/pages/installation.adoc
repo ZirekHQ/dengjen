@@ -47,11 +47,11 @@ exact variable to set.
 
 == Debian and Ubuntu package
 
-Release pages attach `dengjen_<version>_amd64.deb` and `dengjen_<version>_arm64.deb`:
+Release pages attach `dengjen_<version>-1_amd64.deb` and `dengjen_<version>-1_arm64.deb`:
 
 [source,sh]
 ----
-sudo apt install ./dengjen_<version>_amd64.deb
+sudo apt install ./dengjen_<version>-1_amd64.deb
 dengjen --help
 ----
 
