@@ -1,0 +1,22 @@
+name: Org policy
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+
+permissions: {}
+
+jobs:
+  org-policy:
+    permissions:
+      contents: read
+    uses: ZirekHQ/.github/.github/workflows/org-policy.yaml@25b49a0da1e43de3a1e4c452c337c7de09e85eae # ZirekHQ/.github#52 merge; bump by hand
+    with:
+      # App Store dependency tree: no espeak feature (ZirekHQ/.github docs/decisions/0004).
+      # The released XCFramework zips still include it.
+      cargo-tree-args: >-
+        -p libdengjen-apple
+        --features libdengjen-apple/stt,libdengjen-apple/voices,libdengjen-apple/coreml
+        --target all
