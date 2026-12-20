@@ -569,6 +569,7 @@ dependencies = [
  "bzip2",
  "dengjen-stt",
  "fd-lock",
+ "log",
  "md-5",
  "minisign-verify",
  "serde",
