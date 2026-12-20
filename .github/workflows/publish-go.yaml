@@ -487,6 +487,8 @@ jobs:
           EOF
 
           cp dengjen/LICENSE "$dst/LICENSE"
+          mkdir -p "$dst/.github"
+          echo '* @austek' > "$dst/.github/CODEOWNERS"
 
           cat > "$dst/NOTICE" <<EOF
           The binaries in this module were built from ZirekHQ/dengjen at
