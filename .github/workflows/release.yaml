@@ -241,6 +241,48 @@ jobs:
       DEPLOY_APP_CLIENT_ID: ${{ secrets.DEPLOY_APP_CLIENT_ID }}
       DEPLOY_APP_PRIVATE_KEY: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
 
+  # No job needs this one, so its failure marks the run failed without holding back the release.
+  # The deploy App needs a bypass on the pull request rule of the default branch of dengjen-tts-go.
+  go-main:
+    name: dengjen-tts-go main branch
+    needs: [tag-and-release, go]
+    if: "!cancelled() && inputs.dry_run != true && needs.go.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: dengjen
+          persist-credentials: false
+      - name: Create deploy App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DEPLOY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+          owner: ZirekHQ
+          repositories: dengjen-tts-go
+          permission-contents: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ZirekHQ/dengjen-tts-go
+          ref: main
+          path: dengjen-tts-go
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+      - name: move main to the released tree
+        working-directory: dengjen-tts-go
+        env:
+          VERSION: v${{ needs.tag-and-release.outputs.version }}
+          GIT_AUTHOR_NAME: dengjen-tts-go release bot
+          GIT_AUTHOR_EMAIL: actions@github.com
+          GIT_COMMITTER_NAME: dengjen-tts-go release bot
+          GIT_COMMITTER_EMAIL: actions@github.com
+        run: bash ../dengjen/scripts/update-go-main.sh "$VERSION"
+
   grpc:
     name: gRPC server GitHub Release
     needs: [tag-and-release, go-ahead]
