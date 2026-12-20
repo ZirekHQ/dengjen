@@ -1,236 +1,59 @@
+//! The public entry point: lists, installs and removes the voices of one model type.
+
 use crate::archive::unpack;
-use crate::catalogue::{Catalogue, Voice, VoiceFile, MAX_CATALOGUE_BYTES};
+use crate::catalogue::{Catalogue, Voice};
 use crate::digest::Digest;
-use crate::error::{io_at, VoiceError, VoiceResult};
+use crate::download::{discard_link, prune_staging, Downloader};
+use crate::error::{io_at, not_cancelled, VoiceError, VoiceResult};
+use crate::layout::PIPER_CATALOGUE_URL;
+pub use crate::progress::Progress;
+use crate::progress::Reporter;
+use crate::signature::TrustedKeys;
+use crate::source::Source;
 use crate::speech::{built_in, Packed, STT_FILES_BASE_URL, STT_MODEL_TYPE};
 use crate::store::{InstalledVoice, Inventory, Store};
-use crate::transport::{Response, Transport};
-use crate::validate::{file_name, validate_key};
-use std::cmp::Ordering;
-use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use crate::transport::Transport;
+use crate::validate::validate_key;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
-const CHUNK: usize = 64 * 1024;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// Has no effect: every installed file needs a SHA-256 digest.
+#[deprecated(note = "every installed file needs a SHA-256 digest; the variable has no effect")]
+pub const REQUIRE_SHA256_VAR: &str = "DENGJEN_REQUIRE_SHA256";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub voices_dir: PathBuf,
     pub model_type: String,
+    /// The address of the voice list. [`PIPER_CATALOGUE_URL`] needs a valid signature; a list
+    /// from any other address is used as it is.
     pub catalogue_url: String,
     pub files_base_url: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Progress {
-    pub done: u64,
-    pub total: u64,
-}
+impl Config {
+    fn is_speech(&self) -> bool {
+        self.model_type == STT_MODEL_TYPE
+    }
 
-struct Reporter<'a> {
-    done: u64,
-    total: u64,
-    last: Option<Instant>,
-    sink: &'a mut dyn FnMut(Progress),
-}
-
-impl<'a> Reporter<'a> {
-    fn new(total: u64, sink: &'a mut dyn FnMut(Progress)) -> Self {
-        Self {
-            done: 0,
-            total,
-            last: None,
-            sink,
+    fn with_speech_defaults(mut self) -> Self {
+        if self.is_speech() && self.files_base_url.is_empty() {
+            self.files_base_url = STT_FILES_BASE_URL.to_owned();
         }
-    }
-
-    fn add(&mut self, bytes: u64) {
-        self.done += bytes;
-        self.emit(false);
-    }
-
-    fn finish(&mut self) {
-        self.emit(true);
-    }
-
-    fn emit(&mut self, force: bool) {
-        if force || self.last.is_none_or(|at| at.elapsed() >= PROGRESS_INTERVAL) {
-            self.last = Some(Instant::now());
-            (self.sink)(Progress {
-                done: self.done,
-                total: self.total,
-            });
-        }
+        self
     }
 }
 
-fn discard(path: &Path) -> VoiceResult<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(VoiceError::io(path, &error)),
-        _ => Ok(()),
-    }
-}
-
-fn usable_len(part: &Path, expected: u64) -> VoiceResult<u64> {
-    match fs::metadata(part) {
-        Ok(meta) if meta.len() <= expected => Ok(meta.len()),
-        Ok(_) => discard(part).map(|()| 0),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(VoiceError::io(part, &error)),
-    }
-}
-
-fn part_name(name: &str, digest: &Digest) -> String {
-    let prefix: String = digest.hex().chars().take(16).collect();
-    format!("{name}.{prefix}.part")
-}
-
-fn keep_names(name: &str, digest: &Digest) -> [String; 2] {
-    [part_name(name, digest), name.to_owned()]
-}
-
-fn prune_staging(dir: &Path, keep: &HashSet<String>) -> VoiceResult<()> {
-    fs::read_dir(dir)
-        .map_err(io_at(dir))?
-        .flatten()
-        .filter(|entry| !keep.contains(entry.file_name().to_string_lossy().as_ref()))
-        .try_for_each(|entry| discard(&entry.path()))
-}
-
-fn read_capped(body: impl Read) -> VoiceResult<Vec<u8>> {
-    let mut bytes = Vec::new();
-    body.take(MAX_CATALOGUE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| VoiceError::Network(error.to_string()))?;
-    Ok(bytes)
-}
-
-fn expect_ok(status: u16, url: &str) -> VoiceResult<()> {
-    (status == 200)
-        .then_some(())
-        .ok_or_else(|| VoiceError::Network(format!("HTTP {status} for {url}")))
-}
-
-fn read_step(
-    body: &mut impl Read,
-    out: &mut File,
-    buffer: &mut [u8],
-    part: &Path,
-    cancelled: &dyn Fn() -> bool,
-) -> VoiceResult<usize> {
-    if cancelled() {
-        return Err(VoiceError::Cancelled);
-    }
-    let read = body
-        .read(buffer)
-        .map_err(|error| VoiceError::Network(error.to_string()))?;
-    out.write_all(buffer.get(..read).unwrap_or_default())
-        .map_err(io_at(part))?;
-    Ok(read)
-}
-
-fn copy_body(
-    mut body: impl Read,
-    mut out: File,
-    part: &Path,
-    wanted: u64,
-    reporter: &mut Reporter<'_>,
-    cancelled: &dyn Fn() -> bool,
-) -> VoiceResult<()> {
-    let (mut buffer, mut left) = (vec![0u8; CHUNK], wanted);
-    loop {
-        let read = read_step(&mut body, &mut out, &mut buffer, part, cancelled)?;
-        if read == 0 {
-            return Ok(());
-        }
-        reporter.add((read as u64).min(left));
-        left = left.saturating_sub(read as u64);
-    }
-}
-
-fn open_part(part: &Path, append: bool) -> VoiceResult<File> {
-    let mut options = OpenOptions::new();
-    match append {
-        true => options.append(true).create(true),
-        false => options.write(true).create(true).truncate(true),
-    };
-    options.open(part).map_err(io_at(part))
-}
-
-fn finished(path: &Path, file: &VoiceFile) -> VoiceResult<bool> {
-    match fs::metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(VoiceError::io(path, &error)),
-        Ok(meta)
-            if meta.len() == file.size && file.digest.matches(path).map_err(io_at(path))? =>
-        {
-            Ok(true)
-        }
-        Ok(_) => discard(path).map(|()| false),
-    }
-}
-
-struct Target<'a> {
-    url: &'a str,
-    part: &'a Path,
-    file: &'a VoiceFile,
-}
-
-fn save(
-    body: Box<dyn Read>,
-    target: &Target<'_>,
-    resume_from: Option<u64>,
-    reporter: &mut Reporter<'_>,
-    cancelled: &dyn Fn() -> bool,
-) -> VoiceResult<()> {
-    let start = resume_from.unwrap_or(0);
-    let wanted = target.file.size.saturating_sub(start);
-    let out = open_part(target.part, resume_from.is_some())?;
-    reporter.add(start);
-    let body = body.take(wanted.saturating_add(1));
-    copy_body(body, out, target.part, wanted, reporter, cancelled)
-}
-
-fn check_digest(part: &Path, file: &VoiceFile) -> VoiceResult<()> {
-    match file.digest.matches(part) {
-        Ok(true) => Ok(()),
-        Ok(false) => discard(part).and(Err(VoiceError::DigestMismatch(part.to_path_buf()))),
-        Err(error) => Err(VoiceError::io(part, &error)),
-    }
-}
-
-fn verify(part: &Path, file: &VoiceFile) -> VoiceResult<()> {
-    let len = fs::metadata(part).map_err(io_at(part))?.len();
-    match len.cmp(&file.size) {
-        Ordering::Less => Err(VoiceError::Network(format!(
-            "download ended after {len} of {} bytes",
-            file.size
-        ))),
-        Ordering::Greater => discard(part).and(Err(VoiceError::SizeMismatch(part.to_path_buf()))),
-        Ordering::Equal => check_digest(part, file),
-    }
-}
-
-/// Set to `1` to refuse installing a voice that has a file without a SHA-256 digest.
-pub const REQUIRE_SHA256_VAR: &str = "DENGJEN_REQUIRE_SHA256";
-
-fn strict_digests_from(lookup: impl Fn(&str) -> Option<String>) -> bool {
-    lookup(REQUIRE_SHA256_VAR).is_some_and(|value| value.trim() == "1")
-}
-
+/// Refuses a voice with a file that only an MD5 digest protects (RULE-239).
 fn require_sha256(voice: &Voice) -> VoiceResult<()> {
-    match voice
+    let weak = voice
         .files
         .iter()
-        .find(|file| matches!(file.digest, Digest::Md5(_)))
-    {
+        .find(|file| matches!(file.digest, Digest::Md5(_)));
+    match weak {
         Some(file) => Err(VoiceError::CatalogueParse(format!(
-            "{} has no SHA-256 digest and {REQUIRE_SHA256_VAR} is set",
+            "{} has no SHA-256 digest; the list at {PIPER_CATALOGUE_URL} has one for every file",
             file.path
         ))),
         None => Ok(()),
@@ -241,40 +64,33 @@ pub struct VoiceManager<T: Transport> {
     config: Config,
     store: Store,
     transport: T,
+    keys: TrustedKeys,
     catalogue: Mutex<Option<Catalogue>>,
-    require_sha256: bool,
-}
-
-fn with_speech_defaults(mut config: Config) -> Config {
-    if config.model_type == STT_MODEL_TYPE && config.files_base_url.is_empty() {
-        config.files_base_url = STT_FILES_BASE_URL.to_owned();
-    }
-    config
 }
 
 impl<T: Transport> VoiceManager<T> {
-    /// Reads [`REQUIRE_SHA256_VAR`] once; [`Self::requiring_sha256`] overrides it.
-    ///
     /// The [`STT_MODEL_TYPE`] manager starts with the built-in speech model catalogue, never
     /// reads `catalogue_url`, and takes an empty `files_base_url` as [`STT_FILES_BASE_URL`].
     pub fn new(config: Config, transport: T) -> VoiceResult<Self> {
+        Self::trusting(TrustedKeys::shipped(), config, transport)
+    }
+
+    fn trusting(keys: TrustedKeys, config: Config, transport: T) -> VoiceResult<Self> {
         let store = Store::new(config.voices_dir.clone(), &config.model_type)?;
-        let config = with_speech_defaults(config);
-        let catalogue = (config.model_type == STT_MODEL_TYPE)
-            .then(built_in)
-            .transpose()?;
+        let catalogue = config.is_speech().then(built_in).transpose()?;
         Ok(Self {
-            config,
+            config: config.with_speech_defaults(),
             store,
             transport,
+            keys,
             catalogue: Mutex::new(catalogue),
-            require_sha256: strict_digests_from(|name| std::env::var(name).ok()),
         })
     }
 
+    /// Returns the manager unchanged: every file always needs a SHA-256 digest.
     #[must_use]
-    pub fn requiring_sha256(mut self, required: bool) -> Self {
-        self.require_sha256 = required;
+    #[deprecated(note = "every installed file needs a SHA-256 digest; the call has no effect")]
+    pub fn requiring_sha256(self, _required: bool) -> Self {
         self
     }
 
@@ -288,43 +104,52 @@ impl<T: Transport> VoiceManager<T> {
         *self.slot() = Some(catalogue);
     }
 
-    fn adopt(&self, bytes: &[u8]) -> VoiceResult<usize> {
-        let catalogue = Catalogue::from_slice(bytes)?;
-        let count = catalogue.len();
-        self.set_catalogue(catalogue);
-        Ok(count)
-    }
-
     fn built_in_count(&self) -> Option<VoiceResult<usize>> {
-        (self.config.model_type == STT_MODEL_TYPE).then(|| {
-            let slot = self.slot();
-            slot.as_ref()
+        self.config.is_speech().then(|| {
+            self.slot()
+                .as_ref()
                 .map(Catalogue::len)
                 .ok_or(VoiceError::NoCatalogue)
         })
     }
 
+    fn source(&self) -> VoiceResult<Source<'_>> {
+        Source::new(&self.config.catalogue_url, &self.keys)
+    }
+
+    /// Downloads the voice list, caches it and returns its number of voices. A failure keeps the
+    /// list in use and the cached one. An official list older than the cached one is a failure.
     pub fn fetch_catalogue(&self) -> VoiceResult<usize> {
         if let Some(count) = self.built_in_count() {
             return count;
         }
-        let url = &self.config.catalogue_url;
-        let response = self.transport.get(url, None)?;
-        expect_ok(response.status, url)?;
-        let bytes = read_capped(response.body)?;
-        let catalogue = Catalogue::from_slice(&bytes)?;
-        self.store.write_cache(url, &bytes)?;
-        let count = catalogue.len();
-        self.set_catalogue(catalogue);
-        Ok(count)
+        let source = self.source()?;
+        let fetched = source.fetch(&self.transport)?;
+        let catalogue = Catalogue::from_slice(&fetched.list)?;
+        self.store.with_cache_lock(|| {
+            source.refuse_older(&fetched, || self.store.read_cache(source.url))?;
+            self.store.write_cache(source.url, &fetched.cached)?;
+            Ok(self.adopt(catalogue))
+        })
     }
 
+    /// Uses the list of the last [`Self::fetch_catalogue`] without a request.
     pub fn load_cached_catalogue(&self) -> VoiceResult<usize> {
         if let Some(count) = self.built_in_count() {
             return count;
         }
-        let cached = self.store.read_cache(&self.config.catalogue_url)?;
-        self.adopt(&cached.ok_or(VoiceError::NoCatalogue)?)
+        let source = self.source()?;
+        // Held while reading, so a newer list that a fetch adopts meanwhile is never replaced.
+        let mut slot = self.slot();
+        let cached = self.store.read_cache(source.url)?;
+        let list = source.open_cached(cached.ok_or(VoiceError::NoCatalogue)?)?;
+        Ok(slot.insert(Catalogue::from_slice(&list)?).len())
+    }
+
+    fn adopt(&self, catalogue: Catalogue) -> usize {
+        let count = catalogue.len();
+        self.set_catalogue(catalogue);
+        count
     }
 
     pub fn list(&self, language: Option<&str>) -> VoiceResult<Vec<Voice>> {
@@ -343,13 +168,13 @@ impl<T: Transport> VoiceManager<T> {
     }
 
     pub fn installed(&self) -> VoiceResult<Vec<InstalledVoice>> {
-        self.store.installed()
+        self.inventory().map(|inventory| inventory.installed)
     }
 
     /// Voices whose `voice.json` is present but whose files are not all there. Installing the
     /// voice again repairs it.
     pub fn damaged(&self) -> VoiceResult<Vec<String>> {
-        self.store.damaged()
+        self.inventory().map(|inventory| inventory.damaged)
     }
 
     pub fn remove(&self, key: &str) -> VoiceResult<()> {
@@ -365,383 +190,162 @@ impl<T: Transport> VoiceManager<T> {
             .ok_or_else(|| VoiceError::UnknownVoice(key.to_owned()))
     }
 
+    /// Downloads, checks and installs the voice `key` of the list in use. A failed or cancelled
+    /// install keeps the voice that was there, and the next call resumes the download.
     pub fn install(
         &self,
         key: &str,
         on_progress: &mut dyn FnMut(Progress),
         cancelled: &dyn Fn() -> bool,
     ) -> VoiceResult<()> {
-        let key = validate_key(key)?;
-        let (voice, packed) = self.voice(key)?;
-        if self.require_sha256 {
-            require_sha256(&voice)?;
-        }
+        let (voice, packed) = self.voice(validate_key(key)?)?;
+        require_sha256(&voice)?;
         self.store.with_lock(key, || {
-            self.stage_and_commit(&voice, packed.as_ref(), on_progress, cancelled)
+            let staging = self.stage(&voice, on_progress, cancelled)?;
+            let installed = match &packed {
+                Some(packed) => unpack(&staging, &voice, packed, cancelled)?,
+                None => voice,
+            };
+            self.store.write_sidecar(&staging, &installed)?;
+            // An unpacked archive is gone, so a cancel from here on would cost a new download.
+            if packed.is_none() {
+                not_cancelled(cancelled)?;
+            }
+            self.store.commit(key)
         })
     }
 
-    fn prepare_staging(&self, voice: &Voice) -> VoiceResult<PathBuf> {
-        let staging = self.store.staging_dir(&voice.key);
-        fs::create_dir_all(&staging).map_err(io_at(&staging))?;
-        let keep = voice
-            .files
-            .iter()
-            .map(|file| file_name(&file.path).map(|name| keep_names(name, &file.digest)))
-            .collect::<VoiceResult<Vec<_>>>()?;
-        prune_staging(&staging, &keep.into_iter().flatten().collect()).map(|()| staging)
-    }
-
-    fn stage_and_commit(
+    fn stage(
         &self,
         voice: &Voice,
-        packed: Option<&Packed>,
         on_progress: &mut dyn FnMut(Progress),
         cancelled: &dyn Fn() -> bool,
-    ) -> VoiceResult<()> {
-        let staging = self.prepare_staging(voice)?;
-        let mut reporter = Reporter::new(voice.total_bytes(), on_progress);
+    ) -> VoiceResult<PathBuf> {
+        let staging = self.store.staging_dir(&voice.key);
+        discard_link(&staging)?;
+        fs::create_dir_all(&staging).map_err(io_at(&staging))?;
+        prune_staging(&staging, &voice.files)?;
+        let mut downloader = Downloader {
+            transport: &self.transport,
+            files_base_url: &self.config.files_base_url,
+            reporter: Reporter::new(voice.total_bytes(), on_progress),
+            cancelled,
+        };
         voice
             .files
             .iter()
-            .try_for_each(|file| self.fetch_verified(&staging, file, &mut reporter, cancelled))?;
-        reporter.finish();
-        let installed = match packed {
-            Some(packed) => unpack(&staging, voice, packed, cancelled)?,
-            None => voice.clone(),
-        };
-        self.store.write_sidecar(&staging, &installed)?;
-        self.store.commit(&voice.key)
+            .try_for_each(|file| downloader.fetch(&staging, file))?;
+        downloader.reporter.report();
+        Ok(staging)
     }
-
-    fn fetch_verified(
-        &self,
-        dir: &Path,
-        file: &VoiceFile,
-        reporter: &mut Reporter<'_>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> VoiceResult<()> {
-        let name = file_name(&file.path)?;
-        let (part, done) = (dir.join(part_name(name, &file.digest)), dir.join(name));
-        if finished(&done, file)? {
-            reporter.add(file.size);
-            return Ok(());
-        }
-        self.fetch_part(&part, file, reporter, cancelled)?;
-        fs::rename(&part, &done).map_err(io_at(&part))
-    }
-
-    fn fetch_part(
-        &self,
-        part: &Path,
-        file: &VoiceFile,
-        reporter: &mut Reporter<'_>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> VoiceResult<()> {
-        let url = self.url_of(file);
-        let target = Target {
-            url: &url,
-            part,
-            file,
-        };
-        self.download(&target, reporter, cancelled)?;
-        verify(part, file)
-    }
-
-    fn url_of(&self, file: &VoiceFile) -> String {
-        let base = self.config.files_base_url.trim_end_matches('/');
-        format!("{base}/{}", encode_path(&file.path))
-    }
-
-    fn download(
-        &self,
-        target: &Target<'_>,
-        reporter: &mut Reporter<'_>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> VoiceResult<()> {
-        let have = usable_len(target.part, target.file.size)?;
-        if have == target.file.size {
-            reporter.add(have);
-            return Ok(());
-        }
-        let response = self.transport.get(target.url, (have > 0).then_some(have))?;
-        self.receive(response, have, target, reporter, cancelled)
-    }
-
-    fn receive(
-        &self,
-        response: Response,
-        have: u64,
-        target: &Target<'_>,
-        reporter: &mut Reporter<'_>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> VoiceResult<()> {
-        match response.status {
-            206 => save(response.body, target, Some(have), reporter, cancelled),
-            200 => save(response.body, target, None, reporter, cancelled),
-            416 if have > 0 => {
-                discard(target.part).and_then(|()| self.download(target, reporter, cancelled))
-            }
-            status => Err(VoiceError::Network(format!(
-                "HTTP {status} for {}",
-                target.url
-            ))),
-        }
-    }
-}
-
-fn encode_path(path: &str) -> String {
-    path.bytes()
-        .fold(String::with_capacity(path.len()), |mut out, byte| {
-            if byte.is_ascii() {
-                out.push(char::from(byte));
-            } else {
-                let _ = write!(out, "%{byte:02X}");
-            }
-            out
-        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::digest::sha256_hex;
-    use crate::error::VoiceError;
-    use crate::store::InstalledVoice;
+    use crate::signature::tests::{key_pair, sign, sign_with_comment, trusting};
+    use crate::source::MAX_SIGNATURE_BYTES;
     use crate::transport::Response;
+    use minisign::KeyPair;
     use std::collections::HashMap;
-    use std::io::Cursor;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::path::Path;
 
-    const CATALOGUE_URL: &str = "https://cat.test/voices.json";
-    const FILES: &str = "https://files.test";
-    const KEY: &str = "ku_TR-x-medium";
-    const ONNX_URL: &str = "https://files.test/ku/x/ku_TR-x-medium.onnx";
-    const JSON_URL: &str = "https://files.test/ku/x/ku_TR-x-medium.onnx.json";
-    const CARD_URL: &str = "https://files.test/ku/x/MODEL_CARD";
+    const SIGNATURE_URL: &str = "https://github.com/ZirekHQ/dengjen-voices-catalogue/releases/latest/download/voices.json.minisig";
+    const OLD_URL: &str = "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json";
 
-    #[derive(Clone, Copy)]
-    enum Mode {
-        Honour,
-        Ignore,
-        Reject,
+    /// Answers each address with its replies in turn, then with the last one again.
+    #[derive(Default)]
+    struct Replies {
+        bodies: HashMap<String, Vec<Vec<u8>>>,
+        log: Mutex<Vec<String>>,
     }
 
-    type Log = Arc<Mutex<Vec<(String, Option<u64>)>>>;
-
-    struct Fake {
-        files: HashMap<String, Vec<u8>>,
-        mode: Mode,
-        cut: Arc<Mutex<Option<usize>>>,
-        log: Log,
-        broken: Arc<Mutex<Option<String>>>,
-        endless: Option<(String, Arc<AtomicUsize>)>,
-    }
-
-    struct Endless(Arc<AtomicUsize>);
-
-    impl Read for Endless {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            buf.fill(1);
-            self.0.fetch_add(buf.len(), Ordering::SeqCst);
-            Ok(buf.len())
-        }
-    }
-
-    fn reply(status: u16, body: Vec<u8>) -> Response {
-        Response {
-            status,
-            content_range_total: None,
-            body: Box::new(Cursor::new(body)),
-        }
-    }
-
-    impl Transport for Fake {
-        fn get(&self, url: &str, range_from: Option<u64>) -> VoiceResult<Response> {
-            self.log.lock().unwrap().push((url.to_owned(), range_from));
-            if self.broken.lock().unwrap().as_deref() == Some(url) {
-                return Ok(reply(500, Vec::new()));
-            }
-            if let Some((target, counter)) = &self.endless {
-                if target == url {
-                    let body = Box::new(Endless(counter.clone()));
-                    return Ok(Response {
-                        status: 200,
-                        content_range_total: None,
-                        body,
-                    });
-                }
-            }
-            let Some(data) = self.files.get(url) else {
-                return Ok(reply(404, Vec::new()));
-            };
-            let cut = *self.cut.lock().unwrap();
-            let served = |bytes: &[u8]| match cut {
-                Some(limit) if bytes.len() > limit => bytes[..limit].to_vec(),
-                _ => bytes.to_vec(),
-            };
-            Ok(match (range_from, self.mode) {
-                (Some(from), Mode::Honour) => reply(206, served(&data[from as usize..])),
-                (Some(_), Mode::Reject) => reply(416, Vec::new()),
-                _ => reply(200, served(data)),
+    impl Transport for &Replies {
+        fn get(&self, url: &str, _range_from: Option<u64>) -> VoiceResult<Response> {
+            let mut log = self.log.lock().unwrap();
+            let seen = log.iter().filter(|asked| *asked == url).count();
+            log.push(url.to_owned());
+            let body = self
+                .bodies
+                .get(url)
+                .and_then(|bodies| bodies.get(seen).or(bodies.last()));
+            Ok(Response {
+                status: if body.is_some() { 200 } else { 404 },
+                content_range_total: None,
+                body: Box::new(std::io::Cursor::new(body.cloned().unwrap_or_default())),
             })
         }
     }
 
-    struct Fixture {
-        onnx: Vec<u8>,
-        json: Vec<u8>,
-    }
-
-    fn fixture() -> Fixture {
-        Fixture {
-            onnx: (0..200 * 1024).map(|i| (i % 251) as u8).collect(),
-            json: b"{\"audio\":{}}".to_vec(),
+    fn replies(lists: &[&[u8]], signatures: &[Vec<u8>]) -> Replies {
+        let lists = lists.iter().map(|list| list.to_vec()).collect();
+        Replies {
+            bodies: HashMap::from([
+                (PIPER_CATALOGUE_URL.to_owned(), lists),
+                (SIGNATURE_URL.to_owned(), signatures.to_vec()),
+            ]),
+            log: Mutex::default(),
         }
     }
 
-    fn catalogue_json(f: &Fixture) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({
-            KEY: {
-                "key": KEY, "name": "x", "quality": "medium", "num_speakers": 1,
-                "language": {"code": "ku_TR", "family": "ku"},
-                "files": {
-                    "ku/x/ku_TR-x-medium.onnx":
-                        {"size_bytes": f.onnx.len(), "sha256_digest": sha256_hex(&f.onnx)},
-                    "ku/x/ku_TR-x-medium.onnx.json":
-                        {"size_bytes": f.json.len(), "sha256_digest": sha256_hex(&f.json)},
-                    "ku/x/MODEL_CARD":
-                        {"size_bytes": 3, "md5_digest": "900150983cd24fb0d6963f7d28e17f72"}
-                }
-            }
-        }))
-        .unwrap()
+    fn list(key: &str) -> Vec<u8> {
+        let digest = "0".repeat(64);
+        format!(
+            r#"{{"{key}":{{"key":"{key}","name":"x","quality":"medium","language":{{"code":"ku_TR"}},
+            "files":{{"a.onnx":{{"size_bytes":1,"sha256_digest":"{digest}"}}}}}}}}"#
+        )
+        .into_bytes()
     }
 
-    fn fake(f: &Fixture, mode: Mode) -> Fake {
-        let files = HashMap::from([
-            (CATALOGUE_URL.to_owned(), catalogue_json(f)),
-            (ONNX_URL.to_owned(), f.onnx.clone()),
-            (JSON_URL.to_owned(), f.json.clone()),
-            (CARD_URL.to_owned(), b"abc".to_vec()),
-        ]);
-        Fake {
-            files,
-            mode,
-            cut: Arc::default(),
-            log: Arc::default(),
-            broken: Arc::default(),
-            endless: None,
-        }
+    fn official<'a>(dir: &Path, pair: &KeyPair, web: &'a Replies) -> VoiceManager<&'a Replies> {
+        at(PIPER_CATALOGUE_URL, dir, pair, web)
     }
 
-    fn manager(dir: &tempfile::TempDir, fake: Fake) -> VoiceManager<Fake> {
+    fn at<'a>(
+        url: &str,
+        dir: &Path,
+        pair: &KeyPair,
+        web: &'a Replies,
+    ) -> VoiceManager<&'a Replies> {
         let config = Config {
-            voices_dir: dir.path().to_path_buf(),
+            voices_dir: dir.to_path_buf(),
             model_type: "piper".into(),
-            catalogue_url: CATALOGUE_URL.into(),
-            files_base_url: FILES.into(),
+            catalogue_url: url.into(),
+            files_base_url: String::new(),
         };
-        VoiceManager::new(config, fake).unwrap()
+        VoiceManager::trusting(trusting(&[pair]), config, web).unwrap()
     }
 
-    fn ready(dir: &tempfile::TempDir, fake: Fake) -> VoiceManager<Fake> {
-        let manager = manager(dir, fake);
-        assert_eq!(manager.fetch_catalogue(), Ok(1));
-        manager
-    }
-
-    fn cancel_after_two_chunks(path: std::path::PathBuf) -> impl Fn() -> bool {
-        move || std::fs::metadata(&path).is_ok_and(|meta| meta.len() >= 2 * CHUNK as u64)
-    }
-
-    fn install(manager: &VoiceManager<Fake>) -> VoiceResult<()> {
-        manager.install(KEY, &mut |_| {}, &|| false)
-    }
-
-    fn part(dir: &tempfile::TempDir, name: &str, data: &[u8]) -> std::path::PathBuf {
-        let prefix = &sha256_hex(data)[..16];
-        dir.path()
-            .join(".staging/piper")
-            .join(KEY)
-            .join(format!("{name}.{prefix}.part"))
+    fn assert_unsigned(result: VoiceResult<usize>) {
+        let expected = format!("{PIPER_CATALOGUE_URL} has no valid signature");
+        assert_eq!(result, Err(VoiceError::CatalogueParse(expected)));
     }
 
     #[test]
-    fn strict_mode_refuses_a_voice_with_a_file_that_has_only_an_md5_digest() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour)).requiring_sha256(true);
-
-        let error = install(&manager).unwrap_err();
-
-        assert!(
-            matches!(&error, VoiceError::CatalogueParse(reason)
-                if reason.contains("MODEL_CARD") && reason.contains("SHA-256")),
-            "{error}"
+    fn sec003_a_signed_official_list_is_used_and_cached() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        let web = replies(&[&list], &[sign(&pair, &list)]);
+        assert_eq!(official(dir.path(), &pair, &web).fetch_catalogue(), Ok(1));
+        assert_eq!(
+            *web.log.lock().unwrap(),
+            [PIPER_CATALOGUE_URL, SIGNATURE_URL]
         );
-        assert!(manager.installed().unwrap().is_empty());
-        assert!(!dir.path().join(".staging").exists());
+
+        let offline = Replies::default();
+        let later = official(dir.path(), &pair, &offline);
+        assert_eq!(later.load_cached_catalogue(), Ok(1));
+        assert_eq!(later.list(None).unwrap()[0].key, "ku");
+        assert!(offline.log.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn without_strict_mode_an_md5_only_file_still_installs() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour)).requiring_sha256(false);
-
-        assert_eq!(install(&manager), Ok(()));
-        assert_eq!(manager.installed().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn strict_mode_is_on_only_when_the_variable_is_one() {
-        let on = |value: Option<&str>| {
-            strict_digests_from(|name| {
-                assert_eq!(name, REQUIRE_SHA256_VAR);
-                value.map(str::to_owned)
-            })
-        };
-
-        assert!(on(Some("1")));
-        assert!(on(Some(" 1 ")));
-        for off in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
-            assert!(!on(off), "{off:?}");
-        }
-    }
-
-    #[test]
-    fn fetch_caches_the_catalogue_for_offline_use() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        ready(&dir, fake(&f, Mode::Honour));
-        let mut offline = fake(&f, Mode::Honour);
-        offline.files.clear();
-        let second = manager(&dir, offline);
-        assert_eq!(second.list(None), Err(VoiceError::NoCatalogue));
-        assert_eq!(second.load_cached_catalogue(), Ok(1));
-        assert_eq!(second.list(Some("ku")).unwrap().len(), 1);
-        assert!(second.list(Some("de")).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_cache_write_failure_keeps_the_previous_catalogue_active() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = manager(&dir, fake(&f, Mode::Honour));
-        manager.set_catalogue(Catalogue::default());
-        std::fs::write(dir.path().join(".catalogue"), b"").unwrap();
-        assert!(matches!(manager.fetch_catalogue(), Err(VoiceError::Io(..))));
-        assert_eq!(manager.list(None), Ok(Vec::new()));
-    }
-
-    #[test]
-    fn fetch_fails_on_a_bad_status_and_keeps_the_error_visible() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let mut missing = fake(&f, Mode::Honour);
-        missing.files.remove(CATALOGUE_URL);
-        let manager = manager(&dir, missing);
-        assert!(matches!(
-            manager.fetch_catalogue(),
-            Err(VoiceError::Network(_))
-        ));
+    fn sec003_a_list_signed_by_another_key_is_refused_after_one_more_try() {
+        let (dir, list) = (tempfile::tempdir().unwrap(), list("ku"));
+        let web = replies(&[&list], &[sign(&key_pair(), &list)]);
+        let manager = official(dir.path(), &key_pair(), &web);
+        assert_unsigned(manager.fetch_catalogue());
+        assert_eq!(web.log.lock().unwrap().len(), 4);
+        assert_eq!(manager.list(None), Err(VoiceError::NoCatalogue));
         assert_eq!(
             manager.load_cached_catalogue(),
             Err(VoiceError::NoCatalogue)
@@ -749,317 +353,288 @@ mod tests {
     }
 
     #[test]
-    fn encode_path_escapes_only_non_ascii_bytes() {
-        assert_eq!(encode_path("pt/tugão/a.onnx"), "pt/tug%C3%A3o/a.onnx");
-        assert_eq!(encode_path("ku/x/a_b-c+d.onnx"), "ku/x/a_b-c+d.onnx");
-        assert_eq!(encode_path("a/b/c"), "a/b/c");
+    fn sec003_a_list_published_during_the_download_is_read_on_the_second_try() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let (old, new) = (list("old"), list("new"));
+        let web = replies(&[&old, &new], &[sign(&pair, &new)]);
+        let manager = official(dir.path(), &pair, &web);
+        assert_eq!(manager.fetch_catalogue(), Ok(1));
+        assert_eq!(manager.list(None).unwrap()[0].key, "new");
     }
 
     #[test]
-    fn a_non_ascii_catalogue_path_is_requested_percent_encoded() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let path = "pt/pt_PT/tugão/medium/pt_PT-tugao-medium.onnx";
-        let catalogue = serde_json::to_vec(&serde_json::json!({"pt_PT-tugao-medium": {
-            "key": "pt_PT-tugao-medium", "name": "tugao", "quality": "medium",
-            "num_speakers": 1, "language": {"code": "pt_PT", "family": "pt"},
-            "files": {path: {"size_bytes": f.json.len(), "sha256_digest": sha256_hex(&f.json)}}
-        }}))
-        .unwrap();
-        let encoded = format!("{FILES}/pt/pt_PT/tug%C3%A3o/medium/pt_PT-tugao-medium.onnx");
-        let mut transport = fake(&f, Mode::Honour);
-        transport.files = HashMap::from([
-            (CATALOGUE_URL.to_owned(), catalogue),
-            (encoded.clone(), f.json.clone()),
-        ]);
-        let log = transport.log.clone();
-        let manager = ready(&dir, transport);
-        manager
-            .install("pt_PT-tugao-medium", &mut |_| {}, &|| false)
-            .unwrap();
-        assert_eq!(
-            log.lock().unwrap().last().map(|r| r.0.clone()),
-            Some(encoded)
-        );
-        let installed = dir
-            .path()
-            .join("piper/pt_PT-tugao-medium/pt_PT-tugao-medium.onnx");
-        assert_eq!(std::fs::read(installed).unwrap(), f.json);
+    fn sec003_a_refused_list_keeps_the_one_in_use_and_the_cached_one() {
+        let (dir, pair, good) = (tempfile::tempdir().unwrap(), key_pair(), list("good"));
+        let web = replies(&[&good, &list("bad")], &[sign(&pair, &good)]);
+        let manager = official(dir.path(), &pair, &web);
+        assert_eq!(manager.fetch_catalogue(), Ok(1));
+        assert_unsigned(manager.fetch_catalogue());
+        assert_eq!(manager.list(None).unwrap()[0].key, "good");
+        assert_eq!(manager.load_cached_catalogue(), Ok(1));
+        assert_eq!(manager.list(None).unwrap()[0].key, "good");
+    }
+
+    fn numbered(pair: &KeyPair, key: &str, version: u64) -> Replies {
+        let list = list(key);
+        let signature = sign_with_comment(pair, &list, &format!("version:{version}"));
+        replies(&[&list], &[signature])
+    }
+
+    fn assert_older(result: VoiceResult<usize>) {
+        let expected = VoiceError::OlderCatalogue(PIPER_CATALOGUE_URL.into());
+        assert_eq!(result, Err(expected));
     }
 
     #[test]
-    fn install_writes_every_file_the_sidecar_and_reports_progress() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour));
-        let mut last = None;
-        manager
-            .install(KEY, &mut |p| last = Some(p), &|| false)
-            .unwrap();
-        let total = (f.onnx.len() + f.json.len() + 3) as u64;
-        assert_eq!(last, Some(Progress { done: total, total }));
-        let installed = dir.path().join("piper").join(KEY);
-        assert_eq!(
-            std::fs::read(installed.join("ku_TR-x-medium.onnx")).unwrap(),
-            f.onnx
-        );
-        assert_eq!(std::fs::read(installed.join("MODEL_CARD")).unwrap(), b"abc");
-        assert!(!dir.path().join(".staging/piper").join(KEY).exists());
-        assert_eq!(
-            manager.installed().unwrap(),
-            [InstalledVoice {
-                key: KEY.into(),
-                model_type: "piper".into(),
-                name: "x".into(),
-                language: "ku_TR".into(),
-                description: String::new(),
-            }]
-        );
+    fn sec003_an_older_signed_list_is_refused_and_the_newer_one_stays() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let (new, old) = (numbered(&pair, "new", 10), numbered(&pair, "old", 9));
+        let before = official(dir.path(), &pair, &new);
+        assert_eq!(before.fetch_catalogue(), Ok(1));
+
+        let restarted = official(dir.path(), &pair, &old);
+        assert_older(restarted.fetch_catalogue());
+        assert_eq!(restarted.list(None), Err(VoiceError::NoCatalogue));
+        assert_eq!(restarted.load_cached_catalogue(), Ok(1));
+        assert_older(restarted.fetch_catalogue());
+        assert_eq!(restarted.list(None).unwrap()[0].key, "new");
     }
 
-    #[test]
-    fn a_wrong_digest_fails_and_leaves_nothing_installed() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let mut bad = fake(&f, Mode::Honour);
-        bad.files.insert(ONNX_URL.into(), vec![9; f.onnx.len()]);
-        let manager = ready(&dir, bad);
-        assert!(matches!(
-            install(&manager),
-            Err(VoiceError::DigestMismatch(_))
-        ));
-        assert!(!part(&dir, "ku_TR-x-medium.onnx", &f.onnx).exists());
-        assert!(manager.installed().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_failed_reinstall_keeps_the_previous_voice() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour));
-        install(&manager).unwrap();
-        let installed = dir
-            .path()
-            .join("piper")
-            .join(KEY)
-            .join("ku_TR-x-medium.onnx");
-        let bad = Fake {
-            files: HashMap::new(),
-            ..fake(&f, Mode::Honour)
-        };
-        let broken = manager_with_catalogue(&dir, bad, &f);
-        assert!(matches!(install(&broken), Err(VoiceError::Network(_))));
-        assert_eq!(std::fs::read(installed).unwrap(), f.onnx);
-    }
-
-    fn manager_with_catalogue(
-        dir: &tempfile::TempDir,
-        fake: Fake,
-        f: &Fixture,
-    ) -> VoiceManager<Fake> {
-        let manager = manager(dir, fake);
-        manager.set_catalogue(Catalogue::from_slice(&catalogue_json(f)).unwrap());
-        manager
-    }
-
-    #[test]
-    fn cancel_then_reinstall_resumes_from_the_partial_file() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Honour);
-        let log = fake.log.clone();
-        let manager = ready(&dir, fake);
-        let cancel = cancel_after_two_chunks(part(&dir, "ku_TR-x-medium.onnx", &f.onnx));
-        let first = manager.install(KEY, &mut |_| {}, &cancel);
-        assert_eq!(first, Err(VoiceError::Cancelled));
-        let kept = std::fs::metadata(part(&dir, "ku_TR-x-medium.onnx", &f.onnx))
-            .unwrap()
-            .len();
-        assert_eq!(kept, 2 * CHUNK as u64);
-        install(&manager).unwrap();
-        let ranges: Vec<_> = log.lock().unwrap().iter().filter_map(|(_, r)| *r).collect();
-        assert_eq!(ranges, [kept]);
-        let installed = dir
-            .path()
-            .join("piper")
-            .join(KEY)
-            .join("ku_TR-x-medium.onnx");
-        assert_eq!(std::fs::read(installed).unwrap(), f.onnx);
-    }
-
-    #[test]
-    fn a_server_that_ignores_range_still_yields_a_correct_file() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Ignore);
-        let log = fake.log.clone();
-        let manager = ready(&dir, fake);
-        let cancel = cancel_after_two_chunks(part(&dir, "ku_TR-x-medium.onnx", &f.onnx));
-        let first = manager.install(KEY, &mut |_| {}, &cancel);
-        assert_eq!(first, Err(VoiceError::Cancelled));
-        install(&manager).unwrap();
-        let ranged = log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(url, range)| url == ONNX_URL && range.is_some());
-        assert!(ranged);
-        let installed = dir
-            .path()
-            .join("piper")
-            .join(KEY)
-            .join("ku_TR-x-medium.onnx");
-        assert_eq!(std::fs::read(installed).unwrap(), f.onnx);
-    }
-
-    #[test]
-    fn a_failure_on_a_later_file_keeps_the_verified_earlier_files() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Honour);
-        let (log, broken) = (fake.log.clone(), fake.broken.clone());
-        let manager = ready(&dir, fake);
-        *broken.lock().unwrap() = Some(JSON_URL.into());
-        assert!(matches!(install(&manager), Err(VoiceError::Network(_))));
-        *broken.lock().unwrap() = None;
-        install(&manager).unwrap();
-        let count = |wanted: &str| {
-            log.lock()
-                .unwrap()
-                .iter()
-                .filter(|(url, _)| url == wanted)
-                .count()
-        };
-        assert_eq!(
-            (count(ONNX_URL), count(CARD_URL), count(JSON_URL)),
-            (1, 1, 2)
-        );
-    }
-
-    #[test]
-    fn an_oversized_body_is_cut_off_near_the_expected_length() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let counter = Arc::new(AtomicUsize::new(0));
-        let mut endless = fake(&f, Mode::Honour);
-        endless.endless = Some((ONNX_URL.into(), counter.clone()));
-        let manager = ready(&dir, endless);
-        assert!(matches!(
-            install(&manager),
-            Err(VoiceError::SizeMismatch(_))
-        ));
-        assert!(counter.load(Ordering::SeqCst) <= f.onnx.len() + 1 + CHUNK);
-        assert!(!part(&dir, "ku_TR-x-medium.onnx", &f.onnx).exists());
-    }
-
-    #[test]
-    fn a_server_that_rejects_range_restarts_from_zero() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Reject);
-        let log = fake.log.clone();
-        let manager = ready(&dir, fake);
-        let cancel = cancel_after_two_chunks(part(&dir, "ku_TR-x-medium.onnx", &f.onnx));
-        let _ = manager.install(KEY, &mut |_| {}, &cancel);
-        install(&manager).unwrap();
-        let onnx_requests: Vec<_> = log
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(url, _)| url == ONNX_URL)
-            .map(|(_, r)| *r)
-            .collect();
-        assert_eq!(onnx_requests, [None, Some(2 * CHUNK as u64), None]);
-        let installed = dir
-            .path()
-            .join("piper")
-            .join(KEY)
-            .join("ku_TR-x-medium.onnx");
-        assert_eq!(std::fs::read(installed).unwrap(), f.onnx);
-    }
-
-    #[test]
-    fn a_body_longer_than_the_catalogue_size_is_rejected_and_discarded() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let mut long = fake(&f, Mode::Honour);
-        long.files
-            .insert(JSON_URL.into(), [f.json.clone(), vec![0; 5]].concat());
-        let manager = ready(&dir, long);
-        assert!(matches!(
-            install(&manager),
-            Err(VoiceError::SizeMismatch(_))
-        ));
-        assert!(!part(&dir, "ku_TR-x-medium.onnx.json", &f.json).exists());
-    }
-
-    #[test]
-    fn a_short_body_fails_but_keeps_the_partial_file_for_resume() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Honour);
-        let cut = fake.cut.clone();
-        let manager = ready(&dir, fake);
-        *cut.lock().unwrap() = Some(1000);
-        assert!(matches!(install(&manager), Err(VoiceError::Network(_))));
-        assert_eq!(
-            std::fs::metadata(part(&dir, "ku_TR-x-medium.onnx", &f.onnx))
-                .unwrap()
-                .len(),
-            1000
-        );
-        *cut.lock().unwrap() = None;
-        install(&manager).unwrap();
-    }
-
-    #[test]
-    fn unknown_unsafe_and_unloaded_requests_are_rejected() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = manager(&dir, fake(&f, Mode::Honour));
-        assert_eq!(install(&manager), Err(VoiceError::NoCatalogue));
+    fn cached_bytes(pair: &KeyPair, web: &Replies) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = official(dir.path(), pair, web);
         manager.fetch_catalogue().unwrap();
-        assert_eq!(
-            manager.install("de_DE-none-low", &mut |_| {}, &|| false),
-            Err(VoiceError::UnknownVoice("de_DE-none-low".into()))
-        );
-        assert_eq!(
-            manager.install("../x", &mut |_| {}, &|| false),
-            Err(VoiceError::InvalidKey("../x".into()))
-        );
+        let cached = manager.store.read_cache(PIPER_CATALOGUE_URL).unwrap();
+        cached.unwrap()
     }
 
     #[test]
-    fn install_and_remove_report_busy_while_the_voice_is_locked() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour));
-        let store = Store::new(dir.path().to_path_buf(), "piper").unwrap();
-        let result = store.with_lock(KEY, || install(&manager));
-        assert_eq!(result, Err(VoiceError::Busy(KEY.into())));
-        let result = store.with_lock(KEY, || manager.remove(KEY));
-        assert_eq!(result, Err(VoiceError::Busy(KEY.into())));
+    fn sec003_a_fetch_waits_for_another_one_and_compares_with_its_list() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let newer = cached_bytes(&pair, &numbered(&pair, "new", 10));
+        let old = numbered(&pair, "old", 9);
+        let manager = official(dir.path(), &pair, &old);
+        let other = official(dir.path(), &pair, &old);
+
+        std::thread::scope(|scope| {
+            let mut fetch = None;
+            let held = other.store.with_cache_lock(|| {
+                let running = fetch.insert(scope.spawn(|| manager.fetch_catalogue()));
+                while old.log.lock().unwrap().len() < 2 && !running.is_finished() {
+                    std::thread::yield_now();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(!running.is_finished(), "the fetch did not wait");
+                other.store.write_cache(PIPER_CATALOGUE_URL, &newer)
+            });
+            assert_eq!(held, Ok(()));
+            assert_older(fetch.unwrap().join().unwrap());
+        });
+
+        assert_eq!(manager.list(None), Err(VoiceError::NoCatalogue));
+        assert_eq!(manager.load_cached_catalogue(), Ok(1));
+        assert_eq!(manager.list(None).unwrap()[0].key, "new");
     }
 
     #[test]
-    fn a_partial_file_for_another_digest_is_discarded_and_never_shipped() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let fake = fake(&f, Mode::Honour);
-        let log = fake.log.clone();
-        let manager = ready(&dir, fake);
-        let staging = dir.path().join(".staging/piper").join(KEY);
-        std::fs::create_dir_all(&staging).unwrap();
-        let stale = staging.join("ku_TR-x-medium.onnx.0000000000000000.part");
-        std::fs::write(&stale, vec![7; 5000]).unwrap();
-        install(&manager).unwrap();
-        assert!(log.lock().unwrap().iter().all(|(_, range)| range.is_none()));
-        assert!(!stale.exists());
-        let installed = dir.path().join("piper").join(KEY);
-        let leftovers = std::fs::read_dir(installed)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
-            .count();
-        assert_eq!(leftovers, 0);
+    fn sec003_the_newest_list_wins_when_many_fetches_run_at_once() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let webs = [1, 2, 3, 4, 5, 6, 7, 8].map(|v| (v, numbered(&pair, &format!("v{v}"), v)));
+        std::thread::scope(|scope| {
+            for (version, web) in &webs {
+                let manager = official(dir.path(), &pair, web);
+                scope.spawn(move || match manager.fetch_catalogue() {
+                    Ok(count) => assert_eq!(count, 1),
+                    older => {
+                        assert_ne!(*version, 8);
+                        assert_older(older);
+                    }
+                });
+            }
+        });
+        let offline = Replies::default();
+        let later = official(dir.path(), &pair, &offline);
+        assert_eq!(later.load_cached_catalogue(), Ok(1));
+        assert_eq!(later.list(None).unwrap()[0].key, "v8");
     }
 
     #[test]
-    fn remove_deletes_an_installed_voice() {
-        let (f, dir) = (fixture(), tempfile::tempdir().unwrap());
-        let manager = ready(&dir, fake(&f, Mode::Honour));
-        install(&manager).unwrap();
-        assert_eq!(manager.remove(KEY), Ok(()));
-        assert!(manager.installed().unwrap().is_empty());
+    fn sec003_a_list_of_the_same_or_a_higher_version_replaces_the_cached_one() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        for (key, version) in [("a", 9), ("b", 9), ("c", 10)] {
+            let web = numbered(&pair, key, version);
+            let manager = official(dir.path(), &pair, &web);
+            assert_eq!(manager.fetch_catalogue(), Ok(1));
+            assert_eq!(manager.load_cached_catalogue(), Ok(1));
+            assert_eq!(manager.list(None).unwrap()[0].key, key);
+        }
+    }
+
+    #[test]
+    fn sec003_another_spelling_of_the_official_address_does_not_accept_an_older_list() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let (new, old) = (numbered(&pair, "new", 10), numbered(&pair, "old", 9));
+        let before = official(dir.path(), &pair, &new);
+        assert_eq!(before.fetch_catalogue(), Ok(1));
+        for url in other_spellings(PIPER_CATALOGUE_URL) {
+            assert_older(at(&url, dir.path(), &pair, &old).fetch_catalogue());
+        }
+    }
+
+    #[test]
+    fn sec003_a_cached_list_that_no_trusted_key_signed_sets_no_lowest_version() {
+        let (dir, stolen, fresh) = (tempfile::tempdir().unwrap(), key_pair(), key_pair());
+        let forged = numbered(&stolen, "forged", u64::MAX);
+        let before = official(dir.path(), &stolen, &forged);
+        assert_eq!(before.fetch_catalogue(), Ok(1));
+        let web = numbered(&fresh, "good", 1);
+        let updated = official(dir.path(), &fresh, &web);
+        assert_eq!(updated.fetch_catalogue(), Ok(1));
+    }
+
+    #[test]
+    fn sec003_a_signed_list_without_a_version_is_refused() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        let web = replies(&[&list], &[sign_with_comment(&pair, &list, "list")]);
+        let expected = format!("{PIPER_CATALOGUE_URL} is signed without a version");
         assert_eq!(
-            manager.remove(KEY),
-            Err(VoiceError::NotInstalled(KEY.into()))
+            official(dir.path(), &pair, &web).fetch_catalogue(),
+            Err(VoiceError::CatalogueParse(expected))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sec003_no_other_list_is_adopted_while_the_cached_one_is_read() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let web = numbered(&pair, "ku", 1);
+        let manager = official(dir.path(), &pair, &web);
+        assert_eq!(manager.fetch_catalogue(), Ok(1));
+        let cache = fs::read_dir(dir.path().join(".catalogue")).unwrap();
+        let path = cache.map(|entry| entry.unwrap().path()).next().unwrap();
+        let cached = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let mkfifo = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(mkfifo.unwrap().success());
+
+        std::thread::scope(|scope| {
+            let loading = scope.spawn(|| manager.load_cached_catalogue());
+            // Opening a pipe for writing returns only once the load has opened it for reading.
+            let mut pipe = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let slot_is_held = manager.catalogue.try_lock().is_err();
+            std::io::Write::write_all(&mut pipe, &cached).unwrap();
+            drop(pipe);
+            assert_eq!(loading.join().unwrap(), Ok(1));
+            assert!(slot_is_held);
+        });
+    }
+
+    #[test]
+    fn sec003_a_missing_signature_is_a_network_error() {
+        let (dir, pair) = (tempfile::tempdir().unwrap(), key_pair());
+        let web = replies(&[&list("ku")], &[]);
+        let expected = VoiceError::Network(format!("HTTP 404 for {SIGNATURE_URL}"));
+        let result = official(dir.path(), &pair, &web).fetch_catalogue();
+        assert_eq!(result, Err(expected));
+    }
+
+    #[test]
+    fn sec003_a_signature_over_the_size_limit_is_refused() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        let mut signature = sign(&pair, &list);
+        signature.resize(MAX_SIGNATURE_BYTES + 1, b'\n');
+        let web = replies(&[&list], &[signature]);
+        assert_unsigned(official(dir.path(), &pair, &web).fetch_catalogue());
+    }
+
+    #[test]
+    fn sec003_a_changed_cache_file_counts_as_no_list() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        let web = replies(&[&list], &[sign(&pair, &list)]);
+        let manager = official(dir.path(), &pair, &web);
+        assert_eq!(manager.fetch_catalogue(), Ok(1));
+        let cache = fs::read_dir(dir.path().join(".catalogue")).unwrap();
+        let path = cache.map(|entry| entry.unwrap().path()).next().unwrap();
+        let mut changed = fs::read(&path).unwrap();
+        *changed.last_mut().unwrap() ^= 1;
+        for content in [changed, list, Vec::new()] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(
+                manager.load_cached_catalogue(),
+                Err(VoiceError::NoCatalogue)
+            );
+        }
+    }
+
+    #[test]
+    fn sec003_the_shipped_keys_refuse_a_list_signed_by_another_key() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        let web = replies(&[&list], &[sign(&pair, &list)]);
+        let config = official(dir.path(), &pair, &web).config;
+        assert_unsigned(VoiceManager::new(config, &web).unwrap().fetch_catalogue());
+    }
+
+    #[test]
+    fn sec003_piper_s_own_list_is_refused_without_a_request() {
+        let (dir, pair, web) = (tempfile::tempdir().unwrap(), key_pair(), Replies::default());
+        for url in [OLD_URL, &OLD_URL.replace("/raw/", "/resolve/")] {
+            let manager = at(url, dir.path(), &pair, &web);
+            let reason = format!("{url} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}");
+            let expected = Err(VoiceError::CatalogueParse(reason));
+            assert_eq!(manager.fetch_catalogue(), expected);
+            assert_eq!(manager.load_cached_catalogue(), expected);
+        }
+        assert!(web.log.lock().unwrap().is_empty());
+    }
+
+    fn other_spellings(url: &str) -> [String; 14] {
+        let with_host_end = |end: &str| {
+            url.replace(".com/", &format!(".com{end}/"))
+                .replace(".co/", &format!(".co{end}/"))
+        };
+        [
+            url.replace("https://", "https://user:word@"),
+            url.replace("voices.json", "%76oices%2Ejson"),
+            url.replace("voices.json", "./voices.json"),
+            url.replace("voices.json", "/voices.json"),
+            url.replace("voices.json", "x/../voices.json"),
+            url.replace("voices.json", "x/%2E%2e/voices.json"),
+            with_host_end("."),
+            with_host_end("%2E"),
+            with_host_end(":0443"),
+            with_host_end(":443"),
+            format!("{url}?download=true"),
+            format!("{url}#x"),
+            format!("{url}/"),
+            url.replace(".co", ".CO").replace("https", "HTTPS"),
+        ]
+    }
+
+    #[test]
+    fn sec003_another_spelling_of_the_official_address_needs_the_signature_too() {
+        let (dir, pair, list) = (tempfile::tempdir().unwrap(), key_pair(), list("ku"));
+        for url in other_spellings(PIPER_CATALOGUE_URL) {
+            assert_ne!(url, PIPER_CATALOGUE_URL);
+            let forged = replies(&[&list], &[sign(&key_pair(), &list)]);
+            assert_unsigned(at(&url, dir.path(), &pair, &forged).fetch_catalogue());
+            let signed = replies(&[&list], &[sign(&pair, &list)]);
+            let manager = at(&url, dir.path(), &pair, &signed);
+            assert_eq!(manager.fetch_catalogue(), Ok(1));
+        }
+    }
+
+    #[test]
+    fn sec003_another_spelling_of_piper_s_own_address_is_refused_too() {
+        let (dir, pair, web) = (tempfile::tempdir().unwrap(), key_pair(), Replies::default());
+        for url in other_spellings(OLD_URL) {
+            assert_ne!(url, OLD_URL);
+            let reason = format!("{url} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}");
+            let expected = Err(VoiceError::CatalogueParse(reason));
+            assert_eq!(
+                at(&url, dir.path(), &pair, &web).fetch_catalogue(),
+                expected
+            );
+        }
+        assert!(web.log.lock().unwrap().is_empty());
     }
 }

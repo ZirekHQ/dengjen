@@ -1,4 +1,4 @@
-//! The built-in speech recognition catalogue: each model is one `.tar.bz2` holding
+//! The built-in speech recognition catalogue (RULE-206): each model is one `.tar.bz2` holding
 //! [`dengjen_stt::MODEL_FILE`] and [`dengjen_stt::TOKENS_FILE`].
 
 use crate::catalogue::{check_keys, Catalogue, Language, Voice, VoiceFile};
@@ -54,20 +54,23 @@ fn multilingual() -> Language {
     }
 }
 
+fn archive_file(entry: &ModelEntry) -> VoiceResult<VoiceFile> {
+    let name = entry.archive_url.rsplit('/').next().unwrap_or_default();
+    Ok(VoiceFile {
+        path: file_name(name)?.to_owned(),
+        size: entry.archive_bytes,
+        digest: Digest::Sha256(entry.archive_sha256.to_owned()),
+    })
+}
+
 fn voice(entry: &ModelEntry) -> VoiceResult<Voice> {
-    let archive = entry.archive_url.rsplit('/').next().unwrap_or_default();
-    file_name(archive)?;
     Ok(Voice {
+        files: vec![archive_file(entry)?],
         key: validate_key(entry.id)?.to_owned(),
         name: entry.id.to_owned(),
         language: multilingual(),
         quality: entry.parameters.to_owned(),
         num_speakers: 0,
-        files: vec![VoiceFile {
-            path: archive.to_owned(),
-            size: entry.archive_bytes,
-            digest: Digest::Sha256(entry.archive_sha256.to_owned()),
-        }],
     })
 }
 

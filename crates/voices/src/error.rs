@@ -1,3 +1,5 @@
+//! The errors every public call returns.
+
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,6 +8,8 @@ use std::path::{Path, PathBuf};
 pub enum VoiceError {
     Network(String),
     CatalogueParse(String),
+    /// The address served a signed catalogue with a lower version than the cached one.
+    OlderCatalogue(String),
     NoCatalogue,
     UnknownVoice(String),
     InvalidKey(String),
@@ -30,11 +34,26 @@ pub(crate) fn io_at(path: &Path) -> impl Fn(io::Error) -> VoiceError + '_ {
     move |error| VoiceError::io(path, &error)
 }
 
+pub(crate) fn not_found(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+}
+
+pub(crate) fn not_cancelled(cancelled: &dyn Fn() -> bool) -> VoiceResult<()> {
+    if cancelled() {
+        Err(VoiceError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
 impl fmt::Display for VoiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Network(reason) => write!(f, "network error: {reason}"),
             Self::CatalogueParse(reason) => write!(f, "invalid catalogue: {reason}"),
+            Self::OlderCatalogue(url) => {
+                write!(f, "{url} is older than the catalogue already downloaded")
+            }
             Self::NoCatalogue => f.write_str("no catalogue loaded"),
             Self::UnknownVoice(key) => write!(f, "unknown voice: {key}"),
             Self::InvalidKey(key) => write!(f, "invalid voice key: {key}"),
@@ -54,24 +73,60 @@ impl std::error::Error for VoiceError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
-    fn display_names_the_failing_path_and_key() {
-        let mismatch = VoiceError::DigestMismatch(PathBuf::from("/v/a.onnx"));
-        assert_eq!(mismatch.to_string(), "digest mismatch for /v/a.onnx");
-        assert_eq!(
-            VoiceError::Busy("ku".into()).to_string(),
-            "voice ku is being changed by another call"
-        );
+    fn every_message_names_its_subject() {
+        let path = PathBuf::from("/v/a.onnx");
+        let cases = [
+            (VoiceError::Network("x".into()), "network error: x"),
+            (
+                VoiceError::CatalogueParse("x".into()),
+                "invalid catalogue: x",
+            ),
+            (
+                VoiceError::OlderCatalogue("https://x.test/v".into()),
+                "https://x.test/v is older than the catalogue already downloaded",
+            ),
+            (VoiceError::NoCatalogue, "no catalogue loaded"),
+            (VoiceError::UnknownVoice("ku".into()), "unknown voice: ku"),
+            (VoiceError::InvalidKey("..".into()), "invalid voice key: .."),
+            (
+                VoiceError::UnsafePath("../x".into()),
+                "unsafe file path in catalogue: ../x",
+            ),
+            (
+                VoiceError::DigestMismatch(path.clone()),
+                "digest mismatch for /v/a.onnx",
+            ),
+            (
+                VoiceError::SizeMismatch(path.clone()),
+                "size mismatch for /v/a.onnx",
+            ),
+            (VoiceError::Cancelled, "cancelled"),
+            (
+                VoiceError::Busy("ku".into()),
+                "voice ku is being changed by another call",
+            ),
+            (
+                VoiceError::NotInstalled("ku".into()),
+                "voice not installed: ku",
+            ),
+            (
+                VoiceError::Io(path, io::ErrorKind::NotFound),
+                "entity not found on /v/a.onnx",
+            ),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message);
+        }
     }
 
     #[test]
     fn io_errors_keep_the_path_and_kind() {
-        let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let error = io::Error::from(io::ErrorKind::NotFound);
         assert_eq!(
             VoiceError::io(Path::new("/x"), &error),
-            VoiceError::Io(PathBuf::from("/x"), std::io::ErrorKind::NotFound)
+            VoiceError::Io(PathBuf::from("/x"), io::ErrorKind::NotFound)
         );
     }
 }

@@ -19,6 +19,7 @@ publish = false
 aho-corasick = { version = "1" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
+cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "std", "suggestions", "usage", "wrap_help"] }
 crc32fast = { version = "1" }
@@ -29,6 +30,7 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 futures-core = { version = "0.3" }
 futures-sink = { version = "0.3" }
 getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
 http = { version = "1" }
 httparse = { version = "1" }
 indexmap = { version = "2" }
@@ -69,6 +71,7 @@ zeroize = { version = "1", features = ["derive"] }
 aho-corasick = { version = "1" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
+cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "std", "suggestions", "usage", "wrap_help"] }
 crc32fast = { version = "1" }
@@ -76,6 +79,7 @@ digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
 either = { version = "1", features = ["use_std"] }
 fastrand = { version = "2" }
 flate2 = { version = "1", features = ["zlib-rs"] }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
 http = { version = "1" }
 httparse = { version = "1" }
 indexmap = { version = "2" }
