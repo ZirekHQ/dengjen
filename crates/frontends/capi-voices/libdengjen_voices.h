@@ -54,6 +54,8 @@
 
 #define VOICES_ERR_NO_CATALOGUE 71
 
+#define VOICES_ERR_OLDER_CATALOGUE 72
+
 typedef struct DengjenVoices DengjenVoices;
 
 typedef struct VoicesConfig {

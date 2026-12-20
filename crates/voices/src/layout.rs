@@ -1,4 +1,4 @@
-//! Where installed voices live: `<voices dir>/<model type>/<key>/`.
+//! Where installed voices live: `<voices dir>/<model type>/<key>/` (RULE-083, RULE-084).
 
 use std::path::{Path, PathBuf};
 
@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 pub const VOICES_DIR_ENV: &str = "DENGJEN_VOICES_DIR";
 /// The model type directory Piper voices install into.
 pub const PIPER_MODEL_TYPE: &str = "piper";
-/// The `piper-voices` catalogue.
+/// The signed list of Piper voices. Its signature is at the same address plus `.minisig`.
 pub const PIPER_CATALOGUE_URL: &str =
-    "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json";
-/// The base URL the `piper-voices` catalogue's file paths resolve against.
-pub const PIPER_FILES_BASE_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
+    "https://github.com/ZirekHQ/dengjen-voices-catalogue/releases/latest/download/voices.json";
+/// The base URL the Piper list's file paths resolve against. Each path starts with the
+/// `piper-voices` revision it was checked at.
+pub const PIPER_FILES_BASE_URL: &str = "https://huggingface.co/rhasspy/piper-voices/resolve";
 
 /// Picks `explicit`, else `env`, else `dengjen/voices` under the platform `data_dir`.
 pub fn resolve_voices_dir(

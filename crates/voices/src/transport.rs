@@ -1,22 +1,29 @@
+//! HTTP downloads: address rules, redirects and time limits (RULE-203, RULE-213).
+
 use crate::error::{VoiceError, VoiceResult};
 use crate::idle::IdleTimeout;
+use crate::resume::Resuming;
 use std::io::Read;
 use std::time::Duration;
+use ureq::http::{Response as HttpResponse, StatusCode};
+use ureq::{Body, BodyReader};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-// ureq 3.4.1+ treats the body timeout as a total budget, so it only bounds the helper thread behind
-// IdleTimeout; resumed installs make a download cut at this limit cheap to continue.
+/// The longest one connection lives. A body still arriving at that point continues on a new one.
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(3600);
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: u32 = 5;
 
 pub struct Response {
     pub status: u16,
+    /// The size of the whole file from the `Content-Range` header, when the server states it.
     pub content_range_total: Option<u64>,
     pub body: Box<dyn Read>,
 }
 
 pub trait Transport: Send + Sync {
+    /// Requests `url`, from byte `range_from` on when it is set. An HTTP error status is a
+    /// response, not an error.
     fn get(&self, url: &str, range_from: Option<u64>) -> VoiceResult<Response>;
 }
 
@@ -41,7 +48,8 @@ fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
-pub(crate) fn check_url(url: &str) -> VoiceResult<()> {
+/// Accepts HTTPS anywhere and plain HTTP only to this machine.
+fn check_url(url: &str) -> VoiceResult<()> {
     let allowed = url.starts_with("https://")
         || url
             .strip_prefix("http://")
@@ -52,33 +60,70 @@ pub(crate) fn check_url(url: &str) -> VoiceResult<()> {
         .ok_or_else(|| VoiceError::Network(format!("refusing non-HTTPS URL: {url}")))
 }
 
-pub(crate) fn content_range_total(value: &str) -> Option<u64> {
-    value
-        .trim()
-        .strip_prefix("bytes ")?
-        .rsplit('/')
-        .next()?
-        .parse()
-        .ok()
+/// The first byte and the total size of `bytes <first>-<last>/<total>`, each when it is a number.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ContentRange {
+    start: Option<u64>,
+    total: Option<u64>,
 }
 
-fn agent(https_only: bool, max_redirects: u32) -> ureq::Agent {
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .https_only(https_only)
-            .http_status_as_error(false)
-            .max_redirects(max_redirects)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(TOTAL_TIMEOUT))
-            .timeout_recv_body(Some(TOTAL_TIMEOUT))
-            .build(),
-    )
+fn content_range(value: &str) -> ContentRange {
+    let Some(range) = value.trim().strip_prefix("bytes ") else {
+        return ContentRange::default();
+    };
+    ContentRange {
+        start: range.split('-').next().and_then(|n| n.trim().parse().ok()),
+        total: range.rsplit('/').next().and_then(|n| n.parse().ok()),
+    }
+}
+
+fn range_of(response: &HttpResponse<Body>) -> ContentRange {
+    response
+        .headers()
+        .get("Content-Range")
+        .and_then(|value| value.to_str().ok())
+        .map(content_range)
+        .unwrap_or_default()
+}
+
+fn request(
+    agent: &ureq::Agent,
+    url: &str,
+    range_from: Option<u64>,
+) -> Result<HttpResponse<Body>, ureq::Error> {
+    let request = agent.get(url).header("Accept-Encoding", "identity");
+    match range_from {
+        Some(from) => request.header("Range", format!("bytes={from}-")),
+        None => request,
+    }
+    .call()
+}
+
+/// The rest of `url` from byte `from`, only when the server answers with exactly that range.
+fn rest_of(agent: &ureq::Agent, url: &str, from: u64) -> Option<BodyReader<'static>> {
+    let response = request(agent, url, Some(from)).ok()?;
+    let continues =
+        response.status() == StatusCode::PARTIAL_CONTENT && range_of(&response).start == Some(from);
+    continues.then(|| response.into_body().into_reader())
 }
 
 pub struct UreqTransport {
     secure: ureq::Agent,
     loopback: ureq::Agent,
     stall: Duration,
+}
+
+fn agent(https_only: bool, max_redirects: u32, total: Duration) -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .https_only(https_only)
+            .http_status_as_error(false)
+            .max_redirects(max_redirects)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(total))
+            .timeout_recv_body(Some(total))
+            .build(),
+    )
 }
 
 impl UreqTransport {
@@ -88,9 +133,13 @@ impl UreqTransport {
 
     /// Fails a body read that waits longer than `stall` for the next bytes.
     pub fn with_stall_timeout(stall: Duration) -> Self {
+        Self::with_limits(stall, TOTAL_TIMEOUT)
+    }
+
+    fn with_limits(stall: Duration, total: Duration) -> Self {
         Self {
-            secure: agent(true, MAX_REDIRECTS),
-            loopback: agent(false, 0),
+            secure: agent(true, MAX_REDIRECTS, total),
+            loopback: agent(false, 0, total),
             stall,
         }
     }
@@ -101,6 +150,18 @@ impl UreqTransport {
         } else {
             &self.loopback
         }
+    }
+
+    /// The body of `response`, whose first byte is byte `first` of the file. It is `None` for a
+    /// status that carries no file content.
+    fn body(&self, url: &str, response: HttpResponse<Body>, first: Option<u64>) -> Box<dyn Read> {
+        let reader = response.into_body().into_reader();
+        let Some(first) = first else {
+            return Box::new(IdleTimeout::new(reader, self.stall));
+        };
+        let (agent, url) = (self.agent_for(url).clone(), url.to_owned());
+        let resuming = Resuming::new(reader, first, move |from| rest_of(&agent, &url, from));
+        Box::new(IdleTimeout::new(resuming, self.stall))
     }
 }
 
@@ -113,28 +174,18 @@ impl Default for UreqTransport {
 impl Transport for UreqTransport {
     fn get(&self, url: &str, range_from: Option<u64>) -> VoiceResult<Response> {
         check_url(url)?;
-        let mut request = self
-            .agent_for(url)
-            .get(url)
-            .header("Accept-Encoding", "identity");
-        if let Some(from) = range_from {
-            request = request.header("Range", format!("bytes={from}-"));
-        }
-        let response = request
-            .call()
+        let response = request(self.agent_for(url), url, range_from)
             .map_err(|error| VoiceError::Network(error.to_string()))?;
-        let total = response
-            .headers()
-            .get("Content-Range")
-            .and_then(|value| value.to_str().ok())
-            .and_then(content_range_total);
+        let status = response.status();
+        let first = match status {
+            StatusCode::OK => Some(0),
+            StatusCode::PARTIAL_CONTENT => range_from,
+            _ => None,
+        };
         Ok(Response {
-            status: response.status().as_u16(),
-            content_range_total: total,
-            body: Box::new(IdleTimeout::new(
-                response.into_body().into_reader(),
-                self.stall,
-            )),
+            status: status.as_u16(),
+            content_range_total: range_of(&response).total,
+            body: self.body(url, response, first),
         })
     }
 }
@@ -142,6 +193,9 @@ impl Transport for UreqTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc::{channel, Receiver};
 
     #[test]
     fn https_is_allowed_everywhere() {
@@ -177,11 +231,100 @@ mod tests {
     }
 
     #[test]
-    fn content_range_total_reads_the_size_after_the_slash() {
-        assert_eq!(content_range_total("bytes 100-999/1000"), Some(1000));
-        assert_eq!(content_range_total(" bytes 0-9/10 "), Some(10));
-        assert_eq!(content_range_total("bytes 0-9/*"), None);
-        assert_eq!(content_range_total("items 0-9/10"), None);
-        assert_eq!(content_range_total(""), None);
+    fn content_range_reads_the_start_and_the_total() {
+        let range = |start, total| ContentRange { start, total };
+        assert_eq!(
+            content_range("bytes 100-999/1000"),
+            range(Some(100), Some(1000))
+        );
+        assert_eq!(content_range(" bytes 0-9/10 "), range(Some(0), Some(10)));
+        assert_eq!(content_range("bytes 0-9/*"), range(Some(0), None));
+        assert_eq!(content_range("bytes */10"), range(None, Some(10)));
+        assert_eq!(content_range("items 0-9/10"), ContentRange::default());
+        assert_eq!(content_range(""), ContentRange::default());
+    }
+
+    const DATA: &[u8] = b"0123456789abcdefghij";
+
+    fn asked_from(stream: &TcpStream) -> usize {
+        BufReader::new(stream)
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| {
+                let line = line.to_ascii_lowercase();
+                line.strip_prefix("range: bytes=")?
+                    .strip_suffix('-')?
+                    .parse()
+                    .ok()
+            })
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// Serves one byte every 100 ms. `shift` moves the range that a resumed request gets.
+    fn slow_server(shift: usize) -> (String, Receiver<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/voice", listener.local_addr().unwrap());
+        let (sender, asked) = channel();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let from = asked_from(&stream);
+                let _ = sender.send(from);
+                let first = if from == 0 { 0 } else { from + shift };
+                std::thread::spawn(move || trickle(&mut stream, first));
+            }
+        });
+        (url, asked)
+    }
+
+    fn trickle(stream: &mut TcpStream, first: usize) -> std::io::Result<()> {
+        let (status, last, total) = (206, DATA.len() - 1, DATA.len());
+        let status = if first == 0 { 200 } else { status };
+        write!(
+            stream,
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nContent-Range: bytes {first}-{last}/{total}\r\nConnection: close\r\n\r\n",
+            total - first
+        )?;
+        DATA[first..].iter().try_for_each(|byte| {
+            stream.write_all(&[*byte])?;
+            std::thread::sleep(Duration::from_millis(100));
+            Ok(())
+        })
+    }
+
+    fn short_lived() -> UreqTransport {
+        UreqTransport::with_limits(Duration::from_secs(10), Duration::from_millis(700))
+    }
+
+    #[test]
+    fn rule213_a_body_slower_than_the_overall_limit_arrives_whole_over_new_connections() {
+        let (url, asked) = slow_server(0);
+        let mut body = short_lived().get(&url, None).unwrap().body;
+        let mut bytes = Vec::new();
+        body.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, DATA);
+        let asked: Vec<usize> = asked.try_iter().collect();
+        assert!(asked.len() >= 3, "{asked:?}");
+        assert!(asked.is_sorted_by(|a, b| a < b), "{asked:?}");
+    }
+
+    #[test]
+    fn rule213_a_resumed_download_continues_from_its_own_offset() {
+        let (url, asked) = slow_server(0);
+        let mut body = short_lived().get(&url, Some(5)).unwrap().body;
+        let mut bytes = Vec::new();
+        body.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, &DATA[5..]);
+        assert_eq!(asked.try_iter().next(), Some(5));
+    }
+
+    #[test]
+    fn rule213_a_server_that_answers_with_another_range_ends_the_download() {
+        let (url, _asked) = slow_server(1);
+        let mut body = short_lived().get(&url, None).unwrap().body;
+        let mut bytes = Vec::new();
+        assert!(body.read_to_end(&mut bytes).is_err());
+        assert!(DATA.starts_with(&bytes) && bytes.len() < DATA.len());
     }
 }

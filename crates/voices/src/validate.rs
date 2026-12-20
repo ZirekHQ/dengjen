@@ -1,7 +1,11 @@
+//! Safety limits on voice keys and catalogue file paths (RULE-103).
+
 use crate::error::{VoiceError, VoiceResult};
 
 const MAX_KEY_LEN: usize = 128;
 const MAX_PATH_LEN: usize = 512;
+/// The longest file name, in bytes, that common filesystems accept.
+pub(crate) const MAX_NAME_LEN: usize = 255;
 const DEVICE_NAMES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
 
@@ -18,25 +22,27 @@ fn is_device_name(segment: &str) -> bool {
     DEVICE_NAMES.contains(&stem.as_str())
         || NUMBERED_DEVICES.iter().any(|prefix| {
             stem.strip_prefix(prefix)
-                .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
         })
 }
 
 fn segment_ok(segment: &str) -> bool {
     !segment.is_empty()
+        && segment.len() <= MAX_NAME_LEN
         && !segment.starts_with('.')
         && !segment.ends_with('.')
         && segment.chars().all(allowed)
         && !is_device_name(segment)
 }
 
-pub fn validate_key(key: &str) -> VoiceResult<&str> {
+pub(crate) fn validate_key(key: &str) -> VoiceResult<&str> {
     (key.len() <= MAX_KEY_LEN && segment_ok(key))
         .then_some(key)
         .ok_or_else(|| VoiceError::InvalidKey(key.to_owned()))
 }
 
-pub fn file_name(path: &str) -> VoiceResult<&str> {
+/// The last segment of `path`, when every segment is safe to use as a file name.
+pub(crate) fn file_name(path: &str) -> VoiceResult<&str> {
     (path.len() <= MAX_PATH_LEN && path.split('/').all(segment_ok))
         .then(|| path.rsplit('/').next())
         .flatten()
@@ -47,6 +53,8 @@ pub fn file_name(path: &str) -> VoiceResult<&str> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    const SEGMENT: &str = "[A-Za-z0-9_+-]([A-Za-z0-9_.+-]{0,39}[A-Za-z0-9_+-])?";
 
     #[test]
     fn accepts_piper_style_keys() {
@@ -80,8 +88,8 @@ mod tests {
                 Err(VoiceError::InvalidKey(key.to_owned()))
             );
         }
-        assert!(validate_key(&"a".repeat(129)).is_err());
-        assert!(validate_key(&"a".repeat(128)).is_ok());
+        assert!(validate_key(&"a".repeat(MAX_KEY_LEN + 1)).is_err());
+        assert!(validate_key(&"a".repeat(MAX_KEY_LEN)).is_ok());
     }
 
     #[test]
@@ -110,11 +118,17 @@ mod tests {
     }
 
     #[test]
-    fn file_name_rejects_paths_over_the_length_limit() {
-        let fits = format!("{}/b", "a".repeat(MAX_PATH_LEN - 2));
-        let long = format!("{}/b", "a".repeat(MAX_PATH_LEN - 1));
-        assert_eq!(file_name(&fits), Ok("b"));
-        assert_eq!(file_name(&long), Err(VoiceError::UnsafePath(long.clone())));
+    fn a_path_is_limited_in_total_length_and_in_each_segment() {
+        let longest = "a".repeat(MAX_NAME_LEN);
+        let fits = format!("{longest}/{longest}");
+        assert_eq!(file_name(&fits), Ok(longest.as_str()));
+        for path in [
+            format!("{fits}/b"),
+            format!("{longest}a"),
+            format!("{longest}a/b"),
+        ] {
+            assert_eq!(file_name(&path), Err(VoiceError::UnsafePath(path.clone())));
+        }
     }
 
     #[test]
@@ -128,7 +142,7 @@ mod tests {
 
     #[test]
     fn file_name_rejects_traversal_and_odd_paths() {
-        let bad = [
+        for path in [
             "",
             "/",
             "/etc/passwd",
@@ -139,8 +153,7 @@ mod tests {
             "a\\b",
             "./a",
             "a/.b",
-        ];
-        for path in bad {
+        ] {
             assert_eq!(
                 file_name(path),
                 Err(VoiceError::UnsafePath(path.to_owned()))
@@ -153,7 +166,7 @@ mod tests {
         fn accepted_keys_never_escape(key in "[A-Za-z0-9_.+/\\\\-]{0,40}") {
             if let Ok(accepted) = validate_key(&key) {
                 prop_assert!(!accepted.is_empty());
-                prop_assert!(!accepted.contains('/') && !accepted.contains('\\'));
+                prop_assert!(!accepted.contains(['/', '\\']));
                 prop_assert!(!accepted.starts_with('.') && !accepted.ends_with('.'));
                 prop_assert!(!is_device_name(accepted));
             }
@@ -169,15 +182,13 @@ mod tests {
         }
 
         #[test]
-        fn well_formed_keys_are_accepted(key in "[A-Za-z0-9_+-]([A-Za-z0-9_.+-]{0,39}[A-Za-z0-9_+-])?") {
+        fn well_formed_keys_are_accepted(key in SEGMENT) {
             prop_assume!(!is_device_name(&key));
             prop_assert_eq!(validate_key(&key), Ok(key.as_str()));
         }
 
         #[test]
-        fn well_formed_paths_yield_their_last_segment(
-            segments in proptest::collection::vec("[A-Za-z0-9_+-]([A-Za-z0-9_.+-]{0,9}[A-Za-z0-9_+-])?", 1..5)
-        ) {
+        fn well_formed_paths_yield_their_last_segment(segments in proptest::collection::vec(SEGMENT, 1..5)) {
             prop_assume!(!segments.iter().any(|segment| is_device_name(segment)));
             let path = segments.join("/");
             prop_assert_eq!(file_name(&path), Ok(segments.last().unwrap().as_str()));
