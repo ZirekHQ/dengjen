@@ -204,6 +204,7 @@ jobs:
           go-version: '1.27'
           cache: false
       - run: bash scripts/test-go-module-path.sh v1.2.3 v2.0.0 v3.0.0
+      - run: bash scripts/test-update-go-main.sh
 
   test:
     runs-on: ubuntu-latest
