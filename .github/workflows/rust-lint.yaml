@@ -189,6 +189,9 @@ jobs:
         # Fails if crates/workspace-hack/Cargo.toml is stale -- a contributor forgot to run
         # `cargo hakari generate` after changing a dependency or feature flag.
         run: cargo hakari generate --diff
+      - name: Check that every lock file matches its manifests
+        if: ${{ !cancelled() }}
+        run: bash scripts/sync-lockfiles.sh --check
 
   feature-matrix:
     runs-on: ubuntu-latest
