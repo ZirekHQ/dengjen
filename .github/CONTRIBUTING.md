@@ -80,16 +80,17 @@ Each `fuzz/` directory has its own `Cargo.lock`, and so does `apps/linux`. After
   merge that touches those paths, weekly, and manual) use `DIVAN_SAMPLE_SIZE=10` and store the raw
   output as a `bench-main-<sha>` artifact; manual runs on other refs only write the job summary.
   The compare-script unit tests run separately in `bench-script-test.yaml`.
-- **Fixtures** are one Piper voice (`en_US-lessac-medium`) and one Kokoro voice (`af_bella`).
-  They are archives on the `bench-fixtures-v1` release of this repo, pinned by sha256 in
-  [`bench-fixtures.json`](bench-fixtures.json) and downloaded from the release on a cache miss.
+- **Fixtures** are two Piper voices (`en_US-lessac-medium` as `std`, LJ Speech medium as `rt`) and
+  one Kokoro voice (`af_bella`). They are archives on the `bench-fixtures-v2` release of this
+  repo, pinned by sha256 in [`bench-fixtures.json`](bench-fixtures.json) and downloaded from the
+  release on a cache miss.
   Only runs on `main` save the `actions/cache` entries, because a PR-scoped cache is invisible to
   other PRs. Merging a fixture change seeds the cache through the `main` push run; the weekly run
   does too. Until then PR runs download from the release.
-- **Piper `rt`** (`encoder.onnx` + `decoder.onnx`) has no upstream export. Its tests run in
-  `piper-real-voice-e2e` when `PIPER_RT_TEST_VOICE_ARCHIVE_URL` and
-  `PIPER_RT_TEST_VOICE_ARCHIVE_SHA256` are set; `run-synth-bench.sh` skips
-  its benches (`--skip bench_realtime`), so run them locally.
+- **Piper `rt`** (`encoder.onnx` + `decoder.onnx`) has no upstream export, so it is exported from
+  a Piper checkpoint. The notes of the `bench-fixtures-v2` release list the steps. Its test runs in
+  `piper-real-voice-e2e`, which fails when a stream test skips. `run-synth-bench.sh` skips its
+  benches (`--skip bench_realtime`), so run them locally.
 
 Running synth benches locally: download the release archives, extract `piper-std.tar.gz` into
 `crates/dengjen/synth/models/std` and `kokoro.tar.gz` into `crates/dengjen/synth/models/kokoro`,
@@ -98,8 +99,9 @@ point `DENGJEN_ESPEAKNG_DATA_DIRECTORY` at the directory holding `espeak-ng-data
 tests self-skip and the benches panic.
 
 Changing a fixture: run `.github/scripts/build-bench-fixtures.sh OUT_DIR` with `PIPER_REV` and
-`KOKORO_REV` set to the upstream commits, upload the archives to a new release tag, and update
-`tag` and `sha256` in `bench-fixtures.json`. Never overwrite an existing release asset. Fixture
+`KOKORO_REV` set to the upstream commits. The script does not build `piper-rt.tar.gz`. Upload every
+archive in `bench-fixtures.json`, unchanged ones included, to a new release tag, and update `tag` and
+`sha256` there. Never overwrite an existing release asset. Fixture
 tags must not start with `v`, which is what keeps `notify-docs.yaml` from pinging the docs site.
 
 The STT clip (`stt-clip.f32`, a FLEURS Kurmanji sentence under CC-BY-4.0, raw f32 mono at 24 kHz) is
@@ -110,7 +112,7 @@ CI's `piper-real-voice-e2e` and `kokoro-real-voice-e2e` jobs run the real-voice 
 weekly schedule, on manual dispatch, and on pull requests that touch `crates/dengjen`,
 `crates/text`, `crates/audio`, `crates/frontends/cli`, `Cargo.lock`, `rust-toolchain.toml` or the
 fixture manifest and scripts. They use the same sha256-pinned fixtures from `bench-fixtures.json`
-and share the bench job's fixture cache.
+and share the bench job's fixture cache, except `piper-rt`, which is downloaded on each run.
 
 Some tests return early (and pass) unless their fixture environment variable is set. CI sets only
 the ones whose fixture a job already downloads:

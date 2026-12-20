@@ -572,19 +572,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/fetch-manifest-fixtures.sh .github/bench-fixtures.json . piper-std
-      # `rt` has no upstream export, so its archive is operator-provided and must carry a hash.
-      - name: download real Piper rt voice fixture
-        if: vars.PIPER_RT_TEST_VOICE_ARCHIVE_URL != '' && vars.PIPER_RT_TEST_VOICE_ARCHIVE_SHA256 != ''
-        run: |
-          mkdir -p crates/dengjen/synth/models/rt
-          curl -fsSL "${VARS_PIPER_RT_TEST_VOICE_ARCHIVE_URL}" -o /tmp/piper-rt-voice.tar.gz
-          echo "${VARS_PIPER_RT_TEST_VOICE_ARCHIVE_SHA256}  /tmp/piper-rt-voice.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/piper-rt-voice.tar.gz -C crates/dengjen/synth/models/rt
+      - name: fetch real Piper rt voice fixture
         env:
-          VARS_PIPER_RT_TEST_VOICE_ARCHIVE_URL: ${{ vars.PIPER_RT_TEST_VOICE_ARCHIVE_URL }}
-          VARS_PIPER_RT_TEST_VOICE_ARCHIVE_SHA256: ${{ vars.PIPER_RT_TEST_VOICE_ARCHIVE_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fetch-manifest-fixtures.sh .github/bench-fixtures.json . piper-rt
+      # A test without its voice prints "skipping test_<name>" and passes; libtest hides that line
+      # without --nocapture.
       - name: cargo test (dengjen-tts, real Piper voice streams)
-        run: cargo test -p dengjen-tts --test tests -- test_lazy_stream test_parallel_stream test_realtime_stream
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/piper-streams.log"
+          cargo test -p dengjen-tts --test tests -- --nocapture test_lazy_stream test_parallel_stream test_realtime_stream 2>&1 | tee "$log"
+          if grep -q 'skipping test_' "$log"; then
+            echo "a real-voice stream test skipped because its voice is missing" >&2
+            exit 1
+          fi
+          if ! grep -q 'test result: ok. 3 passed' "$log"; then
+            echo "expected exactly 3 real-voice stream tests to run" >&2
+            exit 1
+          fi
 
   # libdengjen (crates/frontends/capi) depends on nearly the whole crate graph, so this
   # filters on all of crates/** rather than a narrow subset -- a hand-picked shorter list

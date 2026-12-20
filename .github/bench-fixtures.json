@@ -1,11 +1,17 @@
 {
-  "tag": "bench-fixtures-v1",
+  "tag": "bench-fixtures-v2",
   "fixtures": [
     {
       "name": "piper-std",
       "asset": "piper-std.tar.gz",
       "sha256": "acfb8bef855785baa77e7bbc6037ef4fd642904538f9af34e68ea98cbbeaef85",
       "dest": "crates/dengjen/synth/models/std"
+    },
+    {
+      "name": "piper-rt",
+      "asset": "piper-rt.tar.gz",
+      "sha256": "0d89811626016568330f698abdc55426d599c522cab267e396a4078625058f23",
+      "dest": "crates/dengjen/synth/models/rt"
     },
     {
       "name": "kokoro",
