@@ -520,7 +520,6 @@ dependencies = [
  "dengjen-audio-ops",
  "dengjen-tts-core",
  "flume",
- "once_cell",
  "rayon",
  "serde_json",
  "tracing",
