@@ -75,8 +75,9 @@ impl RuntimeSetup {
 
     /// Loads ONNX Runtime from the shared library at `path` instead of the default one.
     ///
-    /// A process loads one library. [`initialize`] refuses a `path` other than the one an earlier
-    /// setup loaded. It cannot detect a library loaded by calling `ort` directly.
+    /// A process loads one library. [`initialize`] refuses a `path` that names another file than
+    /// the one an earlier setup loaded. It cannot detect a library loaded by calling `ort`
+    /// directly or by converting a [`RuntimeSetupError`] to an [`ort::Error`].
     #[cfg(feature = "ort-dylib")]
     pub fn with_library(self, path: PathBuf) -> Self {
         Self {
@@ -91,7 +92,7 @@ impl RuntimeSetup {
         let path = library_to_load(self.library.as_deref(), loaded)?;
         match ort::init_from(&path) {
             Ok(builder) => {
-                LOADED_LIBRARY.get_or_init(|| path);
+                record_library(&LOADED_LIBRARY, &path);
                 Ok(builder)
             }
             Err(source) => Err(RuntimeSetupError::LoadLibrary { path, source }),
@@ -119,6 +120,11 @@ impl RuntimeSetup {
 }
 
 #[cfg(feature = "ort-dylib")]
+fn record_library(loaded: &OnceLock<PathBuf>, path: &Path) {
+    loaded.get_or_init(|| library_file(path));
+}
+
+#[cfg(feature = "ort-dylib")]
 fn library_to_load(
     requested: Option<&Path>,
     loaded: Option<&Path>,
@@ -137,15 +143,22 @@ fn library_to_load(
 
 #[cfg(feature = "ort-dylib")]
 fn same_library(one: &Path, other: &Path) -> bool {
-    let (one, other) = (located(one), located(other));
-    let both_located = one.is_absolute() && other.is_absolute();
-    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
-    one == other
-        || both_located && canonical(&one).is_some_and(|path| canonical(&other) == Some(path))
+    library_file(one) == library_file(other)
+}
+
+/// The file that `path` names now, with links and relative parts resolved when it exists. A bare
+/// name that is not beside the executable stays as it is, because the system loader searches
+/// for it.
+#[cfg(feature = "ort-dylib")]
+fn library_file(path: &Path) -> PathBuf {
+    let path = located(path);
+    let bare = path.parent() == Some(Path::new(""));
+    let resolved = (!bare).then(|| std::fs::canonicalize(&path).ok());
+    resolved.flatten().unwrap_or(path)
 }
 
 /// Where `ort` looks for `path`: a relative one beside the executable when it exists there.
-/// Otherwise the system loader searches for it and `path` stays as it is.
+/// Otherwise `path` stays as it is.
 #[cfg(feature = "ort-dylib")]
 fn located(path: &Path) -> PathBuf {
     std::env::current_exe()
@@ -239,9 +252,11 @@ impl std::error::Error for RuntimeSetupError {
 ///
 /// # Panics
 ///
-/// With `ort-dylib`, panics when no ONNX Runtime library is loaded and the default one cannot be
-/// loaded, because `ort` needs a library to create an [`ort::Error`]. `initialize` can return
-/// `LoadLibrary` in that state, so handle that variant before converting.
+/// With `ort-dylib`, converting a variant other than `Build` and `Session` needs a loaded ONNX
+/// Runtime library, because `ort` uses it to create an [`ort::Error`]. When none is loaded, the
+/// conversion loads the default one, and panics when that fails. The process keeps that library:
+/// a later `initialize` with another one succeeds without loading it. `initialize` can return
+/// `LoadLibrary` with no library loaded, so handle that variant before converting.
 impl From<RuntimeSetupError> for ort::Error {
     fn from(error: RuntimeSetupError) -> Self {
         match error {
@@ -334,8 +349,9 @@ mod tests {
 
     #[cfg(feature = "ort-dylib")]
     mod library {
-        use crate::runtime::{default_library, library_to_load, RuntimeSetupError};
+        use crate::runtime::{default_library, library_to_load, record_library, RuntimeSetupError};
         use std::path::Path;
+        use std::sync::OnceLock;
 
         #[test]
         fn rule167_a_second_library_is_refused() {
@@ -381,6 +397,39 @@ mod tests {
                 result,
                 Err(RuntimeSetupError::LibraryAlreadyLoaded { .. })
             ));
+        }
+
+        #[test]
+        fn rule167_a_relative_path_with_a_directory_is_looked_up_in_the_current_directory() {
+            let in_current_dir = std::env::current_dir().unwrap().join("Cargo.toml");
+            let loaded = Path::new("./Cargo.toml");
+            assert_eq!(
+                library_to_load(Some(&in_current_dir), Some(loaded)).unwrap(),
+                loaded
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn rule167_the_loaded_library_is_the_file_a_link_named_at_load_time() {
+            use std::os::unix::fs::symlink;
+            let dir = tempfile::tempdir().unwrap();
+            let [old, new, link] = ["old.so", "new.so", "ort.so"].map(|name| dir.path().join(name));
+            std::fs::write(&old, b"").unwrap();
+            std::fs::write(&new, b"").unwrap();
+            symlink(&old, &link).unwrap();
+            let recorded = OnceLock::new();
+            record_library(&recorded, &link);
+            let loaded = recorded.get().unwrap();
+            std::fs::remove_file(&link).unwrap();
+            symlink(&new, &link).unwrap();
+            assert_eq!(library_to_load(Some(&old), Some(loaded)).unwrap(), *loaded);
+            for requested in [&new, &link] {
+                assert!(matches!(
+                    library_to_load(Some(requested), Some(loaded)),
+                    Err(RuntimeSetupError::LibraryAlreadyLoaded { .. })
+                ));
+            }
         }
 
         #[test]

@@ -170,14 +170,19 @@ mod unix {
             let inside = base.join("inside.bin");
             let outside = tmp.path().join("outside.bin");
             std::thread::spawn(move || {
-                let mut to_outside = true;
+                let mut swaps = 0u32;
                 while !stop.load(Ordering::SeqCst) {
-                    let target = if to_outside { &outside } else { &inside };
+                    let target = if swaps.is_multiple_of(2) {
+                        &outside
+                    } else {
+                        &inside
+                    };
                     let tmp_link = link.with_extension("swap");
                     symlink(target, &tmp_link).unwrap();
                     fs::rename(&tmp_link, &link).unwrap();
-                    to_outside = !to_outside;
+                    swaps = swaps.wrapping_add(1);
                 }
+                swaps
             })
         };
 
@@ -192,7 +197,8 @@ mod unix {
             iterations += 1;
         }
         stop.store(true, Ordering::SeqCst);
-        flipper.join().unwrap();
+        let swaps = flipper.join().unwrap();
+        assert!(swaps > 0, "the link was never swapped");
         assert!(iterations > 0);
         assert!(
             inside_reads > 0,

@@ -165,14 +165,19 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
     let flipper = {
         let (stop, link) = (Arc::clone(&stop), link.clone());
         std::thread::spawn(move || {
-            let mut to_outside = true;
+            let mut swaps = 0u32;
             while !stop.load(Ordering::SeqCst) {
-                let target = if to_outside { &outside } else { &inside };
+                let target = if swaps.is_multiple_of(2) {
+                    &outside
+                } else {
+                    &inside
+                };
                 let staged = link.with_extension("swap");
                 symlink(target, &staged).unwrap();
                 fs::rename(&staged, &link).unwrap();
-                to_outside = !to_outside;
+                swaps = swaps.wrapping_add(1);
             }
+            swaps
         })
     };
 
@@ -186,7 +191,8 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
         iterations += 1;
     }
     stop.store(true, Ordering::SeqCst);
-    flipper.join().unwrap();
+    let swaps = flipper.join().unwrap();
+    assert!(swaps > 0, "the link was never swapped");
     assert!(
         inside_reads > 0,
         "no read succeeded in {iterations} attempts"
