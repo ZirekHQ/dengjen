@@ -5,7 +5,7 @@ use dengjen_core::{read_within, ConfinedReadError};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -162,12 +162,12 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
     symlink(&inside, &link).unwrap();
 
     let stop = Arc::new(AtomicBool::new(false));
+    let swaps = Arc::new(AtomicU32::new(0));
     let flipper = {
-        let (stop, link) = (Arc::clone(&stop), link.clone());
+        let (stop, swaps, link) = (Arc::clone(&stop), Arc::clone(&swaps), link.clone());
         std::thread::spawn(move || {
-            let mut swaps = 0u32;
             while !stop.load(Ordering::SeqCst) {
-                let target = if swaps.is_multiple_of(2) {
+                let target = if swaps.load(Ordering::SeqCst).is_multiple_of(2) {
                     &outside
                 } else {
                     &inside
@@ -175,15 +175,16 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
                 let staged = link.with_extension("swap");
                 symlink(target, &staged).unwrap();
                 fs::rename(&staged, &link).unwrap();
-                swaps = swaps.wrapping_add(1);
+                swaps.fetch_add(1, Ordering::SeqCst);
             }
-            swaps
         })
     };
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let (mut iterations, mut inside_reads) = (0u32, 0u32);
-    while (iterations < 3000 || inside_reads == 0) && Instant::now() < deadline {
+    while (iterations < 3000 || inside_reads == 0 || swaps.load(Ordering::SeqCst) == 0)
+        && Instant::now() < deadline
+    {
         if let Ok(bytes) = read_within(&base, "d/model.bin") {
             assert_eq!(bytes, b"INSIDE", "outside bytes leaked through the race");
             inside_reads += 1;
@@ -191,8 +192,11 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
         iterations += 1;
     }
     stop.store(true, Ordering::SeqCst);
-    let swaps = flipper.join().unwrap();
-    assert!(swaps > 0, "the link was never swapped");
+    flipper.join().unwrap();
+    assert!(
+        swaps.load(Ordering::SeqCst) > 0,
+        "the link was never swapped"
+    );
     assert!(
         inside_reads > 0,
         "no read succeeded in {iterations} attempts"

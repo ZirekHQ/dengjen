@@ -154,7 +154,7 @@ mod unix {
 
     #[test]
     fn rule089_sec005_swapping_a_symlink_during_reads_never_returns_outside_bytes() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         use std::sync::Arc;
 
         let (tmp, base) = base_dir();
@@ -164,15 +164,15 @@ mod unix {
         symlink(base.join("inside.bin"), &link).unwrap();
 
         let stop = Arc::new(AtomicBool::new(false));
+        let swaps = Arc::new(AtomicU32::new(0));
         let flipper = {
-            let stop = Arc::clone(&stop);
+            let (stop, swaps) = (Arc::clone(&stop), Arc::clone(&swaps));
             let link = link.clone();
             let inside = base.join("inside.bin");
             let outside = tmp.path().join("outside.bin");
             std::thread::spawn(move || {
-                let mut swaps = 0u32;
                 while !stop.load(Ordering::SeqCst) {
-                    let target = if swaps.is_multiple_of(2) {
+                    let target = if swaps.load(Ordering::SeqCst).is_multiple_of(2) {
                         &outside
                     } else {
                         &inside
@@ -180,16 +180,17 @@ mod unix {
                     let tmp_link = link.with_extension("swap");
                     symlink(target, &tmp_link).unwrap();
                     fs::rename(&tmp_link, &link).unwrap();
-                    swaps = swaps.wrapping_add(1);
+                    swaps.fetch_add(1, Ordering::SeqCst);
                 }
-                swaps
             })
         };
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let mut iterations = 0u32;
         let mut inside_reads = 0u32;
-        while (iterations < 3000 || inside_reads == 0) && std::time::Instant::now() < deadline {
+        while (iterations < 3000 || inside_reads == 0 || swaps.load(Ordering::SeqCst) == 0)
+            && std::time::Instant::now() < deadline
+        {
             if let Ok(bytes) = read_within(&base, "model.bin") {
                 assert_eq!(bytes, b"INSIDE", "outside bytes leaked through the race");
                 inside_reads += 1;
@@ -197,8 +198,11 @@ mod unix {
             iterations += 1;
         }
         stop.store(true, Ordering::SeqCst);
-        let swaps = flipper.join().unwrap();
-        assert!(swaps > 0, "the link was never swapped");
+        flipper.join().unwrap();
+        assert!(
+            swaps.load(Ordering::SeqCst) > 0,
+            "the link was never swapped"
+        );
         assert!(iterations > 0);
         assert!(
             inside_reads > 0,
