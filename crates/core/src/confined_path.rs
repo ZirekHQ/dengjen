@@ -143,12 +143,11 @@ fn resolve(path: &Path, hops: u8) -> io::Result<PathBuf> {
 
 fn resolve_missing(path: &Path, hops: u8) -> io::Result<PathBuf> {
     let parent = path.parent().ok_or_else(unresolvable)?;
-    match link_target(path)? {
+    let name = path.file_name().ok_or_else(unresolvable)?;
+    // Without the trailing `/` or `/.` that `path` may have, which would make the lookup follow the link.
+    match link_target(&parent.join(name))? {
         Some(target) => follow_dangling_link(parent, &target, hops),
-        None => {
-            let name = path.file_name().ok_or_else(unresolvable)?;
-            Ok(resolve(parent, hops)?.join(name))
-        }
+        None => Ok(resolve(parent, hops)?.join(name)),
     }
 }
 

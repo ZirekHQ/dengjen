@@ -236,6 +236,12 @@ impl std::error::Error for RuntimeSetupError {
 }
 
 /// Lets callers that return `ort::Result` propagate a setup failure with `?`.
+///
+/// # Panics
+///
+/// With `ort-dylib`, panics when no ONNX Runtime library is loaded and the default one cannot be
+/// loaded, because `ort` needs a library to create an [`ort::Error`]. `initialize` can return
+/// `LoadLibrary` in that state, so handle that variant before converting.
 impl From<RuntimeSetupError> for ort::Error {
     fn from(error: RuntimeSetupError) -> Self {
         match error {

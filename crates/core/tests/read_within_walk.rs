@@ -178,7 +178,7 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let (mut iterations, mut inside_reads) = (0u32, 0u32);
-    while iterations < 3000 && Instant::now() < deadline {
+    while (iterations < 3000 || inside_reads == 0) && Instant::now() < deadline {
         if let Ok(bytes) = read_within(&base, "d/model.bin") {
             assert_eq!(bytes, b"INSIDE", "outside bytes leaked through the race");
             inside_reads += 1;

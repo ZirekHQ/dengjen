@@ -184,7 +184,7 @@ mod unix {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let mut iterations = 0u32;
         let mut inside_reads = 0u32;
-        while iterations < 3000 && std::time::Instant::now() < deadline {
+        while (iterations < 3000 || inside_reads == 0) && std::time::Instant::now() < deadline {
             if let Ok(bytes) = read_within(&base, "model.bin") {
                 assert_eq!(bytes, b"INSIDE", "outside bytes leaked through the race");
                 inside_reads += 1;

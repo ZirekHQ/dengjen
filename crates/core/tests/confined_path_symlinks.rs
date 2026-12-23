@@ -189,6 +189,20 @@ mod unix {
     }
 
     #[test]
+    fn rule089_sec005_dangling_symlink_named_as_a_directory_is_still_followed() {
+        let f = fixture();
+        symlink(f.outside.join("later"), f.base.join("out")).unwrap();
+        symlink("out/", f.base.join("chain")).unwrap();
+        symlink("later", f.base.join("in")).unwrap();
+        for value in ["out/", "out/.", "out//", "chain", "chain/"] {
+            assert_eq!(escape(&f.base, value).relative(), value);
+        }
+        for value in ["in/", "in/.", "missing/"] {
+            assert_eq!(resolve_within(&f.base, value).unwrap(), f.base.join(value));
+        }
+    }
+
+    #[test]
     fn rule089_sec005_dangling_symlink_pointing_inside_passes_unresolved() {
         let f = fixture();
         symlink(f.base.join("later.onnx"), f.base.join("model.onnx")).unwrap();
