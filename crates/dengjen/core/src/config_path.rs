@@ -9,18 +9,24 @@ use std::path::{Path, PathBuf};
 /// call only.
 pub fn resolve_within(base_dir: &Path, field: &str, relative: &str) -> DengjenResult<PathBuf> {
     dengjen_core::resolve_within(base_dir, relative)
-        .map_err(|error| DengjenError::InvalidConfiguration(rejection(field, relative, &error)))
+        .map_err(|error| rejection(field, relative, error))
 }
 
-fn rejection(field: &str, relative: &str, error: &ResolveWithinError) -> String {
+fn rejection(field: &str, relative: &str, error: ResolveWithinError) -> DengjenError {
     match error {
-        ResolveWithinError::Escapes(_) => format!(
+        ResolveWithinError::Escapes(_) => DengjenError::InvalidConfiguration(format!(
             "`{field}` must be a relative path inside the voice directory, also after following symlinks, got `{relative}`"
-        ),
+        )),
         ResolveWithinError::Unresolvable { source, .. } => {
-            format!("`{field}` path `{relative}` cannot be resolved in the voice directory: {source}")
+            DengjenError::InvalidConfiguration(format!(
+                "`{field}` path `{relative}` cannot be resolved in the voice directory"
+            ))
+            .with_source(source)
         }
-        other => format!("`{field}` path `{relative}` was refused: {other}"),
+        other => {
+            DengjenError::InvalidConfiguration(format!("`{field}` path `{relative}` was refused"))
+                .with_source(other)
+        }
     }
 }
 
@@ -72,14 +78,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_uninspectable_path_reports_its_cause() {
+    fn an_uninspectable_path_keeps_its_cause_out_of_the_message() {
         let file = std::env::current_exe().unwrap();
         let name = file.file_name().unwrap().to_str().unwrap();
         let relative = format!("{name}/model.onnx");
         let error = resolve_within(file.parent().unwrap(), "model_path", &relative).unwrap_err();
-        let prefix =
-            format!("`model_path` path `{relative}` cannot be resolved in the voice directory: ");
-        assert!(matches!(error, DengjenError::InvalidConfiguration(message)
-            if message.starts_with(&prefix) && message.len() > prefix.len()));
+        assert!(matches!(
+            error.kind(),
+            DengjenError::InvalidConfiguration(_)
+        ));
+        assert_eq!(
+            error.message(),
+            format!("`model_path` path `{relative}` cannot be resolved in the voice directory")
+        );
+        let cause = std::error::Error::source(&error).expect("a cause");
+        let cause = cause
+            .downcast_ref::<std::io::Error>()
+            .expect("an io::Error");
+        assert_eq!(cause.kind(), std::io::ErrorKind::NotADirectory);
     }
 }

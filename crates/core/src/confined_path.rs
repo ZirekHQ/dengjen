@@ -123,13 +123,18 @@ fn resolved_target_is_inside(base_dir: &Path, target: &Path) -> io::Result<bool>
     Ok(resolve(target, MAX_LINK_HOPS)?.starts_with(base))
 }
 
-/// The canonical form of `path`'s deepest existing ancestor, with the missing rest appended.
-fn resolve(path: &Path, hops: u8) -> io::Result<PathBuf> {
-    let path = if path.as_os_str().is_empty() {
+/// `path`, or the current directory when `path` is empty.
+pub(crate) fn or_current_dir(path: &Path) -> &Path {
+    if path.as_os_str().is_empty() {
         Path::new(".")
     } else {
         path
-    };
+    }
+}
+
+/// The canonical form of `path`'s deepest existing ancestor, with the missing rest appended.
+fn resolve(path: &Path, hops: u8) -> io::Result<PathBuf> {
+    let path = or_current_dir(path);
     match fs::canonicalize(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => resolve_missing(path, hops),
         other => other,

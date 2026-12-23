@@ -72,6 +72,9 @@ impl Iterator for RealtimeSpeechStream {
             return None;
         }
         let item = self.items.recv().ok()?;
+        if self.cancel_token.is_cancelled() {
+            return None;
+        }
         let index = self.next_index;
         self.next_index += 1;
         Some(

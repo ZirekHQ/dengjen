@@ -74,6 +74,12 @@ fn rule089_sec005_missing_base_is_an_io_not_found_error() {
 }
 
 #[test]
+fn rule089_sec005_an_empty_base_is_the_current_directory() {
+    let expected = fs::read("Cargo.toml").unwrap();
+    assert_eq!(read_within("".as_ref(), "Cargo.toml").unwrap(), expected);
+}
+
+#[test]
 fn rule089_sec005_directory_target_is_an_io_error() {
     let (_tmp, base) = base_dir();
     fs::create_dir(base.join("sub")).unwrap();
@@ -168,10 +174,8 @@ mod unix {
                 while !stop.load(Ordering::SeqCst) {
                     let target = if to_outside { &outside } else { &inside };
                     let tmp_link = link.with_extension("swap");
-                    let _ = fs::remove_file(&tmp_link);
-                    if symlink(target, &tmp_link).is_ok() {
-                        let _ = fs::rename(&tmp_link, &link);
-                    }
+                    symlink(target, &tmp_link).unwrap();
+                    fs::rename(&tmp_link, &link).unwrap();
                     to_outside = !to_outside;
                 }
             })

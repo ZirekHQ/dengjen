@@ -56,8 +56,7 @@ fn rule156_load_voice_with_rejects_a_non_string_model_type_without_calling_the_l
 }
 
 fn rt(body: Vec<f32>, chunk: usize, rate: usize, channels: usize) -> (Items, Items) {
-    let sentence = |b: &Vec<f32>| Sentence::audio(b.clone());
-    let (s, _) = Fake::new(vec![sentence(&body)])
+    let (s, _) = Fake::new(vec![Sentence::chunks_of(body, chunk)])
         .with_format(rate, channels)
         .synth();
     (lazy(&s, None), realtime(&s, None, chunk))

@@ -19,12 +19,14 @@ These tests pin the behaviour of the crate through its public API.
 
     cargo test -p dengjen-tts
 
-`real_voices.rs` needs two Piper voices in `models/`, or in the folder that `DENGJEN_TTS_TEST_VOICES` names:
+`real_voices.rs` needs two Piper voices in `crates/dengjen/synth/models/`, or in the folder that `DENGJEN_TTS_TEST_VOICES` names:
 
 - `std/model.onnx` and `std/model.onnx.json`
 - `rt/encoder.onnx`, `rt/decoder.onnx` and `rt/config.json`
 
-A test prints a line that starts with `skipping: no voice files` and passes only when the variable is unset and no file of its voice exists. An incomplete voice fails the test.
+A test prints a line that starts with `skipping: no voice files` and passes only when the variable is unset and no file of its voice exists. An incomplete voice fails the test. To see the skip lines, run:
+
+    cargo test -p dengjen-tts --test real_voices -- --nocapture
 
 ## Add a case
 

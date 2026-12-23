@@ -11,41 +11,38 @@ pub(crate) use portable::open_beneath;
 #[cfg(unix)]
 mod unix {
     use crate::confined_path::MAX_LINK_HOPS;
-    use rustix::fs::{openat, readlinkat, Mode, OFlags, CWD};
+    use rustix::fs::{fstat, openat, readlinkat, stat, Mode, OFlags, CWD};
     use rustix::io::Errno;
     use std::collections::VecDeque;
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
     use std::io;
     use std::os::fd::OwnedFd;
-    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::{Component, Path, PathBuf};
 
     const PARENT: &str = "..";
+    const CURRENT: &str = ".";
 
     /// Walks `relative` one component at a time from an open handle on `base_dir`, never letting
     /// the kernel follow a symlink. A symlink is read and followed only while its target stays
-    /// beneath `base_dir`; an absolute target counts as beneath when it starts with `base_dir`,
-    /// as given or canonical. The opened file must be a regular file.
+    /// beneath `base_dir`; an absolute target counts as beneath when one of its leading
+    /// directories is `base_dir` itself, under any name. The opened file must be a regular file.
     pub(crate) fn open_beneath(base_dir: &Path, relative: &str) -> io::Result<Option<File>> {
         let base_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let base = openat(CWD, base_dir, base_flags, Mode::empty())?;
         let mut walk = Walk {
-            anchors: [
-                std::fs::canonicalize(base_dir)?,
-                std::path::absolute(base_dir)?,
-            ],
             base,
             dirs: Vec::new(),
             pending: VecDeque::new(),
             hops: MAX_LINK_HOPS,
         };
-        walk.push_front(Path::new(relative));
+        let relative = Path::new(relative);
+        walk.push_front(relative, names_directory(relative));
         walk.run()
     }
 
     struct Walk {
-        anchors: [PathBuf; 2],
         base: OwnedFd,
         dirs: Vec<OwnedFd>,
         pending: VecDeque<OsString>,
@@ -73,6 +70,9 @@ mod unix {
         fn step(&mut self, name: &OsStr) -> io::Result<Step> {
             if name == PARENT {
                 return Ok(self.leave_directory());
+            }
+            if name == CURRENT {
+                return Ok(Step::Continue);
             }
             let last = self.pending.is_empty();
             let flags = if last {
@@ -104,32 +104,39 @@ mod unix {
             };
             self.hops = self.hops.checked_sub(1).ok_or(Errno::LOOP)?;
             let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
+            let as_directory = names_directory(&target);
             if !target.is_absolute() {
-                self.push_front(&target);
+                self.push_front(&target, as_directory);
                 return Ok(Step::Continue);
             }
-            let Some(rest) = self.below_anchor(&target) else {
+            let Some(rest) = self.below_base(&target)? else {
                 return Ok(Step::Escapes);
             };
             self.dirs.clear();
-            self.push_front(&rest);
+            self.push_front(rest, as_directory);
             Ok(Step::Continue)
         }
 
-        fn below_anchor(&self, target: &Path) -> Option<PathBuf> {
-            self.anchors
-                .iter()
-                .find_map(|anchor| target.strip_prefix(anchor).ok())
-                .map(Path::to_path_buf)
+        fn below_base<'a>(&self, target: &'a Path) -> io::Result<Option<&'a Path>> {
+            let base = fstat(&self.base)?;
+            let is_base = |path: &&Path| {
+                stat(*path)
+                    .is_ok_and(|found| (found.st_dev, found.st_ino) == (base.st_dev, base.st_ino))
+            };
+            Ok(target
+                .ancestors()
+                .find(is_base)
+                .and_then(|ancestor| target.strip_prefix(ancestor).ok()))
         }
 
-        fn push_front(&mut self, path: &Path) {
+        fn push_front(&mut self, path: &Path, as_directory: bool) {
             let names = path.components().filter_map(|component| match component {
                 Component::Normal(name) => Some(name.to_os_string()),
                 Component::ParentDir => Some(OsString::from(PARENT)),
                 _ => None,
             });
             names
+                .chain(as_directory.then(|| OsString::from(CURRENT)))
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
@@ -139,6 +146,12 @@ mod unix {
         fn current(&self) -> &OwnedFd {
             self.dirs.last().unwrap_or(&self.base)
         }
+    }
+
+    /// Whether `path` ends in `/` or `/.`, which [`Path::components`] drops.
+    fn names_directory(path: &Path) -> bool {
+        let bytes = path.as_os_str().as_bytes();
+        bytes.ends_with(b"/") || bytes.ends_with(b"/.")
     }
 
     fn may_be_symlink(error: Errno) -> bool {

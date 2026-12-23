@@ -20,7 +20,10 @@ fields are `audio` (sample rate), `inference`
 tone symbol vocabularies), and `model_path`; `phonemizer` selects the phonemization backend and
 must be one of `{"type": "espeak", "voice": "<espeak-ng voice name>"}` (covers English, Spanish,
 French, Japanese, Korean) or `{"type": "pinyin", "model_dir": "<g2pW model directory>"}`
-(Chinese, with real tone extraction — requires building with the `pinyin` feature).
+(Chinese, with real tone extraction — requires building with the `pinyin` feature). `model_path` and
+`model_dir` are relative to the voice directory. The voice fails to load when one of them is
+absolute, contains a `..` component, leads out of the voice directory through a symlink, or cannot
+be inspected.
 
 == CLI
 

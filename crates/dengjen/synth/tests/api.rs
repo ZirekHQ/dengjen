@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 #[test]
 fn default_batch_size_is_the_core_count_capped_at_four() {
-    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
     assert_eq!(dengjen_tts::default_batch_size().get(), cores.clamp(1, 4));
 }
 

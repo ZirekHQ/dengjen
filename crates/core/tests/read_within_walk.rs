@@ -60,6 +60,65 @@ fn sec005_chained_links_inside_the_base_are_read() {
 }
 
 #[test]
+fn sec005_an_absolute_link_through_another_alias_of_the_base_is_read() {
+    let (tmp, base) = base_dir();
+    fs::write(base.join("real.bin"), b"alias").unwrap();
+    let alias = tmp.path().join("alias");
+    symlink(&base, &alias).unwrap();
+    symlink(alias.join("real.bin"), base.join("link.bin")).unwrap();
+    assert_eq!(read_within(&base, "link.bin").unwrap(), b"alias");
+}
+
+#[test]
+fn sec005_a_parent_step_after_another_alias_of_the_base_is_rejected() {
+    let (tmp, base) = base_dir();
+    fs::write(tmp.path().join("secret.bin"), b"secret").unwrap();
+    let alias = tmp.path().join("alias");
+    symlink(&base, &alias).unwrap();
+    symlink(alias.join("../secret.bin"), base.join("link.bin")).unwrap();
+    assert_escapes(&base, "link.bin");
+}
+
+#[test]
+fn sec005_a_link_that_names_a_file_as_a_directory_is_an_io_error() {
+    let (_tmp, base) = base_dir();
+    fs::write(base.join("real.bin"), b"real").unwrap();
+    let absolute = format!("{}/real.bin/", base.display());
+    for target in ["real.bin/", "real.bin/.", absolute.as_str()] {
+        let link = base.join("link.bin");
+        symlink(target, &link).unwrap();
+        let outcome = read_within(&base, "link.bin");
+        assert!(
+            matches!(outcome, Err(ConfinedReadError::Io { .. })),
+            "{target}: {outcome:?}"
+        );
+        fs::remove_file(link).unwrap();
+    }
+}
+
+#[test]
+fn sec005_a_relative_path_that_names_a_file_as_a_directory_is_an_io_error() {
+    let (_tmp, base) = base_dir();
+    fs::write(base.join("real.bin"), b"real").unwrap();
+    for relative in ["real.bin/", "real.bin/."] {
+        let outcome = read_within(&base, relative);
+        assert!(
+            matches!(outcome, Err(ConfinedReadError::Io { .. })),
+            "{relative}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn sec005_a_directory_link_with_a_trailing_slash_is_followed() {
+    let (_tmp, base) = base_dir();
+    fs::create_dir(base.join("real")).unwrap();
+    fs::write(base.join("real/m.bin"), b"slash").unwrap();
+    symlink("real/", base.join("d")).unwrap();
+    assert_eq!(read_within(&base, "d/m.bin").unwrap(), b"slash");
+}
+
+#[test]
 fn sec005_link_loop_is_an_io_error() {
     let (_tmp, base) = base_dir();
     symlink("b", base.join("a")).unwrap();
@@ -110,10 +169,8 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
             while !stop.load(Ordering::SeqCst) {
                 let target = if to_outside { &outside } else { &inside };
                 let staged = link.with_extension("swap");
-                let _ = fs::remove_file(&staged);
-                if symlink(target, &staged).is_ok() {
-                    let _ = fs::rename(&staged, &link);
-                }
+                symlink(target, &staged).unwrap();
+                fs::rename(&staged, &link).unwrap();
                 to_outside = !to_outside;
             }
         })

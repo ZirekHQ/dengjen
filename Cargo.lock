@@ -845,6 +845,8 @@ dependencies = [
  "rustix",
  "same-file",
  "tempfile",
+ "tracing",
+ "tracing-test",
  "workspace-hack",
 ]
 

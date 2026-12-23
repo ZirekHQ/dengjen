@@ -1,6 +1,6 @@
 //! Confined reads of files named in voice configs (RULE-089, SEC-005): race-free on Unix.
 
-use crate::confined_path::{lexically_confined, PathEscapesBase};
+use crate::confined_path::{lexically_confined, or_current_dir, PathEscapesBase};
 use crate::open_beneath::open_beneath;
 use std::fmt;
 use std::fs::File;
@@ -36,7 +36,8 @@ impl std::error::Error for ConfinedReadError {
     }
 }
 
-/// Reads the whole regular file at `relative` inside `base_dir`.
+/// Reads the whole regular file at `relative` inside `base_dir`. An empty `base_dir` is the
+/// current directory.
 ///
 /// `relative` must pass the lexical checks of [`crate::resolve_within`]. Symlinks inside
 /// `base_dir` are followed while their targets stay inside it. On Unix the file is opened one
@@ -49,7 +50,7 @@ pub fn read_within(base_dir: &Path, relative: &str) -> Result<Vec<u8>, ConfinedR
         path: joined.clone(),
         source,
     };
-    let mut file = open_beneath(base_dir, relative)
+    let mut file = open_beneath(or_current_dir(base_dir), relative)
         .map_err(io_error)?
         .ok_or_else(|| ConfinedReadError::Escapes(PathEscapesBase::new(relative)))?;
     read_to_end(&mut file).map_err(io_error)

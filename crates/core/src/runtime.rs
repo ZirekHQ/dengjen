@@ -7,7 +7,7 @@ use ort::session::builder::{AutoDevicePolicy, SessionBuilder};
 use ort::session::Session;
 use std::fmt;
 #[cfg(feature = "ort-dylib")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 const DEFAULT_ENVIRONMENT_NAME: &str = "dengjen";
@@ -18,10 +18,13 @@ const LIBRARY_PATH_VARIABLE: &str = "ORT_DYLIB_PATH";
 struct Installed {
     environment: Environment,
     session_providers: Vec<ExecutionProviderDispatch>,
+    environment_has_session_providers: bool,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
 static ENVIRONMENT_INIT: Mutex<()> = Mutex::new(());
+#[cfg(feature = "ort-dylib")]
+static LOADED_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 
 fn environment_guard() -> MutexGuard<'static, ()> {
     lock_ignoring_poison(&ENVIRONMENT_INIT)
@@ -71,6 +74,9 @@ impl RuntimeSetup {
     }
 
     /// Loads ONNX Runtime from the shared library at `path` instead of the default one.
+    ///
+    /// A process loads one library. [`initialize`] refuses a `path` other than the one an earlier
+    /// setup loaded. It cannot detect a library loaded by calling `ort` directly.
     #[cfg(feature = "ort-dylib")]
     pub fn with_library(self, path: PathBuf) -> Self {
         Self {
@@ -81,8 +87,15 @@ impl RuntimeSetup {
 
     #[cfg(feature = "ort-dylib")]
     fn builder(&self) -> Result<EnvironmentBuilder, RuntimeSetupError> {
-        let path = self.library.clone().unwrap_or_else(default_library);
-        ort::init_from(&path).map_err(|source| RuntimeSetupError::LoadLibrary { path, source })
+        let loaded = LOADED_LIBRARY.get().map(PathBuf::as_path);
+        let path = library_to_load(self.library.as_deref(), loaded)?;
+        match ort::init_from(&path) {
+            Ok(builder) => {
+                LOADED_LIBRARY.get_or_init(|| path);
+                Ok(builder)
+            }
+            Err(source) => Err(RuntimeSetupError::LoadLibrary { path, source }),
+        }
     }
 
     #[cfg(not(feature = "ort-dylib"))]
@@ -100,8 +113,46 @@ impl RuntimeSetup {
         Ok(Installed {
             environment,
             session_providers: self.providers,
+            environment_has_session_providers: true,
         })
     }
+}
+
+#[cfg(feature = "ort-dylib")]
+fn library_to_load(
+    requested: Option<&Path>,
+    loaded: Option<&Path>,
+) -> Result<PathBuf, RuntimeSetupError> {
+    match (requested, loaded) {
+        (Some(requested), Some(loaded)) if !same_library(requested, loaded) => {
+            Err(RuntimeSetupError::LibraryAlreadyLoaded {
+                loaded: loaded.to_path_buf(),
+                requested: requested.to_path_buf(),
+            })
+        }
+        (_, Some(path)) | (Some(path), None) => Ok(path.to_path_buf()),
+        (None, None) => Ok(default_library()),
+    }
+}
+
+#[cfg(feature = "ort-dylib")]
+fn same_library(one: &Path, other: &Path) -> bool {
+    let (one, other) = (located(one), located(other));
+    let both_located = one.is_absolute() && other.is_absolute();
+    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+    one == other
+        || both_located && canonical(&one).is_some_and(|path| canonical(&other) == Some(path))
+}
+
+/// Where `ort` looks for `path`: a relative one beside the executable when it exists there.
+/// Otherwise the system loader searches for it and `path` stays as it is.
+#[cfg(feature = "ort-dylib")]
+fn located(path: &Path) -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|executable| Some(executable.parent()?.join(path)))
+        .filter(|beside| beside.exists())
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The library ONNX Runtime itself would load: `ORT_DYLIB_PATH` when set and not empty,
@@ -132,6 +183,9 @@ pub enum RuntimeSetupError {
         path: PathBuf,
         source: ort::LoadDynamicError,
     },
+    /// An earlier setup loaded another shared library, which stays loaded for the process.
+    #[cfg(feature = "ort-dylib")]
+    LibraryAlreadyLoaded { loaded: PathBuf, requested: PathBuf },
     /// ONNX Runtime refused to build the environment.
     Build(ort::Error),
     /// ONNX Runtime refused to create or configure a session builder.
@@ -147,6 +201,13 @@ impl fmt::Display for RuntimeSetupError {
                 f,
                 "failed to load onnxruntime from `{}`: {source}",
                 path.display()
+            ),
+            #[cfg(feature = "ort-dylib")]
+            Self::LibraryAlreadyLoaded { loaded, requested } => write!(
+                f,
+                "cannot load onnxruntime from `{}`: the process already loaded it from `{}`",
+                requested.display(),
+                loaded.display()
             ),
             Self::Build(source) => {
                 write!(f, "failed to build the onnxruntime environment: {source}")
@@ -167,6 +228,8 @@ impl std::error::Error for RuntimeSetupError {
             Self::AlreadyInitialized => None,
             #[cfg(feature = "ort-dylib")]
             Self::LoadLibrary { source, .. } => Some(source),
+            #[cfg(feature = "ort-dylib")]
+            Self::LibraryAlreadyLoaded { .. } => None,
             Self::Build(source) | Self::Session(source) => Some(source),
         }
     }
@@ -186,7 +249,8 @@ impl From<RuntimeSetupError> for ort::Error {
 ///
 /// Building and installing hold one lock, so no other initializer and no lazy
 /// [`environment`] call can install an environment in between. Fails with
-/// [`RuntimeSetupError::AlreadyInitialized`] when one is already in place, and with the
+/// [`RuntimeSetupError::AlreadyInitialized`] when one is already in place, with
+/// `LibraryAlreadyLoaded` when `setup` names another library than the loaded one, and with the
 /// load or build error when ONNX Runtime refuses the setup.
 pub fn initialize(setup: RuntimeSetup) -> Result<(), RuntimeSetupError> {
     let _guard = environment_guard();
@@ -230,6 +294,9 @@ fn configured_session_builder(installed: &Installed) -> ort::Result<SessionBuild
     let builder = Session::builder(&installed.environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
         .with_execution_providers(&installed.session_providers)?;
+    if installed.environment_has_session_providers {
+        return Ok(builder.with_no_environment_execution_providers()?);
+    }
     Ok(builder)
 }
 
@@ -242,6 +309,7 @@ pub fn install_environment(environment: Environment) -> ort::Result<()> {
         .set(Installed {
             environment,
             session_providers: execution_providers(),
+            environment_has_session_providers: false,
         })
         .map_err(|_| ort::Error::new(ALREADY_INITIALIZED))
 }
@@ -256,5 +324,74 @@ mod tests {
         let expected = chosen.len();
         initialize(RuntimeSetup::new("chosen").with_providers(chosen)).unwrap();
         assert_eq!(installed().unwrap().session_providers.len(), expected);
+    }
+
+    #[cfg(feature = "ort-dylib")]
+    mod library {
+        use crate::runtime::{default_library, library_to_load, RuntimeSetupError};
+        use std::path::Path;
+
+        #[test]
+        fn rule167_a_second_library_is_refused() {
+            let (loaded, requested) = (Path::new("/a/ort.so"), Path::new("/b/ort.so"));
+            let error = library_to_load(Some(requested), Some(loaded)).unwrap_err();
+            assert!(matches!(
+                &error,
+                RuntimeSetupError::LibraryAlreadyLoaded { loaded: l, requested: r }
+                    if l == loaded && r == requested
+            ));
+            assert_eq!(
+                error.to_string(),
+                "cannot load onnxruntime from `/b/ort.so`: the process already loaded it from `/a/ort.so`"
+            );
+        }
+
+        #[test]
+        fn rule167_the_loaded_library_is_kept_when_none_is_requested() {
+            let loaded = Path::new("/a/ort.so");
+            assert_eq!(library_to_load(None, Some(loaded)).unwrap(), loaded);
+            assert_eq!(library_to_load(Some(loaded), Some(loaded)).unwrap(), loaded);
+        }
+
+        #[test]
+        fn rule167_another_name_for_the_loaded_library_is_accepted() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("ort.so"), b"").unwrap();
+            std::fs::create_dir(dir.path().join("sub")).unwrap();
+            let loaded = dir.path().join("ort.so");
+            let alias = dir.path().join("sub").join("..").join("ort.so");
+            assert_eq!(
+                library_to_load(Some(&alias), Some(&loaded)).unwrap(),
+                loaded
+            );
+        }
+
+        #[test]
+        fn rule167_a_relative_name_is_not_looked_up_in_the_current_directory() {
+            let in_current_dir = std::env::current_dir().unwrap().join("Cargo.toml");
+            assert!(in_current_dir.is_file());
+            let result = library_to_load(Some(&in_current_dir), Some(Path::new("Cargo.toml")));
+            assert!(matches!(
+                result,
+                Err(RuntimeSetupError::LibraryAlreadyLoaded { .. })
+            ));
+        }
+
+        #[test]
+        fn rule167_a_relative_name_is_looked_up_beside_the_executable() {
+            let executable = std::env::current_exe().unwrap();
+            let name = Path::new(executable.file_name().unwrap());
+            assert_eq!(
+                library_to_load(Some(&executable), Some(name)).unwrap(),
+                name
+            );
+        }
+
+        #[test]
+        fn rule167_the_first_load_takes_the_requested_or_the_default_library() {
+            let requested = Path::new("/b/ort.so");
+            assert_eq!(library_to_load(Some(requested), None).unwrap(), requested);
+            assert_eq!(library_to_load(None, None).unwrap(), default_library());
+        }
     }
 }

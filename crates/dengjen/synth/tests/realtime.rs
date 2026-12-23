@@ -135,6 +135,32 @@ fn rule175_cancelling_after_the_first_chunk_ends_the_stream_without_an_error() {
 }
 
 #[test]
+fn rule175_cancelling_while_the_reader_waits_ends_the_stream_without_the_late_item() {
+    let crashing = vec![Chunk::Panic(Panic::Str("late failure"))];
+    let mut model = fake(vec![Sentence::audio(loud(20)).with_chunks(crashing)]);
+    let (reached, hold) = (Gate::new(), Gate::new());
+    model.reached.insert((0, 0), reached.clone());
+    model.hold.insert((0, 0), hold.clone());
+    let (s, _) = model.synth();
+    let token = CancellationToken::new();
+    let mut stream = start(&s, &token, None);
+    assert!(reached.wait(), "the producer never reached chunk 0");
+    let (entering, entered) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        entering.send(()).unwrap();
+        stream.next().is_none()
+    });
+    entered.recv().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    token.cancel();
+    hold.open();
+    assert!(
+        reader.join().unwrap(),
+        "an item arrived after the cancellation"
+    );
+}
+
+#[test]
 fn rule175_a_realtime_stream_delivers_the_first_chunk_before_the_model_makes_the_second() {
     let mut model = fake(vec![Sentence::parts(vec![loud(500), loud(500)])]);
     let hold = Gate::new();
@@ -299,9 +325,7 @@ fn rule219_a_chunk_error_is_reported_as_an_error_item_with_the_models_text() {
     let items = realtime(&s, None, 10);
     let error = first_err(&items).expect("an error item");
     assert!(matches!(error, DengjenError::InferenceError(m) if m == "decode failed"));
-    let ok = before_first_err(&items);
-    assert!(ok.len() <= 20);
-    assert!(ok.iter().take(15).all(|s| *s == 0.5));
+    assert_eq!(before_first_err(&items), loud(15));
 }
 
 #[test]
