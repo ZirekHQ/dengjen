@@ -248,10 +248,11 @@ fn kokoro_realtime_stream_uses_realistic_chunk_duration_for_capi_default_chunk_s
         .map(|chunk| chunk.expect("chunk synthesis failed").into_vec())
         .collect();
 
+    let lengths: Vec<usize> = chunks.iter().map(Vec::len).collect();
     assert_eq!(
-        chunks.len(),
-        1,
-        "expected the whole sentence to land in a single chunk"
+        lengths,
+        vec![15880, 120],
+        "expected one model chunk split into body and the held-back fade tail"
     );
-    assert_eq!(chunks[0].len(), 16000);
+    assert_eq!(lengths.iter().sum::<usize>(), 16000);
 }

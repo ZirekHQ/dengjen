@@ -6,7 +6,7 @@ both the CLI and the `dengjen-tts-grpc` frontend.
 
 == The four synthesis modes
 
-`StreamMode` (`crates/dengjen/synth/src/lib.rs`) splits text into sentences and then produces
+`StreamMode` (`crates/dengjen/synth/src/synthesizer.rs`) splits text into sentences and then produces
 audio one of four ways:
 
 * **`lazy`** (the default) — synthesizes one sentence per call to the stream's `next()`, on a
@@ -27,8 +27,11 @@ audio one of four ways:
   backend-specific unit — e.g. mel frames for Piper) as it's generated, with `chunk_padding`
   extra frames of context trimmed from each window's edges to avoid decoder boundary artifacts.
   Runs on a background thread and supports cancellation mid-stream. Chunk size grows for later
-  sentences in the same request (up to 4x the base size) to trade a little latency for fewer,
-  larger chunks as the stream goes on.
+  sentences in the same request (up to 5x the base size, and never above 1,000,000 units) to
+  trade a little latency for fewer, larger chunks as the stream goes on. The stream ends after
+  its first error. The other modes return one result per sentence and continue after a failed
+  sentence. When the synthesis thread pool cannot be built, `parallel` fails at creation and
+  `batched` ends after one error.
 
 Not every backend supports every mode — see xref:voices.adoc[Choosing and tuning a model
 backend] for which Piper/Kokoro/MeloTTS voices support `realtime`. Requesting `realtime` on a
@@ -38,7 +41,9 @@ over gRPC).
 On the CLI (`dengjen-tts-cli`), select a mode with `--mode lazy|parallel|batched|realtime`, tune
 batched grouping with `--batch-size`, and tune realtime chunking with
 `--chunk-size`/`--chunk-padding`. Prosody flags (`--rate`, `--pitch`, `--volume`, `--silence`)
-apply uniformly regardless of mode.
+apply uniformly regardless of mode, and so do the trailing-silence trim and the fade at the end of
+each sentence. With a changed rate or pitch, `realtime` gives different samples from the other
+modes, because the rate and pitch processor depends on how its input is split.
 
 == The gRPC frontend
 

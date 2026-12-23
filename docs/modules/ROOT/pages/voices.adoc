@@ -61,6 +61,10 @@ any other prefix fails with a `PhonemizationError`, so custom voices need one of
 With the optional `japanese` feature, `j*` voices use a Japanese G2P that reads its dictionary from
 `DENGJEN_JA_DICT_DIR`; see xref:phonemizers.adoc[Phonemizer language coverage].
 
+`model_path`, `voices_dir` and `vocab_path` name files and folders inside the voice directory. The
+voice fails to load when one of them is absolute, contains a `..` component, leads out of the voice
+directory through a symlink, or cannot be inspected.
+
 Kokoro does implement `stream_synthesis`, so realtime mode is available, but
 `KokoroAudioStreamer` slices an already-fully-synthesized sentence into chunks rather than
 generating incrementally. It lowers perceived latency for playback (first chunk arrives before

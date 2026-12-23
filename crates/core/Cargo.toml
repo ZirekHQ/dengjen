@@ -13,6 +13,7 @@ workspace = true
 
 [features]
 ort-providers = ["dep:ort"]
+ort-dylib = ["ort-providers", "ort/load-dynamic"]
 cuda = ["ort-providers", "ort/cuda"]
 coreml = ["ort-providers", "ort/coreml"]
 directml = ["ort-providers", "ort/directml"]
@@ -20,8 +21,25 @@ directml = ["ort-providers", "ort/directml"]
 [dependencies]
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
+[target.'cfg(not(unix))'.dependencies]
+same-file = "1"
+
 [dependencies.ort]
 version = "=2.0.0-rc.15"
 default-features = false
 features = ["std", "api-22"]
 optional = true
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+tracing.workspace = true
+tracing-test.workspace = true
+
+[dev-dependencies.ort]
+version = "=2.0.0-rc.15"
+default-features = false
+features = ["std", "tracing", "api-22", "download-binaries", "tls-rustls", "copy-dylibs"]

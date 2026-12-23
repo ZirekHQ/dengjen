@@ -66,7 +66,8 @@ Voices trained on eSpeak-ng's phonemes for the language need retraining on eDeng
 |===
 
 MeloTTS's `phonemizer.model_dir` and Piper's `pinyin_model_dir` name a folder inside the voice
-directory. A voice config with an absolute path or a `..` component fails to load.
+directory. A voice config fails to load when the path is absolute, contains a `..` component, leads
+out of the voice directory through a symlink, or cannot be inspected.
 
 MeloTTS's pinyin path and Piper's `hebrew`/`pinyin`/`openjtalk` paths are the ones with dedicated,
 tone-, pitch-accent-, or diacritic-aware handling; espeak-backed paths get IPA phonemes only.

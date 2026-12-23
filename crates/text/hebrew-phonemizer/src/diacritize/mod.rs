@@ -33,7 +33,7 @@ pub fn create_nakdimon_engine(model_path: &Path) -> DengjenResult<NakdimonEngine
     Ok(NakdimonEngine(Mutex::new(session)))
 }
 
-fn session_error(cause: ort::Error) -> DengjenError {
+fn session_error(cause: impl std::fmt::Display) -> DengjenError {
     DengjenError::InferenceError(format!(
         "Failed to initialize the Nakdimon inference session: {cause}"
     ))

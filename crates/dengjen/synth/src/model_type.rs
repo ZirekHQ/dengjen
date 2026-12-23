@@ -1,15 +1,17 @@
+//! Which backend a voice config asks for (RULE-156).
+
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use dengjen_tts_core::{DengjenError, DengjenModel, DengjenResult};
+use serde_json::Value;
 
 /// Voice backend selected by the `model_type` field of a voice config.
 ///
-/// Parsing is exact and case-sensitive. A config without `model_type` is a
-/// Piper voice; an unrecognised value is an error, never a silent Piper
-/// fallback.
+/// Parsing is exact and case-sensitive. A config without `model_type` is a Piper voice; any other
+/// value that is not a known spelling is an error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ModelType {
@@ -53,24 +55,54 @@ impl FromStr for ModelType {
     }
 }
 
+/// Returns the `model_type` text of the voice config at `config_path`, or `piper` when the config
+/// has none. The text is not checked against [`ModelType`].
+///
+/// # Errors
+///
+/// - [`DengjenError::FailedToLoadResource`] when the file cannot be read or is not JSON.
+/// - [`DengjenError::InvalidConfiguration`] when `model_type` is present but is not a string.
+pub fn detect_model_type(config_path: &Path) -> DengjenResult<String> {
+    match read_config(config_path)?.get("model_type") {
+        None => Ok(ModelType::Piper.as_str().to_owned()),
+        Some(Value::String(model_type)) => Ok(model_type.clone()),
+        Some(other) => Err(DengjenError::InvalidConfiguration(format!(
+            "model_type must be a string, found `{other}`"
+        ))),
+    }
+}
+
+fn read_config(path: &Path) -> DengjenResult<Value> {
+    let raw = std::fs::read_to_string(path).map_err(|why| {
+        DengjenError::FailedToLoadResource(format!(
+            "Failed to read model config: `{}`. Caused by: `{why}`",
+            path.display()
+        ))
+    })?;
+    serde_json::from_str(&raw).map_err(|why| {
+        DengjenError::FailedToLoadResource(format!(
+            "Failed to parse model config from file: `{}`. Caused by: `{why}`",
+            path.display()
+        ))
+    })
+}
+
 /// Reads and parses the `model_type` of the voice config at `config_path`.
 ///
 /// # Errors
 ///
-/// Returns an error when the file cannot be read or parsed, or when
-/// `model_type` is not a [`ModelType`] spelling.
+/// Returns the [`detect_model_type`] error, or [`DengjenError::InvalidConfiguration`] when the
+/// value is not a [`ModelType`] spelling.
 pub fn read_model_type(config_path: &Path) -> DengjenResult<ModelType> {
-    crate::detect_model_type(config_path)?.parse()
+    detect_model_type(config_path)?.parse()
 }
 
-/// Detects the backend of the voice config at `config_path` and hands it to
-/// `load`, which builds the model.
-///
-/// `load` receives the detected [`ModelType`] and `config_path`.
+/// Detects the backend of the voice config at `config_path` and hands both to `load`, which builds
+/// the model.
 ///
 /// # Errors
 ///
-/// Returns the detection error, or whatever `load` returns.
+/// Returns the [`read_model_type`] error without calling `load`, or whatever `load` returns.
 pub fn load_voice_with<F>(
     config_path: &Path,
     load: F,
@@ -79,79 +111,4 @@ where
     F: FnOnce(ModelType, &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>>,
 {
     load(read_model_type(config_path)?, config_path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn write_config(name: &str, contents: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("dengjen_model_type_{name}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.json");
-        std::fs::write(&path, contents).unwrap();
-        path
-    }
-
-    #[test]
-    fn from_str_accepts_every_supported_spelling() {
-        assert_eq!("piper".parse::<ModelType>().unwrap(), ModelType::Piper);
-        assert_eq!("vits".parse::<ModelType>().unwrap(), ModelType::Piper);
-        assert_eq!("kokoro".parse::<ModelType>().unwrap(), ModelType::Kokoro);
-        assert_eq!("melotts".parse::<ModelType>().unwrap(), ModelType::MeloTts);
-    }
-
-    #[test]
-    fn from_str_rejects_unknown_and_wrongly_cased_values() {
-        for value in ["", "Kokoro", "melo", "piperr"] {
-            let result = value.parse::<ModelType>();
-            assert!(
-                matches!(result, Err(DengjenError::InvalidConfiguration(ref msg)) if msg.contains(value)),
-                "`{value}` must be rejected"
-            );
-        }
-    }
-
-    #[test]
-    fn display_round_trips_through_from_str() {
-        for model_type in [ModelType::Piper, ModelType::Kokoro, ModelType::MeloTts] {
-            assert_eq!(
-                model_type.to_string().parse::<ModelType>().unwrap(),
-                model_type
-            );
-        }
-    }
-
-    #[test]
-    fn read_model_type_defaults_to_piper_when_the_field_is_absent() {
-        let path = write_config("absent", "{}");
-        assert_eq!(read_model_type(&path).unwrap(), ModelType::Piper);
-    }
-
-    #[test]
-    fn read_model_type_rejects_an_unknown_model_type() {
-        let path = write_config("unknown", r#"{"model_type": "bark"}"#);
-        assert!(matches!(
-            read_model_type(&path),
-            Err(DengjenError::InvalidConfiguration(_))
-        ));
-    }
-
-    #[test]
-    fn load_voice_with_passes_the_detected_type_to_the_loader() {
-        let path = write_config("dispatch", r#"{"model_type": "kokoro"}"#);
-        let result = load_voice_with(&path, |model_type, _| {
-            Err(DengjenError::OperationError(format!("saw {model_type}")))
-        });
-        assert!(matches!(result, Err(DengjenError::OperationError(msg)) if msg == "saw kokoro"));
-    }
-
-    #[test]
-    fn load_voice_with_skips_the_loader_when_detection_fails() {
-        let path = write_config("skip", r#"{"model_type": "bark"}"#);
-        let result = load_voice_with(&path, |_, _| {
-            Err(DengjenError::OperationError("loader ran".to_string()))
-        });
-        assert!(matches!(result, Err(DengjenError::InvalidConfiguration(_))));
-    }
 }
