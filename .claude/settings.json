@@ -11,6 +11,9 @@
     "java@ustekai-skills": true,
     "jvm@ustekai-skills": true,
     "python@ustekai-skills": true,
-    "rust@ustekai-skills": true
+    "rust@ustekai-skills": true,
+    "pr-workflow-oss@ustekai-skills": true,
+    "pr-review-toolkit@claude-plugins-official": true,
+    "rust-analyzer-lsp@claude-plugins-official": true
   }
 }
