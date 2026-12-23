@@ -1,0 +1,137 @@
+#![cfg(unix)]
+//! Pins SEC-005 for the component-by-component open of `read_within` on Unix: symlinks are
+//! followed only while they stay inside the base, and only regular files are read.
+use dengjen_core::{read_within, ConfinedReadError};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+fn base_dir() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base");
+    fs::create_dir(&base).unwrap();
+    (tmp, base)
+}
+
+fn assert_escapes(base: &Path, relative: &str) {
+    match read_within(base, relative).unwrap_err() {
+        ConfinedReadError::Escapes(escape) => assert_eq!(escape.relative(), relative),
+        other => panic!("{relative}: expected Escapes, got {other:?}"),
+    }
+}
+
+#[test]
+fn sec005_relative_link_with_parent_steps_inside_the_base_is_read() {
+    let (_tmp, base) = base_dir();
+    fs::create_dir_all(base.join("a/b")).unwrap();
+    fs::write(base.join("real.bin"), b"real").unwrap();
+    symlink("../../real.bin", base.join("a/b/link.bin")).unwrap();
+    assert_eq!(read_within(&base, "a/b/link.bin").unwrap(), b"real");
+}
+
+#[test]
+fn sec005_relative_link_climbing_above_the_base_is_rejected() {
+    let (tmp, base) = base_dir();
+    fs::create_dir(base.join("a")).unwrap();
+    fs::write(tmp.path().join("secret.bin"), b"secret").unwrap();
+    symlink("../../secret.bin", base.join("a/link.bin")).unwrap();
+    assert_escapes(&base, "a/link.bin");
+}
+
+#[test]
+fn sec005_absolute_link_that_re_enters_the_base_through_a_parent_step_is_rejected() {
+    let (tmp, base) = base_dir();
+    fs::write(tmp.path().join("secret.bin"), b"secret").unwrap();
+    symlink(base.join("..").join("secret.bin"), base.join("link.bin")).unwrap();
+    assert_escapes(&base, "link.bin");
+}
+
+#[test]
+fn sec005_chained_links_inside_the_base_are_read() {
+    let (_tmp, base) = base_dir();
+    fs::create_dir(base.join("real")).unwrap();
+    fs::write(base.join("real/m.bin"), b"chained").unwrap();
+    symlink(base.join("real"), base.join("dir-link")).unwrap();
+    symlink("dir-link/m.bin", base.join("file-link.bin")).unwrap();
+    assert_eq!(read_within(&base, "file-link.bin").unwrap(), b"chained");
+}
+
+#[test]
+fn sec005_link_loop_is_an_io_error() {
+    let (_tmp, base) = base_dir();
+    symlink("b", base.join("a")).unwrap();
+    symlink("a", base.join("b")).unwrap();
+    assert!(matches!(
+        read_within(&base, "a").unwrap_err(),
+        ConfinedReadError::Io { .. }
+    ));
+}
+
+#[test]
+fn sec005_fifo_is_rejected_without_blocking() {
+    let (_tmp, base) = base_dir();
+    let status = std::process::Command::new("mkfifo")
+        .arg(base.join("model.bin"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(read_within(&base, "model.bin").map(|_| ()));
+    });
+    let outcome = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("read_within blocked on a FIFO");
+    assert!(
+        matches!(outcome, Err(ConfinedReadError::Io { .. })),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
+    let (tmp, base) = base_dir();
+    let (inside, outside) = (base.join("real"), tmp.path().join("outside"));
+    fs::create_dir(&inside).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(inside.join("model.bin"), b"INSIDE").unwrap();
+    fs::write(outside.join("model.bin"), b"OUTSIDE").unwrap();
+    let link = base.join("d");
+    symlink(&inside, &link).unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let flipper = {
+        let (stop, link) = (Arc::clone(&stop), link.clone());
+        std::thread::spawn(move || {
+            let mut to_outside = true;
+            while !stop.load(Ordering::SeqCst) {
+                let target = if to_outside { &outside } else { &inside };
+                let staged = link.with_extension("swap");
+                let _ = fs::remove_file(&staged);
+                if symlink(target, &staged).is_ok() {
+                    let _ = fs::rename(&staged, &link);
+                }
+                to_outside = !to_outside;
+            }
+        })
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (mut iterations, mut inside_reads) = (0u32, 0u32);
+    while iterations < 3000 && Instant::now() < deadline {
+        if let Ok(bytes) = read_within(&base, "d/model.bin") {
+            assert_eq!(bytes, b"INSIDE", "outside bytes leaked through the race");
+            inside_reads += 1;
+        }
+        iterations += 1;
+    }
+    stop.store(true, Ordering::SeqCst);
+    flipper.join().unwrap();
+    assert!(
+        inside_reads > 0,
+        "no read succeeded in {iterations} attempts"
+    );
+}

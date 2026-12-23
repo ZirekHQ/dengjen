@@ -841,6 +841,10 @@ name = "dengjen-core"
 version = "5.1.0"
 dependencies = [
  "ort",
+ "proptest",
+ "rustix",
+ "same-file",
+ "tempfile",
  "workspace-hack",
 ]
 
@@ -4617,7 +4621,6 @@ name = "workspace-hack"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
- "bitflags",
  "block-buffer",
  "cc",
  "cipher",
