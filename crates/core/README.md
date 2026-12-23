@@ -11,7 +11,7 @@ Shared runtime primitives for the dengjen speech engines.
 With the `ort-providers` feature, the crate also owns the process-wide ONNX Runtime environment:
 
 - `initialize(RuntimeSetup)` builds and installs it under one lock, and fails if one is already in place. `RuntimeSetup` takes the environment name and the execution providers; with the `ort-dylib` feature it also takes the path of the ONNX Runtime shared library.
-- `environment` creates a default environment on first use when nothing was initialized. `session_builder` builds sessions on it.
+- `environment` creates a default environment on first use when nothing was initialized. `session_builder` builds sessions on it with the execution providers given to `initialize`, or the feature defaults.
 - `install_environment` installs an environment built by the caller. Prefer `initialize`.
 - `execution_providers` lists the providers of the `cuda`, `directml` and `coreml` features, in that order. With none of them enabled, ONNX Runtime stays on its CPU provider.
 

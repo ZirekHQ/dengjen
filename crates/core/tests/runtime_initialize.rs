@@ -23,14 +23,12 @@ fn rule167_initialize_succeeds_once_then_environment_is_stable_and_repeats_fail(
     let as_error: &dyn std::error::Error = &again;
     let _ = as_error;
 
-    // ort may refuse to build a second environment at all; either outcome keeps the first.
-    if let Ok(late) = ort::init().with_name("late").build() {
-        let install = install_environment(late).unwrap_err();
-        assert!(
-            install.to_string().contains("already initialized"),
-            "{install}"
-        );
-    }
+    // ort refuses to build a second environment, so a clone of the installed one stands in for it.
+    let install = install_environment(environment().unwrap().clone()).unwrap_err();
+    assert!(
+        install.to_string().contains("already initialized"),
+        "{install}"
+    );
 
     assert_eq!(environment().unwrap() as *const _ as usize, first);
 }

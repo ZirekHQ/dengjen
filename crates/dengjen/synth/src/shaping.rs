@@ -129,7 +129,7 @@ impl Tail {
     }
 
     fn search_new_samples(&mut self) {
-        let unsearched: Vec<f32> = self.held.iter().skip(self.searched_len).copied().collect();
+        let unsearched = self.unsearched().to_vec();
         let partial_frame = unsearched.len() % self.num_channels.max(1);
         let whole_frames = unsearched.len() - partial_frame;
         let audible = self.trimmed(unsearched).len();
@@ -137,6 +137,11 @@ impl Tail {
             self.audible_len = self.searched_len + audible;
         }
         self.searched_len += whole_frames;
+    }
+
+    /// The held samples that the next release has to search.
+    fn unsearched(&self) -> &[f32] {
+        self.held.get(self.searched_len..).unwrap_or_default()
     }
 
     fn finish(mut self) -> AudioSamples {
@@ -211,5 +216,27 @@ impl<'a> Effects<'a> {
             ));
         }
         Ok(rest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tail;
+    use crate::output_config::AudioFormat;
+
+    /// Searching all held audio again would make a stream quadratic in its quiet start.
+    #[test]
+    fn rule173_each_release_searches_only_the_newest_chunk() {
+        const CHUNK_LEN: usize = 100;
+        let format = AudioFormat {
+            sample_rate: 1000,
+            num_channels: 1,
+        };
+        let mut tail = Tail::new(format);
+        for _ in 0..50 {
+            tail.hold(vec![0.001; CHUNK_LEN]);
+            assert_eq!(tail.unsearched().len(), CHUNK_LEN);
+            assert!(tail.release().is_empty());
+        }
     }
 }

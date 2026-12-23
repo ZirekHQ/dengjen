@@ -15,7 +15,12 @@ const ALREADY_INITIALIZED: &str = "the onnxruntime environment is already initia
 #[cfg(feature = "ort-dylib")]
 const LIBRARY_PATH_VARIABLE: &str = "ORT_DYLIB_PATH";
 
-static ENVIRONMENT: OnceLock<Environment> = OnceLock::new();
+struct Installed {
+    environment: Environment,
+    session_providers: Vec<ExecutionProviderDispatch>,
+}
+
+static INSTALLED: OnceLock<Installed> = OnceLock::new();
 static ENVIRONMENT_INIT: Mutex<()> = Mutex::new(());
 
 fn environment_guard() -> MutexGuard<'static, ()> {
@@ -59,7 +64,8 @@ impl RuntimeSetup {
         }
     }
 
-    /// Replaces the execution providers, in priority order.
+    /// Replaces the execution providers, in priority order. [`session_builder`] registers the
+    /// same ones.
     pub fn with_providers(self, providers: Vec<ExecutionProviderDispatch>) -> Self {
         Self { providers, ..self }
     }
@@ -84,12 +90,17 @@ impl RuntimeSetup {
         Ok(ort::init())
     }
 
-    fn build(self) -> Result<Environment, RuntimeSetupError> {
-        self.builder()?
+    fn build(self) -> Result<Installed, RuntimeSetupError> {
+        let environment = self
+            .builder()?
             .with_name(self.name)
-            .with_execution_providers(self.providers)
+            .with_execution_providers(&self.providers)
             .build()
-            .map_err(RuntimeSetupError::Build)
+            .map_err(RuntimeSetupError::Build)?;
+        Ok(Installed {
+            environment,
+            session_providers: self.providers,
+        })
     }
 }
 
@@ -98,8 +109,7 @@ impl RuntimeSetup {
 /// `ort::init_from` reports a missing library as an error instead of a panic.
 #[cfg(feature = "ort-dylib")]
 fn default_library() -> PathBuf {
-    std::env::var(LIBRARY_PATH_VARIABLE)
-        .ok()
+    std::env::var_os(LIBRARY_PATH_VARIABLE)
         .filter(|path| !path.is_empty())
         .map_or_else(
             || {
@@ -180,12 +190,11 @@ impl From<RuntimeSetupError> for ort::Error {
 /// load or build error when ONNX Runtime refuses the setup.
 pub fn initialize(setup: RuntimeSetup) -> Result<(), RuntimeSetupError> {
     let _guard = environment_guard();
-    if ENVIRONMENT.get().is_some() {
+    if INSTALLED.get().is_some() {
         return Err(RuntimeSetupError::AlreadyInitialized);
     }
-    let environment = setup.build()?;
-    ENVIRONMENT
-        .set(environment)
+    INSTALLED
+        .set(setup.build()?)
         .map_err(|_| RuntimeSetupError::AlreadyInitialized)
 }
 
@@ -193,27 +202,34 @@ pub fn initialize(setup: RuntimeSetup) -> Result<(), RuntimeSetupError> {
 /// [`execution_providers`] on first use unless [`initialize`] or
 /// [`install_environment`] ran first. A failed creation is retried on the next call.
 pub fn environment() -> Result<&'static Environment, RuntimeSetupError> {
-    if let Some(environment) = ENVIRONMENT.get() {
-        return Ok(environment);
+    installed().map(|installed| &installed.environment)
+}
+
+fn installed() -> Result<&'static Installed, RuntimeSetupError> {
+    if let Some(installed) = INSTALLED.get() {
+        return Ok(installed);
     }
     let _guard = environment_guard();
-    if let Some(environment) = ENVIRONMENT.get() {
-        return Ok(environment);
+    if let Some(installed) = INSTALLED.get() {
+        return Ok(installed);
     }
     let created = RuntimeSetup::new(DEFAULT_ENVIRONMENT_NAME).build()?;
-    Ok(ENVIRONMENT.get_or_init(|| created))
+    Ok(INSTALLED.get_or_init(|| created))
 }
 
 /// A session builder on the process-wide environment, with the automatic device policy set to
-/// prefer the CPU and [`execution_providers`] registered.
+/// prefer the CPU.
+///
+/// It registers the providers given to [`initialize`], or [`execution_providers`] when the
+/// environment came from [`install_environment`] or was created on first use.
 pub fn session_builder() -> Result<SessionBuilder, RuntimeSetupError> {
-    configured_session_builder(environment()?).map_err(RuntimeSetupError::Session)
+    configured_session_builder(installed()?).map_err(RuntimeSetupError::Session)
 }
 
-fn configured_session_builder(environment: &Environment) -> ort::Result<SessionBuilder> {
-    let builder = Session::builder(environment)?
+fn configured_session_builder(installed: &Installed) -> ort::Result<SessionBuilder> {
+    let builder = Session::builder(&installed.environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
-        .with_execution_providers(execution_providers())?;
+        .with_execution_providers(&installed.session_providers)?;
     Ok(builder)
 }
 
@@ -222,7 +238,23 @@ fn configured_session_builder(environment: &Environment) -> ort::Result<SessionB
 /// Prefer [`initialize`], which builds and installs under one lock.
 pub fn install_environment(environment: Environment) -> ort::Result<()> {
     let _guard = environment_guard();
-    ENVIRONMENT
-        .set(environment)
+    INSTALLED
+        .set(Installed {
+            environment,
+            session_providers: execution_providers(),
+        })
         .map_err(|_| ort::Error::new(ALREADY_INITIALIZED))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{execution_providers, initialize, installed, RuntimeSetup};
+
+    #[test]
+    fn rule167_sessions_register_the_providers_given_to_initialize() {
+        let chosen = vec![ort::ep::CPU::default().build(); execution_providers().len() + 1];
+        let expected = chosen.len();
+        initialize(RuntimeSetup::new("chosen").with_providers(chosen)).unwrap();
+        assert_eq!(installed().unwrap().session_providers.len(), expected);
+    }
 }

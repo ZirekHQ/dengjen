@@ -138,12 +138,23 @@ fn resolve(path: &Path, hops: u8) -> io::Result<PathBuf> {
 
 fn resolve_missing(path: &Path, hops: u8) -> io::Result<PathBuf> {
     let parent = path.parent().ok_or_else(unresolvable)?;
-    match fs::read_link(path) {
-        Ok(target) => follow_dangling_link(parent, &target, hops),
-        Err(_) => {
+    match link_target(path)? {
+        Some(target) => follow_dangling_link(parent, &target, hops),
+        None => {
             let name = path.file_name().ok_or_else(unresolvable)?;
             Ok(resolve(parent, hops)?.join(name))
         }
+    }
+}
+
+/// The target of the link at `path`, or `None` when `path` is missing or is not a link.
+/// Every other failure to inspect `path` is an error.
+fn link_target(path: &Path) -> io::Result<Option<PathBuf>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() => fs::read_link(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -154,4 +165,29 @@ fn follow_dangling_link(parent: &Path, target: &Path, hops: u8) -> io::Result<Pa
 
 fn unresolvable() -> io::Error {
     io::Error::other("path cannot be resolved")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_target;
+    use std::fs;
+
+    #[test]
+    fn rule089_sec005_a_missing_path_and_a_regular_file_have_no_link_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, b"m").unwrap();
+        assert_eq!(link_target(&file).unwrap(), None);
+        assert_eq!(link_target(&dir.path().join("missing")).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rule089_sec005_a_link_that_cannot_be_inspected_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, b"m").unwrap();
+        let error = link_target(&file.join("past-a-file")).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
 }
