@@ -96,7 +96,7 @@ jobs:
       # sherpa-onnx. The shipped archive puts sherpa-onnx's DLLs beside the executable, so do the same.
       - name: Build the test binary (Windows)
         if: matrix.platform.os == 'windows'
-        run: cargo test --locked -p dengjen-tts-grpc --features stt --test coexist --no-run --message-format=json > "$env:RUNNER_TEMP/build.json"
+        run: cargo test --locked -p dengjen-tts-grpc --features stt --test coexist --no-run --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/build.json"
       - name: Put sherpa-onnx's DLLs beside the test binary (Windows)
         if: matrix.platform.os == 'windows'
         shell: bash
