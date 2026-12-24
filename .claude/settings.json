@@ -1,0 +1,19 @@
+{
+  "extraKnownMarketplaces": {
+    "ustekai-skills": {
+      "source": {
+        "source": "github",
+        "repo": "austek/ustekai-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "java-standards@ustekai-skills": true,
+    "jvm-standards@ustekai-skills": true,
+    "python-standards@ustekai-skills": true,
+    "rust-standards@ustekai-skills": true,
+    "pr-workflow-oss@ustekai-skills": true,
+    "pr-review-toolkit@claude-plugins-official": true,
+    "rust-analyzer-lsp@claude-plugins-official": true
+  }
+}
