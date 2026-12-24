@@ -283,6 +283,7 @@ jobs:
       - run: bash scripts/test-sync-lockfiles.sh
       - run: bash scripts/test-natives-fingerprint.sh
       - run: bash scripts/test-semver-packages.sh
+      - run: bash scripts/test-semver-approved.sh
       - run: bash scripts/test-stage-espeak-data.sh
       - run: bash scripts/test-install-speechd-user.sh
 
