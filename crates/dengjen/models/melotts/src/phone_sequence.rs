@@ -1,0 +1,128 @@
+//! Phones with tones, as text and as network ids.
+
+use std::collections::HashMap;
+
+/// The tone of a phone that has none.
+pub(crate) const NO_TONE: &str = "_";
+
+const START: &str = "^";
+const END: &str = "$";
+const BLANK: &str = "_";
+const MISSING_SYMBOL_ID: i64 = 0;
+
+/// A phone and its tone.
+pub(crate) type PhoneTone = (String, String);
+
+/// Writes a sentence as one `phone:tone` line per phone, the form [`PhoneIds::encode`] reads.
+pub(crate) fn sentence_to_text(sentence: &[PhoneTone]) -> String {
+    sentence
+        .iter()
+        .map(|(phone, tone)| format!("{phone}:{tone}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The network input for one sentence. Both lists have the same length.
+pub(crate) struct PhoneSequence {
+    pub(crate) phones: Vec<i64>,
+    pub(crate) tones: Vec<i64>,
+}
+
+impl PhoneSequence {
+    fn push(&mut self, phone: i64, tone: i64) {
+        self.phones.push(phone);
+        self.tones.push(tone);
+    }
+}
+
+/// The phone and tone ids of a voice.
+pub(crate) struct PhoneIds {
+    phones: HashMap<String, i64>,
+    tones: HashMap<String, i64>,
+    longest_symbol: usize,
+}
+
+impl PhoneIds {
+    /// Only the first id of each phone is used. A phone with an empty id list counts as missing.
+    pub(crate) fn new(phones: HashMap<String, Vec<i64>>, tones: HashMap<String, i64>) -> Self {
+        let phones: HashMap<_, _> = phones
+            .into_iter()
+            .filter_map(|(symbol, ids)| Some((symbol, *ids.first()?)))
+            .collect();
+        let longest_symbol = phones.keys().map(|s| s.chars().count()).max().unwrap_or(0);
+        Self {
+            phones,
+            tones,
+            longest_symbol,
+        }
+    }
+
+    /// The start, end and blank symbols that have no id.
+    pub(crate) fn missing_symbols(&self) -> Vec<&'static str> {
+        [START, END, BLANK]
+            .into_iter()
+            .filter(|symbol| !self.phones.contains_key(*symbol))
+            .collect()
+    }
+
+    /// Encodes the lines of [`sentence_to_text`]. A line without a colon has no tone.
+    pub(crate) fn encode(&self, text: &str) -> PhoneSequence {
+        let (blank, no_tone) = (self.reserved_id(BLANK), self.tone_id(NO_TONE));
+        let mut sequence = PhoneSequence {
+            phones: vec![self.reserved_id(START)],
+            tones: vec![no_tone],
+        };
+        for line in text.split('\n') {
+            let (phones, tone) = line.rsplit_once(':').unwrap_or((line, NO_TONE));
+            let tone = self.tone_id(tone);
+            for phone in self.known_phones(phones) {
+                sequence.push(phone, tone);
+                sequence.push(blank, no_tone);
+            }
+        }
+        sequence.push(self.reserved_id(END), no_tone);
+        sequence
+    }
+
+    fn reserved_id(&self, symbol: &str) -> i64 {
+        self.phones
+            .get(symbol)
+            .copied()
+            .unwrap_or(MISSING_SYMBOL_ID)
+    }
+
+    fn tone_id(&self, tone: &str) -> i64 {
+        self.tones
+            .get(tone)
+            .or_else(|| self.tones.get(NO_TONE))
+            .copied()
+            .unwrap_or(MISSING_SYMBOL_ID)
+    }
+
+    /// The ids of the longest symbols in `text`, from left to right. Unknown characters are
+    /// skipped.
+    fn known_phones<'a>(&'a self, text: &'a str) -> impl Iterator<Item = i64> + 'a {
+        let mut rest = text;
+        std::iter::from_fn(move || loop {
+            if let Some((id, tail)) = self.longest_prefix(rest) {
+                rest = tail;
+                return Some(id);
+            }
+            let mut characters = rest.chars();
+            characters.next()?;
+            rest = characters.as_str();
+        })
+    }
+
+    fn longest_prefix<'a>(&self, text: &'a str) -> Option<(i64, &'a str)> {
+        let ends: Vec<usize> = text
+            .char_indices()
+            .map(|(start, character)| start + character.len_utf8())
+            .take(self.longest_symbol)
+            .collect();
+        ends.into_iter().rev().find_map(|end| {
+            let (symbol, tail) = text.split_at_checked(end)?;
+            Some((*self.phones.get(symbol)?, tail))
+        })
+    }
+}

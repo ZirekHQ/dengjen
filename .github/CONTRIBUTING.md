@@ -122,7 +122,8 @@ the ones whose fixture a job already downloads:
 | `DENGJEN_KOKORO_VOCAB` | `every_table_symbol_exists_in_the_kokoro_vocab` (Kokoro, `japanese` feature) | Set by `kokoro-real-voice-e2e` from the fixture's `config.json`. |
 | `DENGJEN_KOKORO_TEST_VOICE_CONFIG` | `e2e_real_voice.rs`, and `real_voices.rs` and one vocabulary test in `tests/kokoro` | Set by `kokoro-real-voice-e2e`, which runs `e2e_real_voice.rs` only. The others need the Kokoro v1.0 voice with all its speakers. Point it at that voice's `config.json` locally. |
 | `DENGJEN_JA_DICT_DIR` | Japanese G2P tests in `dengjen-tts-piper` and `dengjen-tts-kokoro` (`japanese` feature) | Set by the `coverage` job's Piper and Kokoro `japanese` steps and by the `feature-matrix` job's test step. Each job downloads the sha256-pinned jpreprocess `naist-jdic-jpreprocess.tar.gz`. The Kokoro `japanese` tests fail without it. |
-| `DENGJEN_MELOTTS_TEST_VOICE_CONFIG` | `e2e_real_voice.rs` in `dengjen-tts-melotts` | Not set. No MeloTTS fixture archive exists. Point it at a downloaded voice's `config.json` locally. |
+| `DENGJEN_MELOTTS_TEST_VOICE_CONFIG` | `tests/melotts/real_voices.rs` in `dengjen-tts-melotts` | Not set, so the tests skip. No MeloTTS fixture archive exists. Point it at a downloaded voice's `config.json` locally. |
+| `DENGJEN_PIPER_TEST_VOICES` | `tests/piper/real_voices.rs` in `dengjen-tts-piper` | Not set, so the tests skip. Point it at a folder that holds `std/model.onnx.json` and `rt/config.json`. |
 
 The Python wheel tests (`crates/frontends/python/tests`) run on every PR in the `linux` job of
 `CI.yaml`, and nightly on macOS in `macos-nightly.yaml`; the Go and Java binding suites run in the

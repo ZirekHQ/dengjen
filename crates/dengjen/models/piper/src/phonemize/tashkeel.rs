@@ -1,3 +1,5 @@
+//! Adds the short vowel marks to Arabic text before eSpeak reads it.
+
 #[cfg(not(feature = "tashkeel"))]
 pub(super) use disabled::Tashkeel;
 #[cfg(feature = "tashkeel")]

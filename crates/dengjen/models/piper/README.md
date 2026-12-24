@@ -4,6 +4,15 @@ Implements the [Piper](https://github.com/rhasspy/piper) flavor of [VITS](https:
 
 Handles model loading and inference using `onnxruntime` via `ort`, including standard Piper VITS graphs (`input`, `input_lengths`, `scales`, optional `sid`) and [Piper-Plus](https://github.com/ayutaz/piper-plus) VITS conditioning inputs (`lid`, `prosody_features`, `speaker_embedding`, `speaker_embedding_mask`) detected from the ONNX session at load time.
 
+## Network files
+
+- Each network must be one regular file in the folder of its voice config. A symlink that leaves the folder is refused.
+- A network that keeps its weights in a separate file (`.onnx.data`) is refused. Export it as one file.
+- A network in the ORT format (usually `.ort`) is refused, whatever its file name.
+- The crate reads the whole file into memory, so peak memory during the load rises by about the size of the largest network file.
+
+## Phonemizers
+
 Supported `phoneme_type` modes:
 
 - `espeak` (default, requires the `espeak` feature; Arabic diacritization via `tashkeel`). Text goes through `dengjen-phonemizer`, so a language it routes to eDeng is read by eDeng.

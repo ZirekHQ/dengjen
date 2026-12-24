@@ -1,23 +1,24 @@
+//! The streaming model: an encoder that runs once and a decoder that runs per chunk of mel frames.
+
 use crate::config::ModelConfig;
-use crate::inference::{
-    create_inference_session, detect_input_slots, ensure_language_id_resolvable, first_output,
-    inference_error, prepare_vits_session_inputs, reversed_mapping, session_init_error,
-    VitsInputSlot,
+use crate::encoding::TokenIds;
+use crate::inputs::{
+    detect_input_slots, ensure_language_id_resolvable, first_output, inference_error, VitsInputSlot,
 };
-use crate::phonemize::PhonemeEngines;
+use crate::model_files::load_session;
 use crate::synth_config::PiperSynthesisConfig;
-use crate::VitsModelCommons;
+use crate::voice::Voice;
 use dengjen_tts_core::{
-    lock_ignoring_poison, read_ignoring_poison, Audio, AudioInfo, AudioSamples,
-    AudioStreamIterator, CancellationToken, DengjenAudioResult, DengjenError, DengjenModel,
-    DengjenResult, Phonemes, SynthesisConfig,
+    lock_ignoring_poison, Audio, AudioInfo, AudioSamples, AudioStreamIterator, CancellationToken,
+    DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
 };
-use ndarray::{Array, Array1, ArrayView, Axis, Dim, IxDynImpl};
+use ndarray::{Array1, ArrayD, ArrayView, ArrayViewD, Axis};
 use ort::session::{Session, SessionInputValue, SessionOutputs};
 use ort::value::{Tensor, TensorRef};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const MIN_CHUNK_SIZE: isize = 44;
 const MAX_CHUNK_SIZE: usize = 1024;
@@ -37,84 +38,52 @@ fn effective_chunk_padding(requested: usize) -> usize {
 /// emit tab-separated inline prosody trailers (`"{phonemes}\t{a1},{a2},{a3};..."`) from
 /// [`DengjenModel::phonemize_text`] and also accept plain untagged phoneme strings during synthesis.
 pub struct VitsStreamingModel {
-    synth_config: RwLock<PiperSynthesisConfig>,
-    config: ModelConfig,
-    speaker_map: HashMap<i64, String>,
+    voice: Voice,
     encoder_input_slots: Vec<VitsInputSlot>,
     encoder_model: Mutex<Session>,
     decoder_model: Arc<Mutex<Session>>,
-    engines: PhonemeEngines,
 }
 
 impl VitsStreamingModel {
     pub(crate) fn from_config(
         config: ModelConfig,
-        synth_config: PiperSynthesisConfig,
         config_path: &Path,
         encoder_path: &Path,
         decoder_path: &Path,
     ) -> DengjenResult<Self> {
-        let encoder_model = create_inference_session(encoder_path).map_err(session_init_error)?;
+        let encoder_model = load_session(encoder_path)?;
         let encoder_input_slots = detect_input_slots(&encoder_model, config.num_speakers)?;
         ensure_language_id_resolvable(&config, &encoder_input_slots)?;
+        let decoder_model = load_session(decoder_path)?;
         let records_prosody = encoder_input_slots.contains(&VitsInputSlot::ProsodyFeatures);
-        let decoder_model = create_inference_session(decoder_path).map_err(session_init_error)?;
-        let speaker_map = reversed_mapping(&config.speaker_id_map);
-        let engines = PhonemeEngines::load(&config, config_path, records_prosody)?;
         Ok(Self {
-            synth_config: RwLock::new(synth_config),
-            config,
-            speaker_map,
+            voice: Voice::load(config, config_path, records_prosody)?,
             encoder_input_slots,
             encoder_model: Mutex::new(encoder_model),
             decoder_model: Arc::new(Mutex::new(decoder_model)),
-            engines,
         })
     }
 
-    fn infer_with_values(&self, phonemes: &str, input_phonemes: Vec<i64>) -> DengjenAudioResult {
-        let started_at = std::time::Instant::now();
-        let encoder_outputs = self.infer_encoder(phonemes, input_phonemes)?;
-        let samples = encoder_outputs.infer_decoder(&self.decoder_model)?;
+    fn synthesize(&self, phonemes: &str, tokens: TokenIds) -> DengjenAudioResult {
+        let started_at = Instant::now();
+        let samples = self
+            .run_encoder(phonemes, tokens)?
+            .infer_decoder(&self.decoder_model)?;
         let inference_ms = started_at.elapsed().as_millis() as f32;
         Ok(Audio::new(
             samples,
-            self.config.audio.sample_rate as usize,
+            self.voice.sample_rate(),
             Some(inference_ms),
         ))
     }
 
-    fn infer_encoder(
-        &self,
-        phonemes: &str,
-        input_phonemes: Vec<i64>,
-    ) -> DengjenResult<EncoderOutputs> {
-        let inputs = prepare_vits_session_inputs(
-            &self.config,
-            &self.synth_config,
-            &self.encoder_input_slots,
-            phonemes,
-            input_phonemes,
-        )?;
-
+    fn run_encoder(&self, phonemes: &str, tokens: TokenIds) -> DengjenResult<EncoderOutputs> {
+        let inputs = self
+            .voice
+            .session_inputs(&self.encoder_input_slots, phonemes, tokens)?;
         let mut session = lock_ignoring_poison(&self.encoder_model);
         let outputs = session.run(inputs.as_slice()).map_err(inference_error)?;
-        EncoderOutputs::from_values(outputs)
-    }
-}
-
-impl VitsModelCommons for VitsStreamingModel {
-    fn get_synth_config(&self) -> &RwLock<PiperSynthesisConfig> {
-        &self.synth_config
-    }
-    fn get_config(&self) -> &ModelConfig {
-        &self.config
-    }
-    fn get_speaker_map(&self) -> &HashMap<i64, String> {
-        &self.speaker_map
-    }
-    fn get_engines(&self) -> &PhonemeEngines {
-        &self.engines
+        EncoderOutputs::from_values(&outputs)
     }
 }
 
@@ -123,61 +92,60 @@ impl DengjenModel for VitsStreamingModel {
     /// prosody trailers for `openjtalk` voices whose encoder graph declares `prosody_features`).
     #[tracing::instrument(skip(self, text), fields(text_len = text.len()), err)]
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
-        self.do_phonemize_text(text)
+        self.voice.phonemize(text)
     }
 
     #[tracing::instrument(skip(self, phoneme_batches), fields(batch_len = phoneme_batches.len()), err)]
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
-        let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
+        let tokens = self.voice.token_ids()?;
         phoneme_batches
-            .into_iter()
-            .map(|phonemes| {
-                let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
-                self.infer_with_values(&phonemes, ids)
-            })
+            .iter()
+            .map(|phonemes| self.synthesize(phonemes, tokens))
             .collect()
     }
 
     #[tracing::instrument(skip(self, phonemes), fields(phonemes_len = phonemes.len()), err)]
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult {
-        let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
-        let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
-        self.infer_with_values(&phonemes, ids)
+        self.synthesize(&phonemes, self.voice.token_ids()?)
     }
+
     fn get_default_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
-        Ok(Some(SynthesisConfig::from(
-            &self.factory_synthesis_config(),
-        )))
+        Ok(Some((&self.voice.factory_synthesis_config()).into()))
     }
+
     fn get_fallback_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
-        Ok(Some(SynthesisConfig::from(
-            &read_ignoring_poison(&self.synth_config).clone(),
-        )))
+        Ok(Some((&self.voice.synthesis_config()).into()))
     }
-    fn set_fallback_synthesis_config(
-        &self,
-        synthesis_config: &SynthesisConfig,
-    ) -> DengjenResult<()> {
-        self._do_set_default_synth_config(&PiperSynthesisConfig::from(synthesis_config))
+
+    fn set_fallback_synthesis_config(&self, config: &SynthesisConfig) -> DengjenResult<()> {
+        self.voice
+            .set_synthesis_config(&PiperSynthesisConfig::from(config))
     }
+
     fn get_language(&self) -> DengjenResult<Option<String>> {
-        Ok(self.language())
+        Ok(Some(self.voice.language_code().to_string()))
     }
+
     fn get_speakers(&self) -> DengjenResult<Option<&HashMap<i64, String>>> {
-        Ok(Some(self.get_speaker_map()))
+        Ok(Some(self.voice.speakers()))
     }
+
     fn speaker_name_to_id(&self, name: &str) -> DengjenResult<Option<i64>> {
-        Ok(self.config.speaker_id_map.get(name).copied())
+        Ok(self.voice.speaker_id(name))
     }
+
     fn properties(&self) -> DengjenResult<HashMap<String, String>> {
-        Ok(self.get_properties())
+        Ok(self.voice.properties())
     }
+
     fn audio_output_info(&self) -> DengjenResult<AudioInfo> {
-        self.get_audio_output_info()
+        Ok(self.voice.audio_info())
     }
+
     fn supports_streaming_output(&self) -> bool {
         true
     }
+
     #[tracing::instrument(
         skip(self, phonemes, cancel_token),
         fields(phonemes_len = phonemes.len(), chunk_size),
@@ -194,87 +162,87 @@ impl DengjenModel for VitsStreamingModel {
         if cancel_token.is_cancelled() {
             return Ok(Box::new(std::iter::empty()));
         }
-        let (pad_id, bos_id, eos_id) = self.get_meta_ids()?;
-        let ids = self.phonemes_to_input_ids(&phonemes, pad_id, bos_id, eos_id);
-        let encoder_outputs = self.infer_encoder(&phonemes, ids)?;
+        let encoder_outputs = self.run_encoder(&phonemes, self.voice.token_ids()?)?;
         Ok(Box::new(SpeechStreamer::new(
             Arc::clone(&self.decoder_model),
             encoder_outputs,
             chunk_size,
             effective_chunk_padding(chunk_padding),
-            self.config.hop_length.unwrap_or(DEFAULT_HOP_LENGTH),
+            self.voice.hop_length().unwrap_or(DEFAULT_HOP_LENGTH),
             cancel_token,
         )?))
     }
 }
 
 struct EncoderOutputs {
-    z: Array<f32, Dim<IxDynImpl>>,
-    y_mask: Array<f32, Dim<IxDynImpl>>,
-    #[allow(dead_code)]
-    p_duration: Option<Array<f32, Dim<IxDynImpl>>>,
-    g: Array<f32, Dim<IxDynImpl>>,
+    z: ArrayD<f32>,
+    y_mask: ArrayD<f32>,
+    /// The speaker conditioning, empty for a voice without one.
+    g: ArrayD<f32>,
 }
 
-fn extract_named_array(
-    values: &SessionOutputs,
-    name: &str,
-) -> DengjenResult<Array<f32, Dim<IxDynImpl>>> {
-    let value = values.get(name).ok_or_else(|| {
-        DengjenError::InferenceError(format!("Encoder output `{name}` is missing"))
-    })?;
+fn required_output(values: &SessionOutputs, name: &str) -> DengjenResult<ArrayD<f32>> {
+    optional_output(values, name)?
+        .ok_or_else(|| DengjenError::InferenceError(format!("Encoder output `{name}` is missing")))
+}
+
+fn optional_output(values: &SessionOutputs, name: &str) -> DengjenResult<Option<ArrayD<f32>>> {
+    let Some(value) = values.get(name) else {
+        return Ok(None);
+    };
     let (shape, data) = value.try_extract_tensor::<f32>().map_err(inference_error)?;
-    Array::from_shape_vec(shape.to_ixdyn(), data.to_vec()).map_err(inference_error)
+    ArrayD::from_shape_vec(shape.to_ixdyn(), data.to_vec())
+        .map(Some)
+        .map_err(inference_error)
+}
+
+fn require_frame_axis(name: &str, array: &ArrayD<f32>) -> DengjenResult<()> {
+    if array.ndim() < 3 {
+        return Err(DengjenError::with_message(format!(
+            "Encoder output `{name}` must have at least 3 dimensions, got shape {:?}",
+            array.shape()
+        )));
+    }
+    Ok(())
+}
+
+/// Borrows a contiguous view and copies any other: ort rejects the views that slicing the frame
+/// axis yields.
+fn decoder_input(view: ArrayViewD<'_, f32>) -> DengjenResult<SessionInputValue<'_>> {
+    if view.is_standard_layout() {
+        return Ok(TensorRef::from_array_view(view)
+            .map_err(inference_error)?
+            .into());
+    }
+    Ok(Tensor::from_array(view.as_standard_layout().into_owned())
+        .map_err(inference_error)?
+        .into())
 }
 
 impl EncoderOutputs {
-    fn from_values(values: SessionOutputs) -> DengjenResult<Self> {
-        let optional = |name: &str| -> DengjenResult<Option<Array<f32, Dim<IxDynImpl>>>> {
-            values
-                .contains_key(name)
-                .then(|| extract_named_array(&values, name))
-                .transpose()
-        };
-        let z = extract_named_array(&values, "z")?;
-        let y_mask = extract_named_array(&values, "y_mask")?;
-        for (name, array) in [("z", &z), ("y_mask", &y_mask)] {
-            if array.ndim() < 3 {
-                return Err(DengjenError::with_message(format!(
-                    "Encoder output `{name}` must have at least 3 dimensions, got shape {:?}",
-                    array.shape()
-                )));
-            }
-        }
-        Ok(Self {
-            z,
-            y_mask,
-            p_duration: optional("p_duration")?,
-
-            g: optional("g")?.unwrap_or_else(|| Array1::<f32>::from_iter([]).into_dyn()),
-        })
+    /// # Errors
+    ///
+    /// Returns an error if `z` or `y_mask` is missing or has no frame axis, or if any output the
+    /// decoder protocol names is not a float tensor.
+    fn from_values(values: &SessionOutputs) -> DengjenResult<Self> {
+        let z = required_output(values, "z")?;
+        let y_mask = required_output(values, "y_mask")?;
+        require_frame_axis("z", &z)?;
+        require_frame_axis("y_mask", &y_mask)?;
+        optional_output(values, "p_duration")?;
+        let g = optional_output(values, "g")?
+            .unwrap_or_else(|| Array1::<f32>::from_iter([]).into_dyn());
+        Ok(Self { z, y_mask, g })
     }
 
     fn decoder_inputs<'a>(
         &'a self,
-        z: ArrayView<'a, f32, Dim<IxDynImpl>>,
-        y_mask: ArrayView<'a, f32, Dim<IxDynImpl>>,
+        z: ArrayViewD<'a, f32>,
+        y_mask: ArrayViewD<'a, f32>,
     ) -> DengjenResult<Vec<SessionInputValue<'a>>> {
-        // Slicing the frame axis yields non-contiguous views, which ort rejects.
-        let input =
-            |view: ArrayView<'a, f32, Dim<IxDynImpl>>| -> DengjenResult<SessionInputValue<'a>> {
-                if view.is_standard_layout() {
-                    Ok(TensorRef::from_array_view(view)
-                        .map_err(inference_error)?
-                        .into())
-                } else {
-                    Ok(Tensor::from_array(view.as_standard_layout().into_owned())
-                        .map_err(inference_error)?
-                        .into())
-                }
-            };
-        let mut inputs = vec![input(z)?, input(y_mask)?];
+        let mut inputs = vec![decoder_input(z)?, decoder_input(y_mask)?];
         if !self.g.is_empty() {
-            inputs.push(input(self.g.view())?);
+            inputs.push(decoder_input(self.g.view())?);
         }
         Ok(inputs)
     }
@@ -355,7 +323,7 @@ impl SpeechStreamer {
 /// with enough decoder context (see [`MIN_DECODER_CONTEXT_FRAMES`]) their edges already match
 /// a one-shot decode. Fading each chunk to silence at both ends would put a dip at every seam.
 fn trim_chunk_padding(
-    waveform: ArrayView<f32, Dim<IxDynImpl>>,
+    waveform: ArrayViewD<f32>,
     audio_index: ndarray::Slice,
 ) -> DengjenResult<AudioSamples> {
     Ok(waveform
@@ -462,7 +430,7 @@ impl Iterator for AdaptiveMelChunker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::IxDyn;
+    use ndarray::{Array, IxDyn};
 
     fn encoder_outputs(frames: usize) -> EncoderOutputs {
         let filled = |channels: usize| {
@@ -475,7 +443,6 @@ mod tests {
         EncoderOutputs {
             z: filled(192),
             y_mask: filled(1),
-            p_duration: None,
             g: Array1::<f32>::from_iter([0.5, 0.25]).into_dyn(),
         }
     }

@@ -19,19 +19,20 @@ coreml = ["ort/coreml", "dengjen-tts-core/coreml"]
 directml = ["ort/directml", "dengjen-tts-core/directml"]
 
 [dependencies]
+dengjen-core = { workspace = true }
 dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-phonemizer = { workspace = true, optional = true }
 dengjen-pinyin-phonemizer = { workspace = true, optional = true }
 serde = { version = "1.0.160", features = ["derive"] }
 serde_json = "1.0.89"
-ndarray = "0.17"
 tracing = { workspace = true }
 workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
 
 [dependencies.ort]
 version = "=2.0.0-rc.15"
 default-features = false
-features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-27"]
+features = ["std", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-27"]
 
 [dev-dependencies]
+tempfile = "3"
 tracing-test = { workspace = true }
