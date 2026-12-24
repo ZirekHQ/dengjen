@@ -202,3 +202,68 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
         "no read succeeded in {iterations} attempts"
     );
 }
+
+fn alternate_file_and_link(stop: &AtomicBool, model: &Path, link_target: &Path) -> u32 {
+    let staged = model.with_extension("swap");
+    let mut swaps = 0;
+    while !stop.load(Ordering::SeqCst) {
+        symlink(link_target, &staged).unwrap();
+        fs::rename(&staged, model).unwrap();
+        fs::write(&staged, b"INSIDE").unwrap();
+        fs::rename(&staged, model).unwrap();
+        swaps += 1;
+    }
+    swaps
+}
+
+#[test]
+fn sec005_every_read_succeeds_while_a_file_and_a_link_inside_the_base_swap() {
+    let (_tmp, base) = base_dir();
+    let (model, target) = (base.join("model.bin"), base.join("target.bin"));
+    fs::write(&model, b"INSIDE").unwrap();
+    fs::write(&target, b"INSIDE").unwrap();
+    let stop = AtomicBool::new(false);
+
+    let (failures, swaps) = std::thread::scope(|scope| {
+        let swapper = scope.spawn(|| alternate_file_and_link(&stop, &model, &target));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let failures: Vec<_> = std::iter::from_fn(|| {
+            (Instant::now() < deadline).then(|| read_within(&base, "model.bin"))
+        })
+        .filter(|read| !matches!(read, Ok(bytes) if bytes == b"INSIDE"))
+        .collect();
+        stop.store(true, Ordering::SeqCst);
+        (failures, swapper.join().unwrap())
+    });
+
+    assert!(swaps > 0, "the file was never swapped");
+    assert!(
+        failures.is_empty(),
+        "{} reads failed, first: {:?}",
+        failures.len(),
+        failures.first()
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn sec005_directories_with_search_permission_only_are_walked() {
+    use std::os::unix::fs::PermissionsExt;
+    let set_mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let (_tmp, base) = base_dir();
+    let real = base.join("real");
+    fs::create_dir(&real).unwrap();
+    fs::write(real.join("m.bin"), b"search").unwrap();
+    symlink("real", base.join("link")).unwrap();
+    symlink(base.join("real"), base.join("absolute")).unwrap();
+    set_mode(&real, 0o111);
+    set_mode(&base, 0o111);
+    let reads = ["real/m.bin", "link/m.bin", "absolute/m.bin"].map(|path| read_within(&base, path));
+    set_mode(&base, 0o755);
+    set_mode(&real, 0o755);
+    for read in reads {
+        assert_eq!(read.unwrap(), b"search");
+    }
+}
