@@ -82,7 +82,7 @@ after it binds its port, and writes its log to stderr. Three environment variabl
 
 |`DENGJEN_GRPC_SERVER_PORT`
 |`49314`
-|TCP port. `0` lets the OS pick a free port; read it from the `DENGJEN_GRPC_LISTENING` line. A value that is not a port number falls back to the default.
+|TCP port. `0` lets the OS pick a free port; read it from the `DENGJEN_GRPC_LISTENING` line. A blank value means the default. A value that is not a port number stops the server at startup.
 
 |`DENGJEN_GRPC`
 |`info`

@@ -10,9 +10,17 @@ The server listens on `127.0.0.1` only, but any local process can reach that por
 
 With `DENGJEN_GRPC_AUTH_TOKEN` unset or blank the server refuses to start. Set `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1` to run it without authentication; it then logs a warning at startup. Any other non-blank value of that variable is a startup error, and a set token always wins over it.
 
+## Startup
+
+The server stops at startup with an error when:
+
+- ONNX Runtime cannot initialize.
+- `DENGJEN_GRPC_SERVER_PORT` is not a port number from 0 to 65535. Unset or blank means `49314`, and `0` lets the OS pick a free port.
+- A variable described in the sections below has an unusable value.
+
 ## Limits
 
-The server caps its resource use. Each cap reads an environment variable; unset, zero or unparsable values keep the default.
+The server caps its resource use. Each cap reads an environment variable. An unset or blank value keeps the default. Zero, a value that is not a positive whole number, or a concurrency cap above tokio's `Semaphore::MAX_PERMITS` stops the server at startup.
 
 | Variable | Default | Effect when exceeded |
 | --- | --- | --- |
