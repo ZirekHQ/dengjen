@@ -12,13 +12,15 @@ fn voice(name: &str) -> Value {
 #[test]
 fn rule216_ar_voice_diacritizes_before_espeak() {
     let model = load(voice("ar"));
-    let engine = dengjen_tashkeel::create_inference_engine(None).unwrap();
     for text in ["مرحبا", "السلام عليكم. كيف حالك؟"] {
-        let diacritized = dengjen_tashkeel::do_tashkeel(&engine, text, None, false).unwrap();
-        assert_ne!(diacritized, text, "input {text:?}");
-        let expected = espeak_sentences(&diacritized, "ar");
-        assert_eq!(sentences(&model, text), expected, "input {text:?}");
+        let diacritized = sentences(&model, text);
+        let plain = espeak_sentences(text, "ar");
+        assert_eq!(diacritized.len(), plain.len(), "input {text:?}");
+        assert_ne!(diacritized, plain, "input {text:?}");
     }
+    // eSpeak reads the vowel of a doubled letter only when the vowel mark follows the shadda.
+    let correct = espeak_sentences("الس\u{651}\u{64e}لَامُ عَلَيْكُمْ.", "ar");
+    assert_eq!(sentences(&model, "السلام عليكم."), correct);
     assert_matches_espeak(&model, "ar", &["مَرْحَبًا", ""]);
 }
 

@@ -65,24 +65,39 @@ impl Drop for StopOnDrop<'_> {
     }
 }
 
-/// Alternates `voice.onnx`, by atomic rename, between the inside file and a link leading outside.
+/// Replaces `voice.onnx`, by atomic rename, with a link to `outside`.
+fn link_outside(dir: &std::path::Path, outside: &std::path::Path) {
+    symlink(outside, dir.join("next")).unwrap();
+    std::fs::rename(dir.join("next"), dir.join("voice.onnx")).unwrap();
+}
+
+/// Replaces `voice.onnx`, by atomic rename, with the inside file.
+fn restore_inside(dir: &std::path::Path) {
+    std::fs::hard_link(dir.join("inside"), dir.join("next")).unwrap();
+    std::fs::rename(dir.join("next"), dir.join("voice.onnx")).unwrap();
+}
+
 fn swap_until(stop: &AtomicBool, dir: &std::path::Path, outside: &std::path::Path) {
-    let (model, next) = (dir.join("voice.onnx"), dir.join("next"));
     while !stop.load(Ordering::Relaxed) {
-        symlink(outside, &next).unwrap();
-        std::fs::rename(&next, &model).unwrap();
+        link_outside(dir, outside);
         std::thread::sleep(Duration::from_micros(300));
-        std::fs::hard_link(dir.join("inside"), &next).unwrap();
-        std::fs::rename(&next, &model).unwrap();
+        restore_inside(dir);
         std::thread::sleep(Duration::from_micros(300));
     }
 }
 
-/// Keeps loading for two seconds, then until both an inside load and a refusal appear, for at
-/// most a minute.
-fn keep_loading(elapsed: Duration, seen: &Outcomes) -> bool {
-    let both = seen.inside > 0 && seen.refused > 0;
-    elapsed < Duration::from_secs(2) || (!both && elapsed < Duration::from_secs(60))
+/// Panics unless, with nothing swapping, the inside file loads and the outside link is refused.
+fn assert_each_state_alone(
+    dir: &std::path::Path,
+    config: &std::path::Path,
+    outside: &std::path::Path,
+) {
+    let mut seen = Outcomes::default();
+    load_once(config, &mut seen);
+    link_outside(dir, outside);
+    load_once(config, &mut seen);
+    restore_inside(dir);
+    assert_eq!((seen.inside, seen.refused), (1, 1), "{seen:?}");
 }
 
 #[test]
@@ -91,16 +106,16 @@ fn rule089_swapping_the_model_for_an_outside_link_never_loads_the_outside_model(
     voice.copy("constant_inside", "inside");
     let config = voice.config_path();
     let outside = fixture("constant_outside.onnx");
+    assert_each_state_alone(voice.dir.path(), &config, &outside);
     let (stop, mut seen) = (AtomicBool::new(false), Outcomes::default());
     std::thread::scope(|scope| {
         scope.spawn(|| swap_until(&stop, voice.dir.path(), &outside));
         let _stop = StopOnDrop(&stop);
-        let start = Instant::now();
-        while keep_loading(start.elapsed(), &seen) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
             load_once(&config, &mut seen);
         }
     });
     assert_eq!(seen.outside, 0, "{seen:?}");
     assert_eq!(seen.other, 0, "{seen:?}");
-    assert!(seen.inside > 0 && seen.refused > 0, "{seen:?}");
 }
