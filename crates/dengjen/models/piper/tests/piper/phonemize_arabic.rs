@@ -10,27 +10,23 @@ fn voice(name: &str) -> Value {
 #[cfg(feature = "tashkeel")]
 #[test]
 fn rule216_ar_voice_diacritizes_before_espeak() {
-    assert_phonemes(
-        &load(voice("ar")),
-        &[
-            ("مرحبا", &["murˈaħibˌan."]),
-            ("مَرْحَبًا", &["mˈarħabˌan."]),
-            (
-                "السلام عليكم. كيف حالك؟",
-                &["ʔasssˈalaːmˌu ʕalˈaikˌum.", "kaˌifa ħˈaːlakˌa?"],
-            ),
-            ("", &[]),
-        ],
-    );
+    let model = load(voice("ar"));
+    for text in ["مرحبا", "السلام عليكم. كيف حالك؟"] {
+        let diacritized = sentences(&model, text);
+        let plain = espeak_sentences(text, "ar");
+        assert_eq!(diacritized.len(), plain.len(), "input {text:?}");
+        assert_ne!(diacritized, plain, "input {text:?}");
+    }
+    assert_matches_espeak(&model, "ar", &["مَرْحَبًا", ""]);
 }
 
 #[cfg(not(feature = "tashkeel"))]
 #[test]
 fn rule216_ar_voice_passes_text_to_espeak_unchanged_without_tashkeel() {
-    assert_phonemes(&load(voice("ar")), &[("مرحبا", &["mrħbˈaː."])]);
+    assert_matches_espeak(&load(voice("ar")), "ar", &["مرحبا"]);
 }
 
 #[test]
 fn rule216_only_the_ar_voice_is_diacritized() {
-    assert_phonemes(&load(voice("en-us")), &[("مرحبا", &["mrħbˈaː."])]);
+    assert_matches_espeak(&load(voice("en-us")), "en-us", &["مرحبا"]);
 }

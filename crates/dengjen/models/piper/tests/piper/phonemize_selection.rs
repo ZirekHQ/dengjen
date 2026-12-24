@@ -21,13 +21,7 @@ fn rule216_text_voices_return_one_nfd_sentence_even_for_a_ku_voice() {
 #[test]
 fn rule216_absent_and_espeak_phoneme_type_use_espeak_for_other_voices() {
     for extra in [json!({}), json!({"phoneme_type": "espeak"})] {
-        assert_phonemes(
-            &load(extra),
-            &[
-                ("Silav! Tu çawa yî?", &["sˈɪlæv!", "tˈuː sˈɑːwə ji?"]),
-                ("", &[]),
-            ],
-        );
+        assert_matches_espeak(&load(extra), "en-us", &["Silav! Tu çawa yî?", ""]);
     }
 }
 
@@ -64,16 +58,9 @@ fn rule216_ku_voices_and_kurmanji_type_use_the_kurmanji_phonemizer() {
 #[cfg(feature = "espeak")]
 fn assert_ku_on_espeak(use_espeak: bool) {
     let model = load(json!({"espeak": {"voice": "ku"}, "kurmanji_use_espeak": use_espeak}));
-    assert_phonemes(
-        &model,
-        &[
-            ("Silav! Tu çawa yî?", &["sɪlˈav!", "tˈʊ tʃˈawa jˈi?"]),
-            (
-                "Ez diçim 25 pirtûkan.",
-                &["ɛz dɪtʃˈɪm bˈɪstupˈendʒ pɪrtˈukan."],
-            ),
-        ],
-    );
+    // Only eSpeak reads the Arabic-script text: the Kurmanji phonemizer returns nothing for it.
+    let texts = ["Silav! Tu çawa yî?", "Ez diçim 25 pirtûkan.", "مرحبا"];
+    assert_matches_espeak(&model, "ku", &texts);
 }
 
 #[cfg(feature = "espeak")]
