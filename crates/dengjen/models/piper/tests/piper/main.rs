@@ -5,6 +5,8 @@ mod phonemize_common;
 
 mod approved_changes;
 mod config;
+#[cfg(feature = "espeak")]
+mod espeak_reference;
 mod external_data;
 mod id_encoding;
 mod interrupt;

@@ -1,3 +1,5 @@
+#[cfg(feature = "espeak")]
+use crate::espeak_reference::*;
 use crate::phonemize_common::*;
 use serde_json::json;
 
