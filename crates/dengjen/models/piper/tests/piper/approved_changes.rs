@@ -78,6 +78,13 @@ fn swap_until(stop: &AtomicBool, dir: &std::path::Path, outside: &std::path::Pat
     }
 }
 
+/// Keeps loading for two seconds, then until both an inside load and a refusal appear, for at
+/// most a minute.
+fn keep_loading(elapsed: Duration, seen: &Outcomes) -> bool {
+    let both = seen.inside > 0 && seen.refused > 0;
+    elapsed < Duration::from_secs(2) || (!both && elapsed < Duration::from_secs(60))
+}
+
 #[test]
 fn rule089_swapping_the_model_for_an_outside_link_never_loads_the_outside_model() {
     let voice = Voice::one_shot("constant_inside");
@@ -88,8 +95,8 @@ fn rule089_swapping_the_model_for_an_outside_link_never_loads_the_outside_model(
     std::thread::scope(|scope| {
         scope.spawn(|| swap_until(&stop, voice.dir.path(), &outside));
         let _stop = StopOnDrop(&stop);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
+        let start = Instant::now();
+        while keep_loading(start.elapsed(), &seen) {
             load_once(&config, &mut seen);
         }
     });

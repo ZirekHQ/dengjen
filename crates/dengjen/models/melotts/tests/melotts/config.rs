@@ -6,7 +6,8 @@ use dengjen_tts_core::ErrorCategory::{FailedToLoadResource, InvalidConfiguration
 use dengjen_tts_melotts::{AudioConfig, InferenceConfig, MeloVoiceConfig, PhonemizerConfig};
 use serde_json::{json, Value};
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn assert_loads(voice: Voice) {
     assert_eq!(speak(&voice.load(), "a"), echoed_a(0, SCALES));
@@ -201,16 +202,36 @@ fn a_model_path_with_a_trailing_slash_does_not_load() {
     assert!(error.message().contains("model.onnx/"), "{error}");
 }
 
-/// Changes the working directory, so every other test must use absolute paths.
+const IN_CHILD: &str = "DENGJEN_MELOTTS_TEST_IN_CHILD";
+
+/// Runs `test` (its `module::name` path) again in a child process whose working directory is
+/// `dir`, because the working directory is shared by all threads of a process.
+fn run_in_child(test: &str, dir: &Path) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .current_dir(dir)
+        .env(IN_CHILD, "1")
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    let passed = output.status.success() && report.contains("1 passed");
+    assert!(
+        passed,
+        "{report}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn a_config_path_without_a_folder_is_read_from_the_working_directory() {
+    if std::env::var_os(IN_CHILD).is_some() {
+        let loaded = dengjen_tts_melotts::from_config_path("config.json".as_ref());
+        return assert_eq!(speak(&loaded.unwrap(), "a"), echoed_a(0, SCALES));
+    }
     let voice = Voice::new("echo");
     voice.config_path();
-    let before = std::env::current_dir().unwrap();
-    std::env::set_current_dir(voice.dir.path()).unwrap();
-    let loaded = dengjen_tts_melotts::from_config_path("config.json".as_ref());
-    std::env::set_current_dir(before).unwrap();
-    assert_eq!(speak(&loaded.unwrap(), "a"), echoed_a(0, SCALES));
+    let test = "config::a_config_path_without_a_folder_is_read_from_the_working_directory";
+    run_in_child(test, voice.dir.path());
 }
 
 #[test]

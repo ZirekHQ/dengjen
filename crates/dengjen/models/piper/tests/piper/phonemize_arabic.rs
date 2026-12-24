@@ -12,11 +12,12 @@ fn voice(name: &str) -> Value {
 #[test]
 fn rule216_ar_voice_diacritizes_before_espeak() {
     let model = load(voice("ar"));
+    let engine = dengjen_tashkeel::create_inference_engine(None).unwrap();
     for text in ["مرحبا", "السلام عليكم. كيف حالك؟"] {
-        let diacritized = sentences(&model, text);
-        let plain = espeak_sentences(text, "ar");
-        assert_eq!(diacritized.len(), plain.len(), "input {text:?}");
-        assert_ne!(diacritized, plain, "input {text:?}");
+        let diacritized = dengjen_tashkeel::do_tashkeel(&engine, text, None, false).unwrap();
+        assert_ne!(diacritized, text, "input {text:?}");
+        let expected = espeak_sentences(&diacritized, "ar");
+        assert_eq!(sentences(&model, text), expected, "input {text:?}");
     }
     assert_matches_espeak(&model, "ar", &["مَرْحَبًا", ""]);
 }

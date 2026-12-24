@@ -6,7 +6,7 @@ Handles model loading and inference using `onnxruntime` via `ort`, including sta
 
 ## Network files
 
-- Each network must be one regular file in the folder of its voice config. A symlink that leaves the folder is refused.
+- Each network must be one regular file. A symlink that leaves the network's folder is refused. `from_config_path` reads each network from the folder of its voice config; `VitsModel::new` takes the network path from the caller.
 - A network that keeps its weights in a separate file (`.onnx.data`) is refused. Export it as one file.
 - A network in the ORT format (usually `.ort`) is refused, whatever its file name.
 - The crate reads the whole file into memory, so peak memory during the load rises by about the size of the largest network file.

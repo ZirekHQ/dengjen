@@ -25,6 +25,7 @@ The `espeak` tests need `DENGJEN_ESPEAKNG_DATA_DIRECTORY`.
 
 `real_voices.rs` speaks with the voice that `DENGJEN_MELOTTS_TEST_VOICE_CONFIG` names.
 Without the variable, the test skips. A named voice that fails to load fails the test.
+The test expects one specific voice; see [`.github/CONTRIBUTING.md`](../../../../../.github/CONTRIBUTING.md).
 
 ## Fixtures
 

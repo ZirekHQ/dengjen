@@ -47,9 +47,10 @@ only manifests with `"streaming": true` ship the split `encoder.onnx`/`decoder.o
 `VitsStreamingModel` needs (see `crates/dengjen/models/piper/src/lib.rs`); other Piper voices
 load as the standard single-file `VitsModel` and only support the `lazy`, `parallel` and `batched` modes.
 
-Each Piper network must be one regular file inside the folder of its voice config. The voice fails
-to load when a network leads out of that folder through a symlink, keeps its weights in a separate
-file (`.onnx.data`), or is in the ORT format (usually `.ort`), whatever its file name.
+Each Piper network must be one regular file in its own folder. For a voice loaded from its config,
+that is the config's folder; for `VitsModel::new`, the folder of the network path passed in. The
+voice fails to load when a network leads out of that folder through a symlink, keeps its weights in
+a separate file (`.onnx.data`), or is in the ORT format (usually `.ort`), whatever its file name.
 
 == Kokoro
 
