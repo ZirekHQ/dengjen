@@ -63,10 +63,14 @@ rm -f crates/dengjen/loader/Cargo.toml.bak
 
 
 
+# The new release tag contains the approved breaks, and semver-checks fails on stale entries.
+sed -i.bak '/^#/!d' .github/semver-approved-breaks.tsv
+rm -f .github/semver-approved-breaks.tsv.bak
+
 cargo check --workspace --quiet
 # apps/linux and the fuzz crates are their own workspaces on path dependencies, so their lock files
 # name the workspace version too.
 bash scripts/sync-lockfiles.sh
 
 echo "Bumped ${old_version} -> ${new_version}:"
-git diff --stat -- Cargo.toml Cargo.lock '*/Cargo.lock' crates/frontends/python/Cargo.toml crates/dengjen/loader/Cargo.toml
+git diff --stat -- Cargo.toml Cargo.lock '*/Cargo.lock' crates/frontends/python/Cargo.toml crates/dengjen/loader/Cargo.toml .github/semver-approved-breaks.tsv

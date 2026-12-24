@@ -107,12 +107,15 @@ jobs:
         run: |
           list=$(bash scripts/semver-packages.sh "$BASELINE")
           echo "list=$list" >> "$GITHUB_OUTPUT"
-      - name: cargo semver-checks
-        uses: obi1kenobi/cargo-semver-checks-action@6b69fcf40e9b5fb17adeb57e4b6ecd020649a239 # v2.9
+      # scripts/semver-approved.sh reads this version's output format; update both together.
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          rust-toolchain: manual
-          baseline-root: ${{ steps.baseline.outputs.root }}
-          package: ${{ steps.packages.outputs.list }}
+          tool: cargo-semver-checks@0.52.0
+      - name: cargo semver-checks
+        env:
+          BASELINE: ${{ steps.baseline.outputs.root }}
+          PACKAGES: ${{ steps.packages.outputs.list }}
+        run: bash scripts/semver-approved.sh "$BASELINE" "$PACKAGES"
 
   audit:
     runs-on: ubuntu-latest

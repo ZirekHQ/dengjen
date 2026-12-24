@@ -140,6 +140,15 @@ under different feature combinations (e.g. `coverage`) don't force a rebuild of 
 every switch. After adding, removing, or changing the features of a dependency, run
 `cargo hakari generate` and commit the result — CI's `hakari` job fails if it's stale.
 
+## Approved API breaks
+
+The `semver-checks` job compares the public Rust API with the latest release tag. When a pull
+request breaks or deprecates an item on purpose, add one line for each item the job names to
+[`semver-approved-breaks.tsv`](semver-approved-breaks.tsv): crate, lint, item and pull request,
+separated by tabs. Copy the item without its source location, for example
+`variant VoiceError:OlderCatalogue`. Items that share a name need one line each. The job fails on an item that is not listed and on a line that no longer
+matches. The Prepare release workflow empties the list.
+
 ## Releasing
 
 `prepare-release.yaml` opens the release PR with the optional `RELEASE_PR_TOKEN` repository secret
