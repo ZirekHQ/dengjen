@@ -195,6 +195,15 @@ fn load_once(config: &Path, seen: &mut Outcomes) {
     }
 }
 
+/// Stops the swap thread also when the load loop panics.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Replaces `link`, by atomic rename, with links to `inside` and to `outside` in turn.
 fn swap_until(stop: &AtomicBool, link: &Path, inside: &Path, outside: &Path) {
     let next = link.with_extension("next");
@@ -212,11 +221,11 @@ fn race(config: &Path, link: &Path, inside: &Path, outside: &Path) -> Outcomes {
     let (stop, mut seen) = (AtomicBool::new(false), Outcomes::default());
     std::thread::scope(|scope| {
         scope.spawn(|| swap_until(&stop, link, inside, outside));
+        let _stop = StopOnDrop(&stop);
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
             load_once(config, &mut seen);
         }
-        stop.store(true, Ordering::Relaxed);
     });
     seen
 }

@@ -113,7 +113,7 @@ mod tests {
         let err = JapaneseTokenizer::from_env_value(Some(empty_dir.clone().into()), SUBJECT)
             .err()
             .map(|e| e.to_string());
-        std::fs::remove_dir(&empty_dir).ok();
+        std::fs::remove_dir(&empty_dir).unwrap();
         assert!(err.is_some_and(|m| m.contains(JAPANESE_DICT_ENV)));
     }
 

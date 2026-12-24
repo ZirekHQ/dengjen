@@ -26,6 +26,7 @@ fn load_without_noise(config: PathBuf) -> Model {
 }
 
 fn peak(samples: &[f32]) -> f32 {
+    assert!(samples.iter().all(|s| s.is_finite()), "non-finite sample");
     samples.iter().fold(0.0, |max, s| max.max(s.abs()))
 }
 
@@ -57,4 +58,5 @@ fn rule032_the_rt_voice_streams_the_audio_of_a_one_shot_decode() {
     let worst = joined.iter().zip(&whole).map(|(a, b)| (a - b).abs());
     assert!(worst.fold(0.0, f32::max) < 0.01);
     assert!(peak(&whole) > 0.1);
+    assert!(peak(&joined) > 0.1);
 }

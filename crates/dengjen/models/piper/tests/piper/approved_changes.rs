@@ -56,6 +56,15 @@ fn load_once(config: &std::path::Path, seen: &mut Outcomes) {
     }
 }
 
+/// Stops the swap thread also when the load loop panics.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Alternates `voice.onnx`, by atomic rename, between the inside file and a link leading outside.
 fn swap_until(stop: &AtomicBool, dir: &std::path::Path, outside: &std::path::Path) {
     let (model, next) = (dir.join("voice.onnx"), dir.join("next"));
@@ -78,11 +87,11 @@ fn rule089_swapping_the_model_for_an_outside_link_never_loads_the_outside_model(
     let (stop, mut seen) = (AtomicBool::new(false), Outcomes::default());
     std::thread::scope(|scope| {
         scope.spawn(|| swap_until(&stop, voice.dir.path(), &outside));
+        let _stop = StopOnDrop(&stop);
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
             load_once(&config, &mut seen);
         }
-        stop.store(true, Ordering::Relaxed);
     });
     assert_eq!(seen.outside, 0, "{seen:?}");
     assert_eq!(seen.other, 0, "{seen:?}");
