@@ -2,6 +2,8 @@
 
 const TENSOR_DATA_LOCATION: u64 = 14;
 const LOCATION_EXTERNAL: u64 = 1;
+const START_GROUP: u64 = 3;
+const END_GROUP: u64 = 4;
 
 /// Whether a tensor anywhere in `network`, a serialized ONNX `ModelProto`, says that its data lies
 /// outside the file.
@@ -91,6 +93,28 @@ impl<'a> Fields<'a> {
         Some(taken)
     }
 
+    fn tag(&mut self) -> Option<(u64, u64)> {
+        // Protobuf readers drop the bits of a tag above the low 32.
+        let tag = self.varint()? & u64::from(u32::MAX);
+        let number = tag >> 3;
+        (number != 0).then_some((number, tag & 0b111))
+    }
+
+    /// Skips the rest of a group, and every group inside it.
+    fn skip_group(&mut self) -> Option<()> {
+        let mut open_groups = 1_usize;
+        while open_groups > 0 {
+            match self.tag()?.1 {
+                START_GROUP => open_groups += 1,
+                END_GROUP => open_groups -= 1,
+                wire_type => {
+                    self.value(wire_type)?;
+                }
+            }
+        }
+        Some(())
+    }
+
     fn value(&mut self, wire_type: u64) -> Option<Value<'a>> {
         match wire_type {
             0 => self.varint().map(Value::Varint),
@@ -99,7 +123,7 @@ impl<'a> Fields<'a> {
                 let len = usize::try_from(self.varint()?).ok()?;
                 self.take(len).map(Value::Bytes)
             }
-            3 | 4 => Some(Value::Other),
+            START_GROUP => self.skip_group().map(|()| Value::Other),
             5 => self.take(4).map(|_| Value::Other),
             _ => None,
         }
@@ -110,13 +134,8 @@ impl<'a> Iterator for Fields<'a> {
     type Item = (u64, Value<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        // Protobuf readers drop the bits of a tag above the low 32.
-        let tag = self.varint()? & u64::from(u32::MAX);
-        let number = tag >> 3;
-        if number == 0 {
-            return None;
-        }
-        self.value(tag & 0b111).map(|value| (number, value))
+        let (number, wire_type) = self.tag()?;
+        self.value(wire_type).map(|value| (number, value))
     }
 }
 
@@ -192,6 +211,34 @@ mod tests {
         ]
         .concat();
         assert!(has_external_data(&nested(&[7, 5], &tensor)));
+    }
+
+    #[test]
+    fn a_location_inside_an_unknown_group_does_not_count() {
+        let group = |content: &[u8]| [&[15 << 3 | 3], content, &[15 << 3 | 4]].concat();
+        for unknown in [
+            group(&EXTERNAL),
+            group(&[group(&[]), EXTERNAL.to_vec()].concat()),
+        ] {
+            let embedded = [&unknown[..], &EMBEDDED].concat();
+            assert!(
+                !has_external_data(&nested(&[7, 5], &embedded)),
+                "{unknown:?}"
+            );
+            let external = [&unknown[..], &EXTERNAL].concat();
+            assert!(
+                has_external_data(&nested(&[7, 5], &external)),
+                "{unknown:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reading_stops_at_a_group_that_does_not_open_or_close() {
+        for damage in [15 << 3 | 3, 15 << 3 | 4] {
+            let tensor = [&[damage][..], &EXTERNAL].concat();
+            assert!(!has_external_data(&nested(&[7, 5], &tensor)), "{damage}");
+        }
     }
 
     #[test]

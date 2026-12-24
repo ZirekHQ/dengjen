@@ -83,11 +83,15 @@ impl Vocab {
 
     /// The id and the byte length of the longest symbol at the start of `text`.
     fn longest_match(&self, text: &str) -> Option<(i64, usize)> {
-        text.char_indices()
+        let longest = text
+            .char_indices()
+            .nth(self.max_token_chars)
+            .map_or(text.len(), |(end, _)| end);
+        text.get(..longest)?
+            .char_indices()
+            .rev()
             .map(|(start, symbol)| start + symbol.len_utf8())
-            .take(self.max_token_chars)
-            .filter_map(|end| Some((*self.ids.get(text.get(..end)?)?, end)))
-            .last()
+            .find_map(|end| Some((*self.ids.get(text.get(..end)?)?, end)))
     }
 }
 
