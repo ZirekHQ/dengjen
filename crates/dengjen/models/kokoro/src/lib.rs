@@ -36,9 +36,9 @@ pub use voice_style::VoiceStyles;
 ///   following symlinks.
 /// - [`FailedToLoadResource`](dengjen_tts_core::DengjenError::FailedToLoadResource) if the config or
 ///   a voice file is missing or damaged, if the config names another `model_type` or no voice, if the
-///   network keeps its weights in a separate file, or if ONNX Runtime cannot be set up. With the
-///   `japanese` feature, also if a voice id starts with `j` and `DENGJEN_JA_DICT_DIR` is set to a
-///   dictionary that cannot be loaded.
+///   network keeps its weights in a separate file or is in the ORT format, or if ONNX Runtime cannot
+///   be set up. With the `japanese` feature, also if a voice id starts with `j` and
+///   `DENGJEN_JA_DICT_DIR` is set to a dictionary that cannot be loaded.
 #[tracing::instrument(
     target = "dengjen_tts_kokoro",
     skip_all,

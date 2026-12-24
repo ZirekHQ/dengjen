@@ -105,3 +105,15 @@ fn operation_error_maps_to_status_unknown() {
     let status: Status = DengjenGrpcError::from(DengjenError::OperationError("x".into())).into();
     assert_eq!(status.code(), tonic::Code::Unknown);
 }
+
+#[test]
+fn a_request_failure_line_names_its_cause_once() {
+    for message in ["cannot read `a`", "cannot read `a`: denied"] {
+        let error = DengjenError::FailedToLoadResource(message.into())
+            .with_source(std::io::Error::other("denied"));
+        assert_eq!(
+            crate::error::request_failure_line(&error),
+            "request failed: cannot read `a`: denied"
+        );
+    }
+}

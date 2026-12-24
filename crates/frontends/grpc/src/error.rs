@@ -42,15 +42,17 @@ impl From<RecognitionError> for DengjenGrpcError {
     }
 }
 
+pub(crate) fn request_failure_line(error: &DengjenError) -> String {
+    let detail = format!("{}{}", error.message(), error.cause_chain());
+    format!("request failed: {}", escaped(detail))
+}
+
 impl From<DengjenGrpcError> for Status {
     fn from(err: DengjenGrpcError) -> Self {
         match err {
             DengjenGrpcError::DengjenError(e) => {
                 // Causes can carry OS and parser detail; clients get the category message only.
-                log::warn!(
-                    "request failed: {}",
-                    escaped(format!("{}{}", e.message(), e.cause_chain()))
-                );
+                log::warn!("{}", request_failure_line(&e));
                 let msg = e.message().to_owned();
                 match e.kind() {
                     DengjenError::FailedToLoadResource(_) => Status::aborted(msg),

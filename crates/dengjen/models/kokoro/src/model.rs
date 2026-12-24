@@ -49,9 +49,9 @@ impl KokoroModel {
     /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves its folder, or its
     ///   path is not valid UTF-8.
     /// - [`DengjenError::FailedToLoadResource`] if a file is missing or damaged, if the network keeps
-    ///   its weights in a separate file, if the config names no voice, or if ONNX Runtime cannot be
-    ///   set up. With the `japanese` feature, also if a voice id starts with `j` and
-    ///   `DENGJEN_JA_DICT_DIR` is set to a dictionary that cannot be loaded.
+    ///   its weights in a separate file or is in the ORT format, if the config names no voice, or if
+    ///   ONNX Runtime cannot be set up. With the `japanese` feature, also if a voice id starts with
+    ///   `j` and `DENGJEN_JA_DICT_DIR` is set to a dictionary that cannot be loaded.
     pub fn from_config(config: KokoroVoiceConfig) -> DengjenResult<Self> {
         Self::load(config, Confinement::OwnFolder)
     }
@@ -113,14 +113,14 @@ impl KokoroModel {
             .voice_styles
             .style_for(self.current_voice(), framed.len())?;
         let ids = Array2::from_shape_vec((1, framed.len()), framed).map_err(with_message)?;
-        let inputs = ort::inputs![
-            tensor(ids)?,
-            tensor(style)?,
-            tensor(Array1::from_elem(1, SPEED))?
-        ];
+        self.run_network(tensor(ids)?, tensor(style)?)
+    }
+
+    fn run_network(&self, ids: Tensor<i64>, style: Tensor<f32>) -> DengjenResult<Vec<f32>> {
+        let speed = tensor(Array1::from_elem(1, SPEED))?;
         let mut session = lock_ignoring_poison(&self.session);
         let outputs = session
-            .run(inputs)
+            .run(ort::inputs![ids, style, speed])
             .map_err(|cause| inference_error(format!("Kokoro inference failed: {cause}")))?;
         first_output(&outputs)
     }
@@ -240,6 +240,7 @@ impl DengjenModel for KokoroModel {
         true
     }
 
+    /// Synthesizes the whole of `phonemes`, then yields it in chunks. The chunk padding is ignored.
     #[tracing::instrument(
         target = "dengjen_tts_kokoro::inference",
         skip(self, phonemes, cancel_token),

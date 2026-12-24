@@ -10,6 +10,8 @@ use std::path::Path;
 const EXTERNAL_WEIGHTS_FOLDER: &str = "session.model_external_initializers_file_folder_path";
 const NO_EXTERNAL_WEIGHTS: &str = "dengjen-loads-no-external-weights";
 const MAX_FILE_NAME_LEN: usize = 255;
+const ORT_FORMAT_IDENTIFIER: &[u8] = b"ORTM";
+const ORT_FORMAT_IDENTIFIER_OFFSET: usize = 4;
 
 /// Why [`load_network`] returned no session.
 #[derive(Debug)]
@@ -21,6 +23,8 @@ pub enum NetworkLoadError {
     Read(ConfinedReadError),
     /// The network keeps its weights in a separate file.
     SeparateWeights,
+    /// The network is in the ORT format of ONNX Runtime, not in the ONNX format.
+    OrtFormat,
     /// ONNX Runtime refused the network.
     Session(ort::Error),
 }
@@ -33,6 +37,9 @@ impl fmt::Display for NetworkLoadError {
             Self::SeparateWeights => f.write_str(
                 "the network keeps its weights in a separate file, which is not supported; export it as one file",
             ),
+            Self::OrtFormat => f.write_str(
+                "the network is in the ORT format, which is not supported; export it as an ONNX file",
+            ),
             Self::Session(cause) => cause.fmt(f),
         }
     }
@@ -43,7 +50,7 @@ impl Error for NetworkLoadError {
         match self {
             Self::Runtime(cause) => Some(cause),
             Self::Read(cause) => Some(cause),
-            Self::SeparateWeights => None,
+            Self::SeparateWeights | Self::OrtFormat => None,
             Self::Session(cause) => Some(cause),
         }
     }
@@ -53,23 +60,37 @@ impl Error for NetworkLoadError {
 ///
 /// [`dengjen_core::read_within`] reads the file, so the network never comes from outside `folder`
 /// under the conditions stated there. A network that keeps weights in a separate file is refused,
-/// wherever those weights lie, and ONNX Runtime does not receive it. Only a damaged network can pass
-/// this check, and ONNX Runtime then finds no weights outside the file.
+/// wherever those weights lie, and ONNX Runtime does not receive it. A network in the ORT format is
+/// refused as well, because this function cannot check it for separate weights. Only a damaged
+/// network can pass these checks, and ONNX Runtime then finds no weights outside the file.
 ///
 /// # Errors
 ///
 /// See [`NetworkLoadError`].
 pub fn load_network(folder: &Path, relative: &str) -> Result<Session, NetworkLoadError> {
-    let builder = dengjen_core::session_builder().map_err(NetworkLoadError::Runtime)?;
-    let mut builder = without_external_weights(builder)
-        .map_err(|cause| NetworkLoadError::Runtime(RuntimeSetupError::Session(cause)))?;
+    let mut builder = network_builder()?;
     let network = dengjen_core::read_within(folder, relative).map_err(NetworkLoadError::Read)?;
+    if is_ort_format(&network) {
+        return Err(NetworkLoadError::OrtFormat);
+    }
     if has_external_data(&network) {
         return Err(NetworkLoadError::SeparateWeights);
     }
     builder
         .commit_from_memory(&network)
         .map_err(NetworkLoadError::Session)
+}
+
+fn is_ort_format(network: &[u8]) -> bool {
+    network
+        .get(ORT_FORMAT_IDENTIFIER_OFFSET..)
+        .is_some_and(|rest| rest.starts_with(ORT_FORMAT_IDENTIFIER))
+}
+
+fn network_builder() -> Result<SessionBuilder, NetworkLoadError> {
+    let builder = dengjen_core::session_builder().map_err(NetworkLoadError::Runtime)?;
+    without_external_weights(builder)
+        .map_err(|cause| NetworkLoadError::Runtime(RuntimeSetupError::Session(cause)))
 }
 
 fn without_external_weights(builder: SessionBuilder) -> Result<SessionBuilder, ort::Error> {
@@ -90,9 +111,10 @@ mod tests {
     #[test]
     fn onnx_runtime_looks_for_separate_weights_only_in_the_impossible_folder() {
         let network = include_bytes!("../tests/fixtures/external_data.onnx");
-        let mut builder =
-            without_external_weights(dengjen_core::session_builder().unwrap()).unwrap();
-        let error = builder.commit_from_memory(network).unwrap_err();
+        let error = network_builder()
+            .unwrap()
+            .commit_from_memory(network)
+            .unwrap_err();
         assert!(error.to_string().contains(NO_EXTERNAL_WEIGHTS), "{error}");
     }
 }

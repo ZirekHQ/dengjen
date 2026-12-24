@@ -65,7 +65,8 @@ With the optional `japanese` feature, `j*` voices use a Japanese G2P that reads 
 voice fails to load when one of them is absolute, contains a `..` component, leads out of the voice
 directory through a symlink, or cannot be inspected. The same symlink rule applies to each style
 file in `voices_dir`. The network must be one file: a network that keeps its weights in a separate
-file (`.onnx.data`) is refused, so export it as one file.
+file (`.onnx.data`) is refused, so export it as one file. A network in the ORT format (usually
+`.ort`) is refused too, whatever its file name.
 
 Kokoro does implement `stream_synthesis`, so realtime mode is available, but it slices an
 already-fully-synthesized sentence into chunks rather than generating incrementally. It lowers

@@ -236,7 +236,17 @@ jobs:
           cargo hack -p dengjen-tts-piper -p dengjen-tts-kokoro -p dengjen-tts-melotts \
             --feature-powerset --exclude-features default,cuda,coreml,directml \
             clippy --locked --all-targets -- -D warnings
+      - name: download the jpreprocess Japanese dictionary
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/naist-jdic-jpreprocess.tar.gz"
+          curl --fail --location --proto '=https' --retry 3 --output "$archive" \
+            https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz
+          echo "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
       - name: cargo hack test (model crates, every feature combination)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
         run: |
           cargo hack -p dengjen-tts-piper -p dengjen-tts-kokoro -p dengjen-tts-melotts \
             --feature-powerset --exclude-features default,cuda,coreml,directml \

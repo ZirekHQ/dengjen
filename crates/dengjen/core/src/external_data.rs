@@ -110,7 +110,8 @@ impl<'a> Iterator for Fields<'a> {
     type Item = (u64, Value<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let tag = self.varint()?;
+        // Protobuf readers drop the bits of a tag above the low 32.
+        let tag = self.varint()? & u64::from(u32::MAX);
         let number = tag >> 3;
         if number == 0 {
             return None;
@@ -180,8 +181,35 @@ mod tests {
         let fixed32 = [&[9 << 3 | 5][..], &[1; 4]].concat();
         let fixed64 = [&[10 << 3 | 1][..], &[1; 8]].concat();
         let name = field(8, &[b'n'; 300]);
-        let tensor = [&fixed32[..], &fixed64, &name, &[2 << 3, 1], &EXTERNAL].concat();
+        let group = [15 << 3 | 3, 15 << 3 | 4];
+        let tensor = [
+            &fixed32[..],
+            &fixed64,
+            &name,
+            &group,
+            &[2 << 3, 1],
+            &EXTERNAL,
+        ]
+        .concat();
         assert!(has_external_data(&nested(&[7, 5], &tensor)));
+    }
+
+    #[test]
+    fn only_the_low_32_bits_of_a_location_count() {
+        let tensor = [varint(14 << 3), varint(1 << 32 | 1)].concat();
+        assert!(has_external_data(&nested(&[7, 5], &tensor)));
+    }
+
+    #[test]
+    fn only_the_low_32_bits_of_a_tag_count() {
+        let graph = field(5, &EXTERNAL);
+        let network = [
+            varint(1 << 32 | 7 << 3 | 2),
+            varint(graph.len() as u64),
+            graph,
+        ]
+        .concat();
+        assert!(has_external_data(&network));
     }
 
     #[test]

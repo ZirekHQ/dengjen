@@ -98,9 +98,13 @@ impl From<DengjenError> for PyDengjenError {
     }
 }
 
+fn exception_message(error: &DengjenError) -> String {
+    format!("{error}{}", error.cause_chain())
+}
+
 impl From<PyDengjenError> for PyErr {
     fn from(py_err: PyDengjenError) -> Self {
-        let message = format!("{}{}", py_err.0, py_err.0.cause_chain());
+        let message = exception_message(&py_err.0);
         match py_err.0.kind() {
             DengjenError::FailedToLoadResource(_) => ResourceLoadError::new_err(message),
             DengjenError::PhonemizationError(_) => PhonemizationError::new_err(message),

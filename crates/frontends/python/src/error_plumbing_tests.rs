@@ -54,3 +54,15 @@ fn py_dengjen_error_preserves_variant_across_each_error_kind() {
         assert_eq!(wrapped.0.to_string(), expected);
     }
 }
+
+#[test]
+fn an_exception_message_names_its_cause_once() {
+    for message in ["cannot read `a`", "cannot read `a`: denied"] {
+        let error = DengjenError::FailedToLoadResource(message.into())
+            .with_source(std::io::Error::other("denied"));
+        assert_eq!(
+            exception_message(&error),
+            "Failed to load resource: cannot read `a`: denied"
+        );
+    }
+}

@@ -900,3 +900,13 @@ fn error_codes_round_trip_through_dengjen_ffi_error() {
         assert_eq!(ffi_err.0, expected_code);
     }
 }
+
+#[test]
+fn an_error_message_names_its_cause_once() {
+    for message in ["cannot read `a`", "cannot read `a`: denied"] {
+        let error = DengjenError::FailedToLoadResource(message.into())
+            .with_source(std::io::Error::other("denied"));
+        let ffi_err: DengjenFFIError = error.into();
+        assert_eq!(ffi_err.1, "cannot read `a`: denied");
+    }
+}

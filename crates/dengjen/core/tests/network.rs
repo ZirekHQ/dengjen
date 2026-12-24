@@ -74,6 +74,16 @@ fn a_damaged_network_is_a_session_error() {
 }
 
 #[test]
+fn a_network_in_the_ort_format_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let content = b"\x18\0\0\0ORTM\0\0\0\0";
+    std::fs::write(folder.path().join("model.ort"), content).unwrap();
+    let error = load_error(folder.path(), "model.ort");
+    assert!(matches!(error, NetworkLoadError::OrtFormat), "{error:?}");
+    assert!(error.to_string().contains("export it as an ONNX file"));
+}
+
+#[test]
 fn a_missing_network_is_a_read_error() {
     let folder = tempfile::tempdir().unwrap();
     let error = load_error(folder.path(), "model.onnx");
