@@ -96,7 +96,7 @@ jobs:
       # sherpa-onnx. The shipped archive puts sherpa-onnx's DLLs beside the executable, so do the same.
       - name: Build the test binary (Windows)
         if: matrix.platform.os == 'windows'
-        run: cargo test --locked -p dengjen-tts-grpc --features stt --test coexist --no-run
+        run: cargo test --locked -p dengjen-tts-grpc --features stt --test coexist --no-run --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/build.json"
       - name: Put sherpa-onnx's DLLs beside the test binary (Windows)
         if: matrix.platform.os == 'windows'
         shell: bash
@@ -105,9 +105,14 @@ jobs:
           shopt -s nullglob
           prebuilt=(target/sherpa-onnx-prebuilt/*/ target/*/sherpa-onnx-prebuilt/*/)
           [ "${#prebuilt[@]}" -eq 1 ] || { echo "::error::expected one sherpa-onnx-prebuilt directory" >&2; exit 1; }
-          cp "${prebuilt[0]}"lib/*.dll "${prebuilt[0]}"bin/*.dll target/debug/deps/ 2>/dev/null || true
+          bin="$(jq -r 'select(.profile.test == true and .target.name == "coexist") | .executable' "$RUNNER_TEMP/build.json" | tr -d '\r' | tail -n1)"
+          [ -n "$bin" ] || { echo "::error::no coexist test binary was linked" >&2; exit 1; }
+          bin_dir="$(dirname "$(cygpath -u "$bin")")"
+          for dll in "${prebuilt[0]}"{lib,bin}/*.dll; do
+            cp "$dll" "$bin_dir/"
+          done
           for dll in onnxruntime.dll sherpa-onnx-c-api.dll; do
-            [ -f "target/debug/deps/$dll" ] || { echo "::error::$dll missing beside the test binary" >&2; exit 1; }
+            [ -f "$bin_dir/$dll" ] || { echo "::error::$dll missing beside the test binary" >&2; exit 1; }
           done
       # Each order runs in its own process, because the first library to load a runtime wins.
       - name: Run ort first, then sherpa-onnx
