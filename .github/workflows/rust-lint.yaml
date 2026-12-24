@@ -115,6 +115,8 @@ jobs:
         env:
           BASELINE: ${{ steps.baseline.outputs.root }}
           PACKAGES: ${{ steps.packages.outputs.list }}
+          # One target directory, so the compared crates do not each rebuild their dependencies.
+          CARGO_TARGET_DIR: target/semver-checks
         run: bash scripts/semver-approved.sh "$BASELINE" "$PACKAGES"
 
   audit:

@@ -61,7 +61,7 @@ awk -v unread="$work/unread" -v summarised="$work/summarised" '
   listing && /^  [^ ]/ && !seen[crate, lint, $0]++ {
     item = substr($0, 3)
     gsub(/,? (previously )?(in|at) \[[^]]*:[0-9]+[^]]*\]/, "", item)
-    gsub(/,? (previously )?(in|at)( file)? \/[^ ,]+:[0-9]+/, "", item)
+    gsub(/,? (previously )?(in|at)( file)? \/[^:]+:[0-9]+/, "", item)
     print crate "\t" lint "\t" item
     items++
   }
@@ -78,7 +78,7 @@ done
 
 # Keep duplicates: each occurrence of an item needs its own list line.
 sort "$work/items" > "$work/found"
-{ grep -v -e '^#' -e '^$' "$list" || true; } | cut -f1-3 | sort > "$work/approved"
+awk '!/^(#|$)/' "$list" | cut -f1-3 | sort > "$work/approved"
 
 comm -23 "$work/found" "$work/approved" | tr '\t' ' ' |
   sed 's/^/::error::unapproved break: /' > "$work/errors"

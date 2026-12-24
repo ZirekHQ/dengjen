@@ -100,7 +100,7 @@ replay 100 <<'OUT'
 --- failure shapes: every location form ---
 
 Failed in:
-  associated constant A::B, previously at /base/src/a.rs:1
+  associated constant A::B, previously at /base/my repo, v1/src/a.rs:1
   method A::c in [ /repo/src/a.rs:2 , /repo/src/b.rs:3 ]
   A::d takes 1 parameters in /base/src/a.rs:4, but now takes 2 parameters in /repo/src/a.rs:5
 
