@@ -13,6 +13,8 @@ pub use dengjen_audio_ops::{Audio, AudioInfo, AudioSamples, WaveWriterError};
 mod config_path;
 #[cfg(feature = "japanese")]
 pub mod japanese;
+#[cfg(feature = "ort-providers")]
+mod network;
 mod synthesis_config;
 
 pub use config_path::resolve_within;
@@ -22,6 +24,8 @@ pub use dengjen_core::{
     lock_ignoring_poison, panic_message, read_ignoring_poison, write_ignoring_poison,
     CancellationToken,
 };
+#[cfg(feature = "ort-providers")]
+pub use network::{load_network, NetworkLoadError};
 pub use synthesis_config::SynthesisConfig;
 
 pub type DengjenResult<T> = Result<T, DengjenError>;

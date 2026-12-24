@@ -453,6 +453,8 @@ jobs:
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature enabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak and japanese features enabled)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak,japanese
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature disabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --no-default-features
@@ -522,12 +524,20 @@ jobs:
           vocab="$(jq -r '.vocab_path' "${voice_dir}/config.json")"
           echo "DENGJEN_KOKORO_VOCAB=${voice_dir}/${vocab}" >> "$GITHUB_ENV"
       - name: cargo test (dengjen-tts-kokoro, real voice e2e)
-        run: cargo test -p dengjen-tts-kokoro --features espeak --test e2e_real_voice
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p dengjen-tts-kokoro --features espeak --test e2e_real_voice 2>&1 | tee "$RUNNER_TEMP/kokoro-e2e.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/kokoro-e2e.log"
       - name: cargo test (dengjen-tts-cli, kokoro real voice e2e)
         run: cargo test -p dengjen-tts-cli --test kokoro_e2e
       # The test returns early unless DENGJEN_KOKORO_VOCAB is set, so only this step exercises it.
       - name: cargo test (dengjen-tts-kokoro, Japanese table symbols exist in the real vocab)
-        run: cargo test -p dengjen-tts-kokoro --features japanese --lib every_table_symbol_exists_in_the_kokoro_vocab
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p dengjen-tts-kokoro --features japanese --lib every_table_symbol_exists_in_the_kokoro_vocab 2>&1 | tee "$RUNNER_TEMP/kokoro-vocab.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/kokoro-vocab.log"
 
   # Real Piper voice from the pinned release asset; the benches live in synth-bench.yaml.
   piper-real-voice-e2e:

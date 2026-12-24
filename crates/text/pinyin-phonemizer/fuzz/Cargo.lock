@@ -429,6 +429,7 @@ dependencies = [
  "dengjen-audio-ops",
  "dengjen-core",
  "once_cell",
+ "ort",
  "workspace-hack",
 ]
 

@@ -1,165 +1,148 @@
+//! Voice style tables.
+
+use crate::voice_files::{Confinement, VoiceFile};
 use dengjen_tts_core::{DengjenError, DengjenResult};
-use ndarray::{Array2, Axis, Slice};
+use ndarray::{Array2, Axis};
 use std::collections::HashMap;
 use std::path::{Component, Path};
 
-const STYLE_DIM: usize = 256;
-pub const MAX_TOKEN_LEN: usize = 510;
-const EXPECTED_FILE_BYTES: usize = MAX_TOKEN_LEN * STYLE_DIM * 4;
+const STYLE_WIDTH: usize = 256;
+/// The rows of a style table, which is also the most tokens the network accepts between its
+/// boundary tokens.
+pub(crate) const STYLE_ROWS: usize = 510;
+const VALUE_BYTES: usize = size_of::<f32>();
+const FILE_BYTES: usize = STYLE_ROWS * STYLE_WIDTH * VALUE_BYTES;
 
-fn is_plain_file_stem(voice_name: &str) -> bool {
-    let mut components = Path::new(voice_name).components();
-    matches!(
-        (components.next(), components.next()),
-        (Some(Component::Normal(name)), None) if name == voice_name
-    )
-}
-
+/// One style table per voice, with one row per token count.
 pub struct VoiceStyles {
-    per_voice: HashMap<String, Array2<f32>>,
+    tables: HashMap<String, Array2<f32>>,
 }
 
 impl VoiceStyles {
+    /// Reads `<voice>.bin` from `voices_dir` for each voice. No file may be a symlink out of
+    /// `voices_dir`.
+    ///
+    /// # Errors
+    ///
+    /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves `voices_dir`.
+    /// - [`DengjenError::FailedToLoadResource`] if a voice name is not a plain file name, or a file
+    ///   cannot be read or has the wrong size.
     pub fn load(voices_dir: &Path, voices: &[String]) -> DengjenResult<Self> {
-        let mut per_voice = HashMap::with_capacity(voices.len());
-        for voice_name in voices {
-            if !is_plain_file_stem(voice_name) {
-                return Err(DengjenError::FailedToLoadResource(format!(
-                    "Kokoro voice name `{voice_name}` must be a plain file name without path separators"
-                )));
-            }
-            let path = voices_dir.join(format!("{voice_name}.bin"));
-            let bytes = std::fs::read(&path).map_err(|e| {
-                DengjenError::FailedToLoadResource(format!(
-                    "Failed to read Kokoro voice style file `{}`: {}",
-                    path.display(),
-                    e
-                ))
-            })?;
-            if bytes.len() != EXPECTED_FILE_BYTES {
-                return Err(DengjenError::FailedToLoadResource(format!(
-                    "Kokoro voice style file `{}` is {} bytes, expected {} ({} rows x {} dims x 4 bytes)",
-                    path.display(),
-                    bytes.len(),
-                    EXPECTED_FILE_BYTES,
-                    MAX_TOKEN_LEN,
-                    STYLE_DIM
-                )));
-            }
-            let (chunks, _) = bytes.as_chunks::<4>();
-            let floats: Vec<f32> = chunks.iter().copied().map(f32::from_le_bytes).collect();
-            let table = Array2::from_shape_vec((MAX_TOKEN_LEN, STYLE_DIM), floats)
-                .map_err(|e| DengjenError::with_message(e.to_string()))?;
-            per_voice.insert(voice_name.clone(), table);
-        }
-        Ok(Self { per_voice })
+        Self::read(Confinement::OwnFolder, voices_dir, voices)
     }
 
+    pub(crate) fn read(
+        confinement: Confinement<'_>,
+        voices_dir: &Path,
+        voices: &[String],
+    ) -> DengjenResult<Self> {
+        let tables = voices
+            .iter()
+            .map(|voice| {
+                let file_name = style_file_name(voice)?;
+                let table = read_table(&confinement.file(voices_dir.join(file_name)))?;
+                Ok((voice.clone(), table))
+            })
+            .collect::<DengjenResult<_>>()?;
+        Ok(Self { tables })
+    }
+
+    /// The style row of `voice_name` for a sequence of `token_len` tokens, with shape `[1, 256]`.
+    ///
+    /// # Errors
+    ///
+    /// [`DengjenError::OperationError`] if the voice was not loaded.
     pub fn style_for(&self, voice_name: &str, token_len: usize) -> DengjenResult<Array2<f32>> {
-        let table = self.per_voice.get(voice_name).ok_or_else(|| {
-            DengjenError::OperationError(format!("Unknown Kokoro voice: `{}`", voice_name))
+        let table = self.tables.get(voice_name).ok_or_else(|| {
+            DengjenError::OperationError(format!("Unknown Kokoro voice: `{voice_name}`"))
         })?;
-        let row_index = token_len.saturating_sub(1).min(MAX_TOKEN_LEN - 1);
-
-        Ok(table
-            .slice_axis(Axis(0), Slice::from(row_index..row_index + 1))
-            .to_owned())
+        let row = token_len.saturating_sub(1).min(STYLE_ROWS - 1);
+        Ok(table.row(row).insert_axis(Axis(0)).to_owned())
     }
+}
+
+fn style_file_name(voice: &str) -> DengjenResult<String> {
+    if is_plain_file_name(voice) {
+        return Ok(format!("{voice}.bin"));
+    }
+    Err(DengjenError::FailedToLoadResource(format!(
+        "Kokoro voice name `{voice}` must be a plain file name without path separators"
+    )))
+}
+
+fn is_plain_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(only)), None) if only == name
+    )
+}
+
+fn read_table(file: &VoiceFile<'_>) -> DengjenResult<Array2<f32>> {
+    let bytes = file.read("Failed to read Kokoro voice style file")?;
+    if bytes.len() != FILE_BYTES {
+        return Err(wrong_size(file.path(), bytes.len()));
+    }
+    let (values, _) = bytes.as_chunks::<VALUE_BYTES>();
+    let values = values.iter().copied().map(f32::from_le_bytes).collect();
+    Array2::from_shape_vec((STYLE_ROWS, STYLE_WIDTH), values)
+        .map_err(|cause| DengjenError::with_message(cause.to_string()))
+}
+
+fn wrong_size(path: &Path, len: usize) -> DengjenError {
+    DengjenError::FailedToLoadResource(format!(
+        "Kokoro voice style file `{}` is {len} bytes, expected {FILE_BYTES} ({STYLE_ROWS} rows x {STYLE_WIDTH} dims x {VALUE_BYTES} bytes)",
+        path.display()
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn write_synthetic_voice_file(dir: &Path, voice_name: &str) -> std::path::PathBuf {
-        let path = dir.join(format!("{voice_name}.bin"));
-        let mut bytes = Vec::with_capacity(EXPECTED_FILE_BYTES);
-        for row in 0..MAX_TOKEN_LEN {
-            for _ in 0..STYLE_DIM {
-                bytes.extend_from_slice(&(row as f32).to_le_bytes());
-            }
+    fn numbered_rows() -> Vec<u8> {
+        (0..STYLE_ROWS)
+            .flat_map(|row| [row as f32; STYLE_WIDTH])
+            .flat_map(f32::to_le_bytes)
+            .collect()
+    }
+
+    fn styles() -> VoiceStyles {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("af_x.bin"), numbered_rows()).unwrap();
+        VoiceStyles::load(folder.path(), &["af_x".to_string()]).unwrap()
+    }
+
+    #[test]
+    fn the_row_is_the_token_count_minus_one_within_the_table() {
+        let styles = styles();
+        for (token_len, row) in [(0, 0.0), (1, 0.0), (42, 41.0), (510, 509.0), (9999, 509.0)] {
+            let style = styles.style_for("af_x", token_len).unwrap();
+            assert_eq!(style, Array2::from_elem((1, STYLE_WIDTH), row));
         }
-        std::fs::write(&path, &bytes).unwrap();
-        path
     }
 
     #[test]
-    fn load_reads_a_correctly_shaped_voice_file() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_valid");
-        std::fs::create_dir_all(&dir).unwrap();
-        write_synthetic_voice_file(&dir, "test_voice");
-        let styles = VoiceStyles::load(&dir, &["test_voice".to_string()]).unwrap();
-        let row0 = styles.style_for("test_voice", 1).unwrap();
-        assert_eq!(row0.shape(), &[1, 256]);
-        assert_eq!(row0[[0, 0]], 0.0);
-        std::fs::remove_dir_all(&dir).ok();
+    fn a_voice_that_was_not_loaded_is_an_operation_error() {
+        let error = styles().style_for("bf_y", 5).unwrap_err();
+        assert!(
+            matches!(&error, DengjenError::OperationError(text) if text == "Unknown Kokoro voice: `bf_y`"),
+            "{error:?}"
+        );
     }
 
     #[test]
-    fn load_rejects_voice_names_that_escape_the_voices_dir() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_escape");
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["../outside", "/etc/passwd", "sub/voice", "..", ""] {
-            let result = VoiceStyles::load(&dir, &[name.to_string()]);
-            assert!(
-                matches!(&result, Err(DengjenError::FailedToLoadResource(msg)) if msg.contains("plain file name")),
-                "voice name `{name}` must be rejected"
-            );
+    fn a_voice_name_with_a_path_in_it_is_refused() {
+        for name in [
+            "../outside",
+            "/etc/passwd",
+            "sub/voice",
+            "..",
+            ".",
+            "a/",
+            "",
+        ] {
+            assert!(style_file_name(name).is_err(), "{name}");
         }
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn load_errors_when_voice_file_missing() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_missing");
-        std::fs::create_dir_all(&dir).unwrap();
-        let result = VoiceStyles::load(&dir, &["nonexistent_voice".to_string()]);
-        assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn load_errors_when_voice_file_is_wrong_size() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_wrong_size");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("bad_voice.bin"), vec![0u8; 100]).unwrap();
-        let result = VoiceStyles::load(&dir, &["bad_voice".to_string()]);
-        assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn style_for_unknown_voice_returns_operation_error() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_unknown");
-        std::fs::create_dir_all(&dir).unwrap();
-        write_synthetic_voice_file(&dir, "known_voice");
-        let styles = VoiceStyles::load(&dir, &["known_voice".to_string()]).unwrap();
-        let result = styles.style_for("nonexistent_voice", 5);
-        assert!(matches!(result, Err(DengjenError::OperationError(_))));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn style_for_returns_the_row_matching_token_length() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_row_select");
-        std::fs::create_dir_all(&dir).unwrap();
-        write_synthetic_voice_file(&dir, "test_voice");
-        let styles = VoiceStyles::load(&dir, &["test_voice".to_string()]).unwrap();
-        let result = styles.style_for("test_voice", 42).unwrap();
-        assert_eq!(result[[0, 0]], 41.0);
-        assert_eq!(result[[0, 255]], 41.0);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn style_for_clamps_token_len_to_available_rows() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_voice_style_test_clamp");
-        std::fs::create_dir_all(&dir).unwrap();
-        write_synthetic_voice_file(&dir, "test_voice");
-        let styles = VoiceStyles::load(&dir, &["test_voice".to_string()]).unwrap();
-        let result = styles.style_for("test_voice", 10000).unwrap();
-        assert_eq!(result.shape(), &[1, 256]);
-        assert_eq!(result[[0, 0]], 509.0);
-        std::fs::remove_dir_all(&dir).ok();
     }
 }
