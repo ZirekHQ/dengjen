@@ -14,6 +14,7 @@
     "rust-standards@ustekai-skills": true,
     "pr-workflow-oss@ustekai-skills": true,
     "pr-review-toolkit@claude-plugins-official": true,
-    "rust-analyzer-lsp@claude-plugins-official": true
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "shell-standards@ustekai-skills": true
   }
 }
