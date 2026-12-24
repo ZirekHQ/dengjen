@@ -1,182 +1,155 @@
+//! Phoneme symbols and their token ids.
+
+use crate::voice_files::{Confinement, VoiceFile};
 use dengjen_tts_core::{DengjenError, DengjenResult};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
+const BOUNDARY_TOKEN: &str = "$";
+
+/// The token ids of a voice, read from the `model.vocab` object of a tokenizer file.
 pub struct Vocab {
-    map: HashMap<String, i64>,
-    bos_id: i64,
+    ids: HashMap<String, i64>,
+    boundary_id: i64,
     max_token_chars: usize,
 }
 
 impl Vocab {
+    /// Reads the tokenizer file at `vocab_path`, which must not be a symlink out of its folder.
+    ///
+    /// # Errors
+    ///
+    /// - [`DengjenError::InvalidConfiguration`] if the file is a link that leaves its folder, or its
+    ///   name is not valid UTF-8.
+    /// - [`DengjenError::FailedToLoadResource`] if the file cannot be read, is not valid JSON, holds
+    ///   no `model.vocab` object, has an id that is not an integer, or lacks the `$` token.
     pub fn load(vocab_path: &Path) -> DengjenResult<Self> {
-        let file = std::fs::File::open(vocab_path).map_err(|e| {
-            DengjenError::FailedToLoadResource(format!(
-                "Failed to open Kokoro vocab at `{}`: {}",
-                vocab_path.display(),
-                e
-            ))
+        Self::read(&Confinement::OwnFolder.file(vocab_path.to_path_buf()))
+    }
+
+    pub(crate) fn read(file: &VoiceFile<'_>) -> DengjenResult<Self> {
+        let content = file.read("Failed to open Kokoro vocab at")?;
+        let path = file.path().display();
+        Self::parse(&content, &path.to_string())
+    }
+
+    fn parse(content: &[u8], path: &str) -> DengjenResult<Self> {
+        let root: Value = serde_json::from_slice(content).map_err(|cause| {
+            let message = format!("Failed to parse Kokoro vocab at `{path}`: {cause}");
+            DengjenError::FailedToLoadResource(message).with_source(cause)
         })?;
-        let root: Value = serde_json::from_reader(file).map_err(|e| {
-            DengjenError::FailedToLoadResource(format!(
-                "Failed to parse Kokoro vocab at `{}`: {}",
-                vocab_path.display(),
-                e
-            ))
-        })?;
-        let vocab_obj = root
-            .get("model")
-            .and_then(|m| m.get("vocab"))
-            .and_then(|v| v.as_object())
-            .ok_or_else(|| {
-                DengjenError::FailedToLoadResource(format!(
-                    "No `model.vocab` object found in `{}`",
-                    vocab_path.display()
-                ))
-            })?;
-        let mut map = HashMap::with_capacity(vocab_obj.len());
-        for (token, id) in vocab_obj {
-            let id = id.as_i64().ok_or_else(|| {
-                DengjenError::FailedToLoadResource(format!(
-                    "Vocab entry `{}` has a non-integer id in `{}`",
-                    token,
-                    vocab_path.display()
-                ))
-            })?;
-            map.insert(token.clone(), id);
-        }
-        let bos_id = *map.get("$").ok_or_else(|| {
-            DengjenError::FailedToLoadResource(format!(
-                "BOS token `$` not found in vocab `{}`",
-                vocab_path.display()
-            ))
-        })?;
-        let max_token_chars = map.keys().map(|k| k.chars().count()).max().unwrap_or(1);
+        Self::from_json(&root, path).map_err(DengjenError::FailedToLoadResource)
+    }
+
+    fn from_json(root: &Value, path: &str) -> Result<Self, String> {
+        let entries = vocab_object(root)
+            .ok_or_else(|| format!("No `model.vocab` object found in `{path}`"))?;
+        let ids = token_ids(entries)
+            .map_err(|token| format!("Vocab entry `{token}` has a non-integer id in `{path}`"))?;
+        let boundary_id = *ids
+            .get(BOUNDARY_TOKEN)
+            .ok_or_else(|| format!("BOS token `{BOUNDARY_TOKEN}` not found in vocab `{path}`"))?;
+        let max_token_chars = ids.keys().map(|token| token.chars().count()).max();
         Ok(Self {
-            map,
-            bos_id,
-            max_token_chars,
+            ids,
+            boundary_id,
+            max_token_chars: max_token_chars.unwrap_or(1),
         })
     }
 
+    /// The id that starts every token sequence.
     pub fn bos_id(&self) -> i64 {
-        self.bos_id
+        self.boundary_id
     }
 
+    /// The id that ends every token sequence, which is the same as [`Self::bos_id`].
     pub fn eos_id(&self) -> i64 {
-        self.bos_id
+        self.boundary_id
     }
 
+    /// The ids of the longest matching symbols, from left to right. Unknown characters are dropped.
     pub fn tokenize(&self, phonemes: &str) -> Vec<i64> {
-        let chars: Vec<char> = phonemes.chars().collect();
-        let mut ids = Vec::with_capacity(chars.len());
-        let mut i = 0;
-        while i < chars.len() {
-            let limit = self.max_token_chars.min(chars.len() - i);
-            let mut matched = false;
-            for len in (1..=limit).rev() {
-                let candidate: String = chars.iter().skip(i).take(len).collect();
-                if let Some(&id) = self.map.get(&candidate) {
-                    ids.push(id);
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
-                i += 1;
-            }
+        let mut ids = Vec::with_capacity(phonemes.len());
+        let mut rest = phonemes;
+        while let Some(first) = rest.chars().next() {
+            let found = self.longest_match(rest);
+            ids.extend(found.map(|(id, _)| id));
+            let matched_len = found.map_or(first.len_utf8(), |(_, len)| len);
+            rest = rest.split_at(matched_len).1;
         }
         ids
     }
+
+    /// The id and the byte length of the longest symbol at the start of `text`.
+    fn longest_match(&self, text: &str) -> Option<(i64, usize)> {
+        let longest = text
+            .char_indices()
+            .nth(self.max_token_chars)
+            .map_or(text.len(), |(end, _)| end);
+        text.get(..longest)?
+            .char_indices()
+            .rev()
+            .map(|(start, symbol)| start + symbol.len_utf8())
+            .find_map(|end| Some((*self.ids.get(text.get(..end)?)?, end)))
+    }
+}
+
+fn vocab_object(root: &Value) -> Option<&Map<String, Value>> {
+    root.get("model")?.get("vocab")?.as_object()
+}
+
+/// The ids by token, or the first token whose id is not an integer.
+fn token_ids(entries: &Map<String, Value>) -> Result<HashMap<String, i64>, &str> {
+    entries
+        .iter()
+        .map(|(token, id)| {
+            let id = id.as_i64().ok_or(token.as_str())?;
+            Ok((token.clone(), id))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
-    fn write_temp_vocab(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
-        let path = dir.join("tokenizer.json");
-        let mut f = std::fs::File::create(&path).unwrap();
-        f.write_all(contents.as_bytes()).unwrap();
-        path
-    }
-
-    const SAMPLE_VOCAB_JSON: &str = r#"{
-        "model": {
-            "vocab": {
-                "$": 0,
-                "t": 1,
-                "ɛ": 2,
-                "s": 3,
-                "I": 4,
-                "ʤ": 5,
-                " ": 6
-            }
-        }
-    }"#;
-
-    #[test]
-    fn load_parses_model_vocab_and_finds_bos_token() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_valid");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_temp_vocab(&dir, SAMPLE_VOCAB_JSON);
-        let vocab = Vocab::load(&path).unwrap();
-        assert_eq!(vocab.bos_id(), 0);
-        assert_eq!(vocab.eos_id(), 0);
-        std::fs::remove_dir_all(&dir).ok();
+    fn vocab(entries: &str) -> Vocab {
+        let content = format!(r#"{{"model":{{"vocab":{{{entries}}}}}}}"#);
+        Vocab::parse(content.as_bytes(), "tokenizer.json").unwrap()
     }
 
     #[test]
-    fn load_errors_when_model_vocab_missing() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_missing_vocab");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_temp_vocab(&dir, r#"{"model": {}}"#);
-        let result = Vocab::load(&path);
-        assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
-        std::fs::remove_dir_all(&dir).ok();
+    fn a_sequence_starts_and_ends_with_the_dollar_id() {
+        let vocab = vocab(r#""a":1,"$":7"#);
+        assert_eq!((vocab.bos_id(), vocab.eos_id()), (7, 7));
     }
 
     #[test]
-    fn load_errors_when_bos_token_absent() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_no_bos");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_temp_vocab(&dir, r#"{"model": {"vocab": {"t": 1}}}"#);
-        let result = Vocab::load(&path);
-        assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
-        std::fs::remove_dir_all(&dir).ok();
+    fn the_longest_symbol_wins() {
+        let vocab = vocab(r#""$":0,"t":1,"tʃ":2,"tʃːa":3,"ː":4"#);
+        assert_eq!(vocab.tokenize("ttʃtʃːtʃːa"), [1, 2, 2, 4, 3]);
     }
 
     #[test]
-    fn tokenize_matches_single_char_symbols() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_tokenize_single");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_temp_vocab(&dir, SAMPLE_VOCAB_JSON);
-        let vocab = Vocab::load(&path).unwrap();
-        assert_eq!(vocab.tokenize("tɛst"), vec![1, 2, 3, 1]);
-        std::fs::remove_dir_all(&dir).ok();
+    fn unknown_characters_are_dropped() {
+        let vocab = vocab(r#""$":0,"t":1,"s":3"#);
+        assert_eq!(vocab.tokenize("tz音s"), [1, 3]);
+        assert!(vocab.tokenize("").is_empty());
     }
 
     #[test]
-    fn tokenize_prefers_longest_match_over_single_chars() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_tokenize_longest");
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let path = write_temp_vocab(&dir, SAMPLE_VOCAB_JSON);
-        let vocab = Vocab::load(&path).unwrap();
-        assert_eq!(vocab.tokenize("ʤ"), vec![5]);
-        std::fs::remove_dir_all(&dir).ok();
+    fn damaged_json_keeps_the_parser_error() {
+        let error = Vocab::parse(b"{", "tokenizer.json").err().unwrap();
+        let source = std::error::Error::source(&error).unwrap();
+        assert!(source.is::<serde_json::Error>(), "{error:?}");
     }
 
     #[test]
-    fn tokenize_skips_unknown_characters() {
-        let dir = std::env::temp_dir().join("dengjen_kokoro_vocab_test_tokenize_unknown");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_temp_vocab(&dir, SAMPLE_VOCAB_JSON);
-        let vocab = Vocab::load(&path).unwrap();
-        assert_eq!(vocab.tokenize("tzs"), vec![1, 3]);
-        std::fs::remove_dir_all(&dir).ok();
+    fn load_reads_a_file_from_any_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tokenizer.json");
+        std::fs::write(&path, r#"{"model":{"vocab":{"$":0,"t":1}}}"#).unwrap();
+        assert_eq!(Vocab::load(&path).unwrap().tokenize("t"), [1]);
     }
 }

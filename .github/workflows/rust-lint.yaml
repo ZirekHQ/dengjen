@@ -236,7 +236,17 @@ jobs:
           cargo hack -p dengjen-tts-piper -p dengjen-tts-kokoro -p dengjen-tts-melotts \
             --feature-powerset --exclude-features default,cuda,coreml,directml \
             clippy --locked --all-targets -- -D warnings
+      - name: download the jpreprocess Japanese dictionary
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/naist-jdic-jpreprocess.tar.gz"
+          curl --fail --location --proto '=https' --retry 3 --output "$archive" \
+            https://github.com/jpreprocess/jpreprocess/releases/download/v0.17.0/naist-jdic-jpreprocess.tar.gz
+          echo "d4eeca55d17830325c8d837f12dd003c60d9ccc2ed89dabbbe6fb02c1e275a74  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
       - name: cargo hack test (model crates, every feature combination)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
         run: |
           cargo hack -p dengjen-tts-piper -p dengjen-tts-kokoro -p dengjen-tts-melotts \
             --feature-powerset --exclude-features default,cuda,coreml,directml \
@@ -453,9 +463,15 @@ jobs:
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature enabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak and japanese features enabled)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak,japanese
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature disabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --no-default-features
+      - name: cargo llvm-cov (dengjen-tts-kokoro, japanese feature without espeak)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
+        run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --no-default-features --features japanese
       - name: cargo llvm-cov (dengjen-tts-melotts, espeak and pinyin features enabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-melotts --features espeak,pinyin
       - name: merge coverage into a Cobertura report
@@ -519,15 +535,25 @@ jobs:
         run: |
           voice_dir="$PWD/crates/dengjen/synth/models/kokoro"
           echo "DENGJEN_KOKORO_TEST_VOICE_CONFIG=${voice_dir}/config.json" >> "$GITHUB_ENV"
-          vocab="$(jq -r '.vocab_path' "${voice_dir}/config.json")"
+          test -f "${voice_dir}/config.json" || { echo "no voice config at ${voice_dir}/config.json" >&2; exit 1; }
+          vocab="$(jq -er '.vocab_path' "${voice_dir}/config.json")"
+          test -f "${voice_dir}/${vocab}" || { echo "no vocabulary at ${voice_dir}/${vocab}" >&2; exit 1; }
           echo "DENGJEN_KOKORO_VOCAB=${voice_dir}/${vocab}" >> "$GITHUB_ENV"
       - name: cargo test (dengjen-tts-kokoro, real voice e2e)
-        run: cargo test -p dengjen-tts-kokoro --features espeak --test e2e_real_voice
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p dengjen-tts-kokoro --features espeak --test e2e_real_voice 2>&1 | tee "$RUNNER_TEMP/kokoro-e2e.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/kokoro-e2e.log"
       - name: cargo test (dengjen-tts-cli, kokoro real voice e2e)
         run: cargo test -p dengjen-tts-cli --test kokoro_e2e
       # The test returns early unless DENGJEN_KOKORO_VOCAB is set, so only this step exercises it.
       - name: cargo test (dengjen-tts-kokoro, Japanese table symbols exist in the real vocab)
-        run: cargo test -p dengjen-tts-kokoro --features japanese --lib every_table_symbol_exists_in_the_kokoro_vocab
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p dengjen-tts-kokoro --features japanese --lib every_table_symbol_exists_in_the_kokoro_vocab 2>&1 | tee "$RUNNER_TEMP/kokoro-vocab.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/kokoro-vocab.log"
 
   # Real Piper voice from the pinned release asset; the benches live in synth-bench.yaml.
   piper-real-voice-e2e:

@@ -202,3 +202,104 @@ fn sec005_swapping_a_directory_link_during_reads_never_returns_outside_bytes() {
         "no read succeeded in {iterations} attempts"
     );
 }
+
+fn alternate_file_and_link(stop: &AtomicBool, model: &Path, link_target: &Path) -> u32 {
+    let staged = model.with_extension("swap");
+    let mut swaps = 0;
+    while !stop.load(Ordering::SeqCst) {
+        symlink(link_target, &staged).unwrap();
+        fs::rename(&staged, model).unwrap();
+        fs::write(&staged, b"INSIDE").unwrap();
+        fs::rename(&staged, model).unwrap();
+        swaps += 1;
+    }
+    swaps
+}
+
+/// Reads `relative` for two seconds while `swap` runs. Every read must give `INSIDE`.
+fn assert_reads_succeed_during(
+    base: &Path,
+    relative: &str,
+    swap: impl FnOnce(&AtomicBool) -> u32 + Send,
+) {
+    let stop = AtomicBool::new(false);
+    let (failures, swaps) = std::thread::scope(|scope| {
+        let swapper = scope.spawn(|| swap(&stop));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let failures: Vec<_> =
+            std::iter::from_fn(|| (Instant::now() < deadline).then(|| read_within(base, relative)))
+                .filter(|read| !matches!(read, Ok(bytes) if bytes == b"INSIDE"))
+                .collect();
+        stop.store(true, Ordering::SeqCst);
+        (failures, swapper.join().unwrap())
+    });
+
+    assert!(swaps > 0, "nothing was swapped");
+    assert!(
+        failures.is_empty(),
+        "{} reads failed, first: {:?}",
+        failures.len(),
+        failures.first()
+    );
+}
+
+#[test]
+fn sec005_every_read_succeeds_while_a_file_and_a_link_inside_the_base_swap() {
+    let (_tmp, base) = base_dir();
+    let (model, target) = (base.join("model.bin"), base.join("target.bin"));
+    fs::write(&model, b"INSIDE").unwrap();
+    fs::write(&target, b"INSIDE").unwrap();
+    assert_reads_succeed_during(&base, "model.bin", |stop| {
+        alternate_file_and_link(stop, &model, &target)
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn sec005_every_read_succeeds_while_a_directory_and_a_link_inside_the_base_swap() {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+
+    let (_tmp, base) = base_dir();
+    for name in ["voices", "target"] {
+        fs::create_dir(base.join(name)).unwrap();
+        fs::write(base.join(name).join("model.bin"), b"INSIDE").unwrap();
+    }
+    let (voices, link) = (base.join("voices"), base.join("link"));
+    symlink("target", &link).unwrap();
+    assert_reads_succeed_during(&base, "voices/model.bin", |stop| {
+        let mut swaps = 0;
+        while !stop.load(Ordering::SeqCst) {
+            renameat_with(CWD, &voices, CWD, &link, RenameFlags::EXCHANGE).unwrap();
+            swaps += 1;
+        }
+        swaps
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn sec005_directories_with_search_permission_only_are_walked() {
+    use std::os::unix::fs::PermissionsExt;
+    let set_mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let (_tmp, base) = base_dir();
+    let real = base.join("real");
+    fs::create_dir(&real).unwrap();
+    fs::write(real.join("m.bin"), b"search").unwrap();
+    symlink("real", base.join("link")).unwrap();
+    symlink(base.join("real"), base.join("absolute")).unwrap();
+    set_mode(&real, 0o111);
+    set_mode(&base, 0o111);
+    let ignores_modes = fs::read_dir(&base).is_ok();
+    let reads = ["real/m.bin", "link/m.bin", "absolute/m.bin"].map(|path| read_within(&base, path));
+    set_mode(&base, 0o755);
+    set_mode(&real, 0o755);
+    if ignores_modes {
+        eprintln!("SKIP: this user may read a directory without read permission");
+        return;
+    }
+    for read in reads {
+        assert_eq!(read.unwrap(), b"search");
+    }
+}

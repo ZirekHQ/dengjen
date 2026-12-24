@@ -11,8 +11,12 @@ use std::fmt;
 pub use dengjen_audio_ops::{Audio, AudioInfo, AudioSamples, WaveWriterError};
 
 mod config_path;
+#[cfg(feature = "ort-providers")]
+mod external_data;
 #[cfg(feature = "japanese")]
 pub mod japanese;
+#[cfg(feature = "ort-providers")]
+mod network;
 mod synthesis_config;
 
 pub use config_path::resolve_within;
@@ -22,6 +26,8 @@ pub use dengjen_core::{
     lock_ignoring_poison, panic_message, read_ignoring_poison, write_ignoring_poison,
     CancellationToken,
 };
+#[cfg(feature = "ort-providers")]
+pub use network::{load_network, NetworkLoadError};
 pub use synthesis_config::SynthesisConfig;
 
 pub type DengjenResult<T> = Result<T, DengjenError>;
@@ -106,17 +112,26 @@ impl DengjenError {
         }
     }
 
-    /// The attached causes, newest first, rendered as `": newest: older"`, or empty when there are
-    /// none.
+    /// The attached causes, newest first, rendered as `": newest: older"`, for appending to
+    /// [`message`](Self::message). A cause is left out when the message, or the chain so far,
+    /// already ends with it. Empty when nothing is left to add.
     pub fn cause_chain(&self) -> String {
-        let mut chain = String::new();
-        let mut next = self.source();
-        while let Some(cause) = next {
-            chain.push_str(&format!(": {cause}"));
-            next = cause.source();
+        let message = self.message();
+        let mut text = message.to_owned();
+        let causes = std::iter::successors(self.source(), |&cause| cause.source());
+        for cause in causes.map(ToString::to_string) {
+            if !names_last(&text, &cause) {
+                text.push_str(": ");
+                text.push_str(&cause);
+            }
         }
-        chain
+        text.split_off(message.len())
     }
+}
+
+fn names_last(text: &str, cause: &str) -> bool {
+    text.strip_suffix(cause)
+        .is_some_and(|before| before.is_empty() || before.ends_with(": "))
 }
 
 /// What kind of failure a [`DengjenError`] reports, independent of any attached cause.
@@ -496,6 +511,29 @@ mod error_chain_tests {
             .with_source(second);
         assert_eq!(error.cause_chain(), ": second: first");
         assert_eq!(error.message(), "op");
+    }
+
+    #[test]
+    fn a_cause_the_message_already_ends_with_is_not_repeated() {
+        let error = DengjenError::FailedToLoadResource("cannot read `a`: denied".into())
+            .with_source(std::io::Error::other("denied"));
+        assert_eq!(error.cause_chain(), "");
+        assert_eq!(error.source().unwrap().to_string(), "denied");
+    }
+
+    #[test]
+    fn an_older_cause_follows_one_the_message_already_ends_with() {
+        let error = DengjenError::OperationError("op: newest".into())
+            .with_source(std::io::Error::other("oldest"))
+            .with_source(std::io::Error::other("newest"));
+        assert_eq!(error.cause_chain(), ": oldest");
+    }
+
+    #[test]
+    fn a_cause_that_only_matches_the_end_of_a_word_is_kept() {
+        let error = DengjenError::OperationError("the disk is unreadable".into())
+            .with_source(std::io::Error::other("readable"));
+        assert_eq!(error.cause_chain(), ": readable");
     }
 
     #[test]

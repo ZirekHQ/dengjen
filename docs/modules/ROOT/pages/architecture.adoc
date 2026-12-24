@@ -65,7 +65,8 @@ that adds prosody post-processing and parallel/batched dispatch.
 C4Component
     Container_Boundary(engine, "Synthesis engine") {
         Component(loader, "dengjen-voice-loader", "Rust crate", "Picks the model backend for a voice config")
-        Component(core, "dengjen-tts-core", "Rust crate", "Defines the DengjenModel trait and shared types (Audio, SynthesisConfig, DengjenError)")
+        Component(core, "dengjen-tts-core", "Rust crate", "Defines the DengjenModel trait and shared types (Audio, SynthesisConfig, DengjenError); loads Kokoro networks (load_network)")
+        Component(base, "dengjen-core", "Rust crate", "Shared base: execution providers, poison-tolerant locks, reads that stay inside a folder")
         Component(synth, "DengjenSpeechSynthesizer", "Rust struct (dengjen-tts / synth crate)", "Wraps an inner DengjenModel; applies prosody and dispatches via a rayon thread pool")
         Component(piper, "dengjen-tts-piper", "Rust crate", "VitsModel / VitsStreamingModel")
         Component(kokoro, "dengjen-tts-kokoro", "Rust crate", "KokoroModel")
@@ -84,6 +85,8 @@ C4Component
     Rel(piper, core, "Implements")
     Rel(kokoro, core, "Implements")
     Rel(melotts, core, "Implements")
+    Rel(core, base, "Builds on")
+    Rel(kokoro, base, "Reads voice files via")
     Rel(synth, piper, "Wraps one model, e.g.")
     Rel(synth, audioops, "Post-processes via")
     Rel(piper, phonemizer, "Phonemizes via")
@@ -171,7 +174,7 @@ model's own phoneme representation:
 * MeloTTS (`crates/dengjen/models/melotts/src/phonemize.rs`) dispatches
   through its own `PhonemizerBackend` enum and reshapes the engine output
   into `(phone, tone)` pairs, a representation Piper and Kokoro don't use.
-* Kokoro (`crates/dengjen/models/kokoro/src/inference.rs`) derives its
+* Kokoro (`crates/dengjen/models/kokoro/src/phonemize.rs`) derives its
   target language from the selected voice's name prefix and calls its own
   `text_to_kokoro_phonemes` wrapper.
 

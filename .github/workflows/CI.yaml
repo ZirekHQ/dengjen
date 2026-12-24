@@ -260,6 +260,8 @@ jobs:
           persist-credentials: false
       - name: cargo test (voice manager and its C API)
         run: cargo test -p dengjen-voices -p libdengjen-voices --no-fail-fast
+      - name: cargo test (dengjen-tts-core unit tests and network loader)
+        run: cargo test -p dengjen-tts-core --features ort-providers --lib --test network --test network_working_directory
 
   native-scripts:
     runs-on: ubuntu-latest

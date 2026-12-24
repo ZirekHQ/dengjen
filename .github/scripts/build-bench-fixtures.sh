@@ -6,7 +6,7 @@ piper_rev="${PIPER_REV:?set PIPER_REV to a rhasspy/piper-voices commit}"
 kokoro_rev="${KOKORO_REV:?set KOKORO_REV to an onnx-community/Kokoro-82M-ONNX commit}"
 voice="${KOKORO_VOICE:-af_bella}"
 
-# Mirrors EXPECTED_FILE_BYTES in crates/dengjen/models/kokoro/src/voice_style.rs.
+# Mirrors FILE_BYTES in crates/dengjen/models/kokoro/src/voice_style.rs.
 style_rows=510
 style_dim=256
 voice_bytes=$((style_rows * style_dim * 4))

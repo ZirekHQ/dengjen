@@ -11,7 +11,9 @@ pub(crate) use portable::open_beneath;
 #[cfg(unix)]
 mod unix {
     use crate::confined_path::MAX_LINK_HOPS;
-    use rustix::fs::{fstat, openat, readlinkat, stat, Mode, OFlags, CWD};
+    use rustix::fs::{
+        fstat, openat, readlinkat, stat, statat, AtFlags, FileType, Mode, OFlags, CWD,
+    };
     use rustix::io::Errno;
     use std::collections::VecDeque;
     use std::ffi::{OsStr, OsString};
@@ -24,12 +26,19 @@ mod unix {
     const PARENT: &str = "..";
     const CURRENT: &str = ".";
 
+    /// The access a walk needs on a directory: search permission on Linux and Android,
+    /// read permission elsewhere.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const DIRECTORY_ACCESS: OFlags = OFlags::PATH;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const DIRECTORY_ACCESS: OFlags = OFlags::RDONLY;
+
     /// Walks `relative` one component at a time from an open handle on `base_dir`, never letting
     /// the kernel follow a symlink. A symlink is read and followed only while its target stays
     /// beneath `base_dir`; an absolute target counts as beneath when one of its leading
     /// directories is `base_dir` itself, under any name. The opened file must be a regular file.
     pub(crate) fn open_beneath(base_dir: &Path, relative: &str) -> io::Result<Option<File>> {
-        let base_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let base_flags = DIRECTORY_ACCESS | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let base = openat(CWD, base_dir, base_flags, Mode::empty())?;
         let mut walk = Walk {
             base,
@@ -99,10 +108,12 @@ mod unix {
         }
 
         fn follow(&mut self, name: &OsStr, open_error: Errno) -> io::Result<Step> {
-            let Ok(target) = readlinkat(self.current(), name, Vec::new()) else {
-                return Err(open_error.into());
+            let target = match readlinkat(self.current(), name, Vec::new()) {
+                Ok(target) => target,
+                Err(Errno::INVAL) if self.was_swapped(name, open_error) => return self.retry(name),
+                Err(_) => return Err(open_error.into()),
             };
-            self.hops = self.hops.checked_sub(1).ok_or(Errno::LOOP)?;
+            self.use_hop()?;
             let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
             let as_directory = names_directory(&target);
             if !target.is_absolute() {
@@ -115,6 +126,29 @@ mod unix {
             self.dirs.clear();
             self.push_front(rest, as_directory);
             Ok(Step::Continue)
+        }
+
+        /// Whether `name` changed between the failed open and the link read, which found no symlink.
+        /// A regular file in the place of a directory also fails with `NOTDIR`, without a swap.
+        fn was_swapped(&self, name: &OsStr, open_error: Errno) -> bool {
+            let now = || statat(self.current(), name, AtFlags::SYMLINK_NOFOLLOW);
+            open_error != Errno::NOTDIR
+                || now().is_ok_and(|found| {
+                    let kind = FileType::from_raw_mode(found.st_mode);
+                    kind == FileType::Directory || kind == FileType::Symlink
+                })
+        }
+
+        /// Opens `name` again after it stopped being a symlink between the open and the link read.
+        fn retry(&mut self, name: &OsStr) -> io::Result<Step> {
+            self.use_hop()?;
+            self.pending.push_front(name.to_os_string());
+            Ok(Step::Continue)
+        }
+
+        fn use_hop(&mut self) -> io::Result<()> {
+            self.hops = self.hops.checked_sub(1).ok_or(Errno::LOOP)?;
+            Ok(())
         }
 
         fn below_base<'a>(&self, target: &'a Path) -> io::Result<Option<&'a Path>> {
@@ -159,7 +193,7 @@ mod unix {
     }
 
     fn directory_flags() -> OFlags {
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+        DIRECTORY_ACCESS | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
     }
 
     fn file_flags() -> OFlags {
