@@ -1,23 +1,21 @@
-//! Resource caps for the gRPC server, configurable through environment variables.
+//! Resource caps for the server, read from environment variables.
 
-pub(crate) const MAX_VOICES_VAR: &str = "DENGJEN_GRPC_MAX_VOICES";
-pub(crate) const MAX_TEXT_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_TEXT_BYTES";
-pub(crate) const MAX_CONCURRENT_SYNTHESIS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_SYNTHESIS";
-pub(crate) const MAX_CONCURRENT_RECOGNITION_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION";
-pub(crate) const MAX_MESSAGE_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_MESSAGE_BYTES";
-pub(crate) const MAX_CONCURRENT_INSTALLS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS";
-pub(crate) const MAX_VOICE_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_VOICE_BYTES";
+use crate::config::{env_lookup, non_blank, ConfigError};
+use std::str::FromStr;
+use tokio::sync::Semaphore;
 
-const DEFAULT_MAX_VOICES: usize = 16;
-const DEFAULT_MAX_TEXT_BYTES: usize = 64 * 1024;
-const DEFAULT_MAX_CONCURRENT_SYNTHESIS: usize = 4;
-const DEFAULT_MAX_CONCURRENT_RECOGNITION: usize = 1;
-const DEFAULT_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
-const DEFAULT_MAX_CONCURRENT_INSTALLS: usize = 1;
-const DEFAULT_MAX_VOICE_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_VOICES_VAR: &str = "DENGJEN_GRPC_MAX_VOICES";
+pub const MAX_TEXT_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_TEXT_BYTES";
+pub const MAX_CONCURRENT_SYNTHESIS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_SYNTHESIS";
+pub const MAX_CONCURRENT_RECOGNITION_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION";
+pub const MAX_MESSAGE_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_MESSAGE_BYTES";
+pub const MAX_CONCURRENT_INSTALLS_VAR: &str = "DENGJEN_GRPC_MAX_CONCURRENT_INSTALLS";
+pub const MAX_VOICE_BYTES_VAR: &str = "DENGJEN_GRPC_MAX_VOICE_BYTES";
 
+/// Server-wide caps. Every value is positive, and each slot count is at most
+/// [`Semaphore::MAX_PERMITS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Limits {
+pub struct Limits {
     pub max_voices: usize,
     pub max_text_bytes: usize,
     pub max_concurrent_synthesis: usize,
@@ -32,183 +30,89 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_voices: DEFAULT_MAX_VOICES,
-            max_text_bytes: DEFAULT_MAX_TEXT_BYTES,
-            max_concurrent_synthesis: DEFAULT_MAX_CONCURRENT_SYNTHESIS,
-            max_concurrent_recognition: DEFAULT_MAX_CONCURRENT_RECOGNITION,
-            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
-            max_concurrent_installs: DEFAULT_MAX_CONCURRENT_INSTALLS,
-            max_voice_bytes: DEFAULT_MAX_VOICE_BYTES,
+            max_voices: 16,
+            max_text_bytes: 64 * 1024,
+            max_concurrent_synthesis: 4,
+            max_concurrent_recognition: 1,
+            max_message_bytes: 16 * 1024 * 1024,
+            max_concurrent_installs: 1,
+            max_voice_bytes: 1024 * 1024 * 1024,
         }
-    }
-}
-
-fn positive_or(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: usize) -> usize {
-    lookup(name)
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .filter(|&value| value > 0)
-        .unwrap_or(default)
-}
-
-/// Like [`positive_or`], for a count of semaphore slots, which `Semaphore::new` caps.
-fn slots_or(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: usize) -> usize {
-    let slots = positive_or(lookup, name, default);
-    if slots > tokio::sync::Semaphore::MAX_PERMITS {
-        default
-    } else {
-        slots
     }
 }
 
 impl Limits {
-    /// Reads each cap from `lookup`; unset, unparsable or zero values keep the default.
-    pub(crate) fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+    /// Reads each cap from `lookup`. An unset or blank value keeps the default; any other value
+    /// that is not a positive whole number, or a slot count above the semaphore maximum, is an
+    /// error naming the variable.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let defaults = Self::default();
-        Self {
-            max_voices: positive_or(&lookup, MAX_VOICES_VAR, defaults.max_voices),
-            max_text_bytes: positive_or(&lookup, MAX_TEXT_BYTES_VAR, defaults.max_text_bytes),
-            max_concurrent_synthesis: slots_or(
+        Ok(Self {
+            max_voices: positive(&lookup, MAX_VOICES_VAR, defaults.max_voices)?,
+            max_text_bytes: positive(&lookup, MAX_TEXT_BYTES_VAR, defaults.max_text_bytes)?,
+            max_concurrent_synthesis: slots(
                 &lookup,
                 MAX_CONCURRENT_SYNTHESIS_VAR,
                 defaults.max_concurrent_synthesis,
-            ),
-            max_concurrent_recognition: slots_or(
+            )?,
+            max_concurrent_recognition: slots(
                 &lookup,
                 MAX_CONCURRENT_RECOGNITION_VAR,
                 defaults.max_concurrent_recognition,
-            ),
-            max_message_bytes: positive_or(
+            )?,
+            max_message_bytes: positive(
                 &lookup,
                 MAX_MESSAGE_BYTES_VAR,
                 defaults.max_message_bytes,
-            ),
-            max_concurrent_installs: slots_or(
+            )?,
+            max_concurrent_installs: slots(
                 &lookup,
                 MAX_CONCURRENT_INSTALLS_VAR,
                 defaults.max_concurrent_installs,
-            ),
-            max_voice_bytes: lookup(MAX_VOICE_BYTES_VAR)
-                .and_then(|raw| raw.trim().parse::<u64>().ok())
-                .filter(|&value| value > 0)
-                .unwrap_or(defaults.max_voice_bytes),
-        }
+            )?,
+            max_voice_bytes: positive(&lookup, MAX_VOICE_BYTES_VAR, defaults.max_voice_bytes)?,
+        })
     }
 
-    pub(crate) fn from_env() -> Self {
-        Self::from_lookup(|name| std::env::var(name).ok())
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(env_lookup)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
+fn positive<T>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    var: &str,
+    default: T,
+) -> Result<T, ConfigError>
+where
+    T: FromStr + PartialOrd + Default,
+{
+    let Some(raw) = non_blank(lookup, var) else {
+        return Ok(default);
+    };
+    raw.trim()
+        .parse::<T>()
+        .ok()
+        .filter(|value| *value > T::default())
+        .ok_or_else(|| {
+            ConfigError::new(format!(
+                "{var} must be a positive whole number, got `{raw}`"
+            ))
+        })
+}
 
-    fn lookup_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        move |name| map.get(name).cloned()
+fn slots(
+    lookup: &impl Fn(&str) -> Option<String>,
+    var: &str,
+    default: usize,
+) -> Result<usize, ConfigError> {
+    let count = positive(lookup, var, default)?;
+    if count <= Semaphore::MAX_PERMITS {
+        return Ok(count);
     }
-
-    #[test]
-    fn unset_variables_keep_the_defaults() {
-        assert_eq!(Limits::from_lookup(lookup_from(&[])), Limits::default());
-    }
-
-    #[test]
-    fn set_variables_override_the_matching_cap_only() {
-        let limits = Limits::from_lookup(lookup_from(&[
-            (MAX_VOICES_VAR, "3"),
-            (MAX_TEXT_BYTES_VAR, " 10 "),
-        ]));
-        assert_eq!(limits.max_voices, 3);
-        assert_eq!(limits.max_text_bytes, 10);
-        assert_eq!(
-            limits.max_concurrent_synthesis,
-            Limits::default().max_concurrent_synthesis
-        );
-        assert_eq!(
-            limits.max_message_bytes,
-            Limits::default().max_message_bytes
-        );
-    }
-
-    #[test]
-    fn zero_and_unparsable_values_fall_back_to_the_default() {
-        let limits = Limits::from_lookup(lookup_from(&[
-            (MAX_VOICES_VAR, "0"),
-            (MAX_CONCURRENT_SYNTHESIS_VAR, "many"),
-            (MAX_MESSAGE_BYTES_VAR, "-4"),
-        ]));
-        assert_eq!(limits, Limits::default());
-    }
-
-    #[test]
-    fn recognition_cap_defaults_to_one() {
-        assert_eq!(Limits::default().max_concurrent_recognition, 1);
-    }
-
-    #[test]
-    fn recognition_cap_reads_its_own_variable() {
-        let limits = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_RECOGNITION_VAR, "3")]));
-        assert_eq!(limits.max_concurrent_recognition, 3);
-        assert_eq!(
-            limits.max_concurrent_synthesis,
-            Limits::default().max_concurrent_synthesis
-        );
-    }
-
-    #[test]
-    fn zero_recognition_cap_falls_back_to_the_default() {
-        let limits = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_RECOGNITION_VAR, "0")]));
-        assert_eq!(limits.max_concurrent_recognition, 1);
-    }
-
-    #[test]
-    fn voice_size_cap_defaults_to_one_gibibyte_and_reads_its_own_variable() {
-        let set = Limits::from_lookup(lookup_from(&[(MAX_VOICE_BYTES_VAR, " 5000000000 ")]));
-        let zero = Limits::from_lookup(lookup_from(&[(MAX_VOICE_BYTES_VAR, "0")]));
-
-        assert_eq!(Limits::default().max_voice_bytes, 1024 * 1024 * 1024);
-        assert_eq!(set.max_voice_bytes, 5_000_000_000);
-        assert_eq!(zero.max_voice_bytes, Limits::default().max_voice_bytes);
-    }
-
-    #[test]
-    fn slot_counts_beyond_what_a_semaphore_holds_fall_back_to_the_default() {
-        let too_many = usize::MAX.to_string();
-        let limits = Limits::from_lookup(lookup_from(&[
-            (MAX_CONCURRENT_SYNTHESIS_VAR, &too_many),
-            (MAX_CONCURRENT_RECOGNITION_VAR, &too_many),
-            (MAX_CONCURRENT_INSTALLS_VAR, &too_many),
-        ]));
-
-        assert_eq!(limits, Limits::default());
-        let largest = tokio::sync::Semaphore::MAX_PERMITS.to_string();
-        let accepted = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_INSTALLS_VAR, &largest)]));
-        assert_eq!(
-            accepted.max_concurrent_installs,
-            tokio::sync::Semaphore::MAX_PERMITS
-        );
-    }
-
-    #[test]
-    fn install_cap_defaults_to_one() {
-        assert_eq!(Limits::default().max_concurrent_installs, 1);
-    }
-
-    #[test]
-    fn install_cap_reads_its_own_variable_and_ignores_zero() {
-        let set = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_INSTALLS_VAR, "3")]));
-        let zero = Limits::from_lookup(lookup_from(&[(MAX_CONCURRENT_INSTALLS_VAR, "0")]));
-
-        assert_eq!(set.max_concurrent_installs, 3);
-        assert_eq!(
-            set.max_concurrent_synthesis,
-            Limits::default().max_concurrent_synthesis
-        );
-        assert_eq!(zero.max_concurrent_installs, 1);
-    }
+    let raw = lookup(var).unwrap_or_default();
+    Err(ConfigError::new(format!(
+        "{var} must be at most {}, got `{raw}`",
+        Semaphore::MAX_PERMITS
+    )))
 }

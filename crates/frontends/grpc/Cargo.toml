@@ -19,15 +19,15 @@ pinyin = ["dengjen-tts-piper/pinyin", "dengjen-tts-melotts/pinyin"]
 kurmanji = ["dengjen-tts-piper/kurmanji"]
 
 
-cuda = ["dengjen-tts-piper/cuda", "dengjen-tts-kokoro/cuda", "dengjen-tts-melotts/cuda"]
-coreml = ["dengjen-tts-piper/coreml", "dengjen-tts-kokoro/coreml", "dengjen-tts-melotts/coreml"]
-directml = ["dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
-ort-dylib = ["ort/load-dynamic"]
+cuda = ["dengjen-core/cuda", "dengjen-tts-piper/cuda", "dengjen-tts-kokoro/cuda", "dengjen-tts-melotts/cuda"]
+coreml = ["dengjen-core/coreml", "dengjen-tts-piper/coreml", "dengjen-tts-kokoro/coreml", "dengjen-tts-melotts/coreml"]
+directml = ["dengjen-core/directml", "dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
+ort-dylib = ["dengjen-core/ort-dylib", "ort/load-dynamic"]
 stt = ["dep:dengjen-stt", "dengjen-stt/engine"]
 
 [dependencies]
-async-stream = "0.3.5"
 log = "0.4.18"
+dengjen-core = { workspace = true, features = ["ort-providers"] }
 dengjen-espeak-phonemizer = { workspace = true, optional = true }
 dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts.workspace = true
@@ -39,8 +39,8 @@ dengjen-stt = { workspace = true, optional = true }
 dengjen-voices.workspace = true
 prost = "0.14.0"
 subtle = "2.6.1"
-tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "sync"] }
-tokio-stream = "0.1.16"
+tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "sync", "net"] }
+tokio-stream = { version = "0.1.16", features = ["net"] }
 tonic = "0.14.0"
 tonic-prost = "0.14.0"
 xxhash-rust = { version = "0.8.12", features = ["xxh3"] }
@@ -57,6 +57,7 @@ features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "cop
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "time"] }
 
 [build-dependencies]
 tonic-prost-build = "0.14.0"
