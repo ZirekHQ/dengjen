@@ -23,9 +23,9 @@ pub mod recognition;
 mod rpc;
 pub mod server;
 pub mod service;
+#[cfg(test)]
+mod service_tests;
 pub mod startup;
-#[cfg(feature = "test-support")]
-pub mod testing;
 pub mod voice_roots;
 pub mod voices;
 

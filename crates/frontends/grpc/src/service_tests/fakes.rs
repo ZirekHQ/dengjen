@@ -1,4 +1,4 @@
-//! Fake models and stores for the in-process service tests.
+//! Fake models for the in-process service tests.
 use dengjen_tts_core::{
     Audio, AudioInfo, DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes,
     SynthesisConfig,

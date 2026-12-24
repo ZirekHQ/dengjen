@@ -906,7 +906,7 @@ async fn rule040_rule186_rule244_real_voice_descriptor_key_and_reuse() {
     let parent = config.parent().unwrap();
     let hop = parent
         .join("..")
-        .join(parent.file_name().unwrap())
+        .join(parent.canonicalize().unwrap().file_name().unwrap())
         .join(config.file_name().unwrap());
     let again = client
         .rpc

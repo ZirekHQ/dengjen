@@ -2,10 +2,11 @@
 
 - `contract.rs` is a black-box suite. It launches the server binary that cargo builds for the test run and
   drives it with a tonic client.
-- `config_parsing.rs` and `service_rpcs.rs` are in-process tests of the library API.
+- `config_parsing.rs` is an in-process test of the library API.
+- `../src/service_tests/` holds the in-process tests of the service, with its fake models and stores.
 - `piper_token_ids.rs` pins the phoneme-to-token-ID encoding that every Piper voice loaded over gRPC uses.
 - `coexist.rs` checks that `ort` and sherpa-onnx run in one process. It needs the `stt` feature and real models.
-- `common/` holds the server harness, a loopback fixture HTTP server and the fake models.
+- `common/` holds the server harness and a loopback fixture HTTP server.
 
 ## Run the contract suite
 

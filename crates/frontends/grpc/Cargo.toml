@@ -24,8 +24,6 @@ coreml = ["dengjen-core/coreml", "dengjen-tts-piper/coreml", "dengjen-tts-kokoro
 directml = ["dengjen-core/directml", "dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
 ort-dylib = ["dengjen-core/ort-dylib", "ort/load-dynamic"]
 stt = ["dep:dengjen-stt", "dengjen-stt/engine"]
-# Exposes `testing`, which registers a voice built from any model without loading files.
-test-support = []
 
 [dependencies]
 log = "0.4.18"
@@ -58,7 +56,6 @@ default-features = false
 features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-27"]
 
 [dev-dependencies]
-dengjen-tts-grpc = { path = ".", default-features = false, features = ["test-support"] }
 tempfile = "3"
 tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "time"] }
 

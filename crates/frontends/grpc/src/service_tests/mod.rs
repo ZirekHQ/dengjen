@@ -1,15 +1,13 @@
 //! In-process tests of `DengjenGrpcService` with fake models.
-#[path = "common/fakes.rs"]
 mod fakes;
 
+use crate::error::{GrpcError, GrpcResult};
+use crate::grpc::{self, dengjen_grpc_server::DengjenGrpc};
+use crate::limits::Limits;
+use crate::recognition::{RecognitionError, Transcriber};
+use crate::service::DengjenGrpcService;
+use crate::voices::VoiceStore;
 use dengjen_tts_core::{DengjenModel, SynthesisConfig};
-use dengjen_tts_grpc::grpc::dengjen_grpc_server::DengjenGrpc;
-use dengjen_tts_grpc::limits::Limits;
-use dengjen_tts_grpc::recognition::{RecognitionError, Transcriber};
-use dengjen_tts_grpc::service::DengjenGrpcService;
-use dengjen_tts_grpc::testing::register_model;
-use dengjen_tts_grpc::voices::VoiceStore;
-use dengjen_tts_grpc::{error::GrpcError, grpc};
 use dengjen_voices::{Inventory, Progress, Voice, VoiceResult};
 use fakes::*;
 use std::collections::HashMap;
@@ -24,6 +22,25 @@ fn speakers() -> HashMap<i64, String> {
 
 fn service(limits: Limits) -> DengjenGrpcService {
     DengjenGrpcService::new(limits)
+}
+
+/// Registers `model` under `key` as `LoadVoice` would, skipping the config file and voice roots.
+fn register_model(
+    service: &DengjenGrpcService,
+    key: &str,
+    model: Arc<dyn DengjenModel + Send + Sync>,
+) -> GrpcResult<grpc::VoiceDescriptor> {
+    service.register(key.to_owned(), model)
+}
+
+/// Opens the gate when dropped, so a failed assertion cannot leave a blocked worker that
+/// stops the runtime from shutting down.
+struct OpenOnDrop(Arc<AtomicBool>);
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 fn synth_req(key: &str, text: &str) -> Request<grpc::SynthesisRequest> {
@@ -390,6 +407,7 @@ async fn rule225_a_busy_server_rejects_synthesis_instead_of_queueing() {
         ..Limits::default()
     });
     let release = Arc::new(AtomicBool::new(false));
+    let gate = OpenOnDrop(Arc::clone(&release));
     register_model(
         &svc,
         "k",
@@ -414,7 +432,7 @@ async fn rule225_a_busy_server_rejects_synthesis_instead_of_queueing() {
             "Too many concurrent synthesis tasks; the limit is 1"
         )
     );
-    release.store(true, Ordering::SeqCst);
+    drop(gate);
     let mut stream = held.into_inner();
     while stream.next().await.is_some() {}
 }
@@ -528,6 +546,7 @@ async fn rule225_recognition_permit_message() {
         }
     }
     let release = Arc::new(AtomicBool::new(false));
+    let gate = OpenOnDrop(Arc::clone(&release));
     let svc = Arc::new(
         service(Limits::default()).with_transcriber(Some(Arc::new(Slow(Arc::clone(&release))))),
     );
@@ -542,7 +561,7 @@ async fn rule225_recognition_permit_message() {
             "Too many concurrent recognitions; the limit is 1"
         )
     );
-    release.store(true, Ordering::SeqCst);
+    drop(gate);
     first.await.unwrap().unwrap();
 }
 
@@ -571,6 +590,7 @@ async fn recognition_does_not_use_synthesis_slots() {
     })
     .with_transcriber(Some(Arc::new(Echo)));
     let release = Arc::new(AtomicBool::new(false));
+    let gate = OpenOnDrop(Arc::clone(&release));
     let model = GatedModel {
         release: Arc::clone(&release),
     };
@@ -581,7 +601,7 @@ async fn recognition_does_not_use_synthesis_slots() {
         .unwrap();
     let busy = svc.synthesize_utterance(synth_req("k", "Hello.")).await;
     let reply = svc.recognize(recog(vec![0; 8], 16000)).await;
-    release.store(true, Ordering::SeqCst);
+    drop(gate);
 
     assert_eq!(busy.err().unwrap().code(), Code::ResourceExhausted);
     assert_eq!(reply.unwrap().into_inner().text, "4:16000");

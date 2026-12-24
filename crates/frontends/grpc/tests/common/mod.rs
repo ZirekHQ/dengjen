@@ -20,8 +20,8 @@ const SERVER_BIN: &str = env!("CARGO_BIN_EXE_dengjen-tts-grpc");
 pub const PIPER_VOICE_VAR: &str = "DENGJEN_TEST_PIPER_VOICE";
 pub const UNLOADED_KEY: &str = "0123456789abcdef";
 
-/// The real Piper voice config, or `None` (with a printed note) when the variable is unset.
-/// A variable that is set but names a missing file fails the test.
+/// The absolute path of the real Piper voice config, or `None` (with a printed note) when the
+/// variable is unset. A variable that is set but names a missing file fails the test.
 pub fn piper_voice() -> Option<PathBuf> {
     let Some(raw) = std::env::var_os(PIPER_VOICE_VAR) else {
         println!("SKIP real-voice test: {PIPER_VOICE_VAR} is not set");
@@ -33,7 +33,7 @@ pub fn piper_voice() -> Option<PathBuf> {
         "{PIPER_VOICE_VAR} points at `{}`, which is not a file",
         path.display()
     );
-    Some(path)
+    Some(std::path::absolute(path).unwrap())
 }
 
 pub struct Server {

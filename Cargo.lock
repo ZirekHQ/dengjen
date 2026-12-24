@@ -1017,7 +1017,6 @@ dependencies = [
  "dengjen-stt",
  "dengjen-tts",
  "dengjen-tts-core",
- "dengjen-tts-grpc",
  "dengjen-tts-kokoro",
  "dengjen-tts-melotts",
  "dengjen-tts-piper",
