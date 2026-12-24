@@ -178,14 +178,23 @@ fn swap_until(stop: &AtomicBool, link: &Path, inside: &Path, outside: &Path) {
     }
 }
 
+/// Stops the swaps on drop, so a panic in a load fails the test instead of blocking it.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 fn race(config: &Path, link: &Path, inside: &Path, outside: &Path) -> Outcomes {
     let (stop, mut seen) = (AtomicBool::new(false), Outcomes::default());
     std::thread::scope(|scope| {
+        let _stop = StopOnDrop(&stop);
         scope.spawn(|| swap_until(&stop, link, inside, outside));
         while !seen.is_settled() {
             load_once(config, &mut seen);
         }
-        stop.store(true, Ordering::Relaxed);
     });
     seen
 }
