@@ -458,6 +458,10 @@ jobs:
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --features espeak,japanese
       - name: cargo llvm-cov (dengjen-tts-kokoro, espeak feature disabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --no-default-features
+      - name: cargo llvm-cov (dengjen-tts-kokoro, japanese feature without espeak)
+        env:
+          DENGJEN_JA_DICT_DIR: ${{ runner.temp }}/naist-jdic
+        run: cargo llvm-cov --no-report -p dengjen-tts-kokoro --no-default-features --features japanese
       - name: cargo llvm-cov (dengjen-tts-melotts, espeak and pinyin features enabled)
         run: cargo llvm-cov --no-report -p dengjen-tts-melotts --features espeak,pinyin
       - name: merge coverage into a Cobertura report
@@ -521,7 +525,9 @@ jobs:
         run: |
           voice_dir="$PWD/crates/dengjen/synth/models/kokoro"
           echo "DENGJEN_KOKORO_TEST_VOICE_CONFIG=${voice_dir}/config.json" >> "$GITHUB_ENV"
-          vocab="$(jq -r '.vocab_path' "${voice_dir}/config.json")"
+          test -f "${voice_dir}/config.json" || { echo "no voice config at ${voice_dir}/config.json" >&2; exit 1; }
+          vocab="$(jq -er '.vocab_path' "${voice_dir}/config.json")"
+          test -f "${voice_dir}/${vocab}" || { echo "no vocabulary at ${voice_dir}/${vocab}" >&2; exit 1; }
           echo "DENGJEN_KOKORO_VOCAB=${voice_dir}/${vocab}" >> "$GITHUB_ENV"
       - name: cargo test (dengjen-tts-kokoro, real voice e2e)
         shell: bash

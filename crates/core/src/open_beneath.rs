@@ -11,7 +11,9 @@ pub(crate) use portable::open_beneath;
 #[cfg(unix)]
 mod unix {
     use crate::confined_path::MAX_LINK_HOPS;
-    use rustix::fs::{fstat, openat, readlinkat, stat, Mode, OFlags, CWD};
+    use rustix::fs::{
+        fstat, openat, readlinkat, stat, statat, AtFlags, FileType, Mode, OFlags, CWD,
+    };
     use rustix::io::Errno;
     use std::collections::VecDeque;
     use std::ffi::{OsStr, OsString};
@@ -108,7 +110,7 @@ mod unix {
         fn follow(&mut self, name: &OsStr, open_error: Errno) -> io::Result<Step> {
             let target = match readlinkat(self.current(), name, Vec::new()) {
                 Ok(target) => target,
-                Err(Errno::INVAL) if open_error != Errno::NOTDIR => return self.retry(name),
+                Err(Errno::INVAL) if self.was_swapped(name, open_error) => return self.retry(name),
                 Err(_) => return Err(open_error.into()),
             };
             self.use_hop()?;
@@ -124,6 +126,17 @@ mod unix {
             self.dirs.clear();
             self.push_front(rest, as_directory);
             Ok(Step::Continue)
+        }
+
+        /// Whether `name` changed between the failed open and the link read, which found no symlink.
+        /// A regular file in the place of a directory also fails with `NOTDIR`, without a swap.
+        fn was_swapped(&self, name: &OsStr, open_error: Errno) -> bool {
+            let now = || statat(self.current(), name, AtFlags::SYMLINK_NOFOLLOW);
+            open_error != Errno::NOTDIR
+                || now().is_ok_and(|found| {
+                    let kind = FileType::from_raw_mode(found.st_mode);
+                    kind == FileType::Directory || kind == FileType::Symlink
+                })
         }
 
         /// Opens `name` again after it stopped being a symlink between the open and the link read.

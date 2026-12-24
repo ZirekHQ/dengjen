@@ -46,9 +46,12 @@ impl KokoroModel {
     ///
     /// # Errors
     ///
-    /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves its folder.
-    /// - [`DengjenError::FailedToLoadResource`] if a file is missing or damaged, or if the config
-    ///   names no voice.
+    /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves its folder, or its
+    ///   path is not valid UTF-8.
+    /// - [`DengjenError::FailedToLoadResource`] if a file is missing or damaged, if the network keeps
+    ///   its weights in a separate file, if the config names no voice, or if ONNX Runtime cannot be
+    ///   set up. With the `japanese` feature, also if a voice id starts with `j` and
+    ///   `DENGJEN_JA_DICT_DIR` is set to a dictionary that cannot be loaded.
     pub fn from_config(config: KokoroVoiceConfig) -> DengjenResult<Self> {
         Self::load(config, Confinement::OwnFolder)
     }

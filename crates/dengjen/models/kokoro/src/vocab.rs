@@ -20,9 +20,10 @@ impl Vocab {
     ///
     /// # Errors
     ///
-    /// - [`DengjenError::InvalidConfiguration`] if the file is a link that leaves its folder.
-    /// - [`DengjenError::FailedToLoadResource`] if the file cannot be read, holds no
-    ///   `model.vocab` object, has an id that is not an integer, or lacks the `$` token.
+    /// - [`DengjenError::InvalidConfiguration`] if the file is a link that leaves its folder, or its
+    ///   name is not valid UTF-8.
+    /// - [`DengjenError::FailedToLoadResource`] if the file cannot be read, is not valid JSON, holds
+    ///   no `model.vocab` object, has an id that is not an integer, or lacks the `$` token.
     pub fn load(vocab_path: &Path) -> DengjenResult<Self> {
         Self::read(&Confinement::OwnFolder.file(vocab_path.to_path_buf()))
     }
@@ -30,13 +31,19 @@ impl Vocab {
     pub(crate) fn read(file: &VoiceFile<'_>) -> DengjenResult<Self> {
         let content = file.read("Failed to open Kokoro vocab at")?;
         let path = file.path().display();
-        Self::parse(&content, &path.to_string()).map_err(DengjenError::FailedToLoadResource)
+        Self::parse(&content, &path.to_string())
     }
 
-    fn parse(content: &[u8], path: &str) -> Result<Self, String> {
-        let root: Value = serde_json::from_slice(content)
-            .map_err(|cause| format!("Failed to parse Kokoro vocab at `{path}`: {cause}"))?;
-        let entries = vocab_object(&root)
+    fn parse(content: &[u8], path: &str) -> DengjenResult<Self> {
+        let root: Value = serde_json::from_slice(content).map_err(|cause| {
+            let message = format!("Failed to parse Kokoro vocab at `{path}`: {cause}");
+            DengjenError::FailedToLoadResource(message).with_source(cause)
+        })?;
+        Self::from_json(&root, path).map_err(DengjenError::FailedToLoadResource)
+    }
+
+    fn from_json(root: &Value, path: &str) -> Result<Self, String> {
+        let entries = vocab_object(root)
             .ok_or_else(|| format!("No `model.vocab` object found in `{path}`"))?;
         let ids = token_ids(entries)
             .map_err(|token| format!("Vocab entry `{token}` has a non-integer id in `{path}`"))?;
@@ -125,6 +132,13 @@ mod tests {
         let vocab = vocab(r#""$":0,"t":1,"s":3"#);
         assert_eq!(vocab.tokenize("tz音s"), [1, 3]);
         assert!(vocab.tokenize("").is_empty());
+    }
+
+    #[test]
+    fn damaged_json_keeps_the_parser_error() {
+        let error = Vocab::parse(b"{", "tokenizer.json").err().unwrap();
+        let source = std::error::Error::source(&error).unwrap();
+        assert!(source.is::<serde_json::Error>(), "{error:?}");
     }
 
     #[test]

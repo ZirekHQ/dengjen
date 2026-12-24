@@ -11,6 +11,8 @@ use std::fmt;
 pub use dengjen_audio_ops::{Audio, AudioInfo, AudioSamples, WaveWriterError};
 
 mod config_path;
+#[cfg(feature = "ort-providers")]
+mod external_data;
 #[cfg(feature = "japanese")]
 pub mod japanese;
 #[cfg(feature = "ort-providers")]

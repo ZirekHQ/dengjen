@@ -1,6 +1,5 @@
 //! Tests of `load_network`. `crates/dengjen/models/kokoro/tests/fixtures` holds the script that
 //! generates the fixtures.
-#![cfg(feature = "ort-providers")]
 
 use dengjen_core::ConfinedReadError;
 use dengjen_tts_core::{load_network, NetworkLoadError};
@@ -38,10 +37,29 @@ fn a_network_with_separate_weights_is_refused_even_when_they_lie_beside_it() {
     let folder = folder_with(&["external_data.onnx", "external_weights.data"]);
     let error = load_error(folder.path(), "external_data.onnx");
     assert!(
-        matches!(error, NetworkLoadError::SeparateWeights(_)),
+        matches!(error, NetworkLoadError::SeparateWeights),
         "{error:?}"
     );
     assert!(error.to_string().contains("export it as one file"));
+}
+
+#[test]
+fn separate_weights_are_refused_wherever_the_network_says_they_lie() {
+    let names = [
+        "external_parent.onnx",
+        "external_absolute.onnx",
+        "external_memory.onnx",
+        "external_constant.onnx",
+        "external_subgraph.onnx",
+    ];
+    let folder = folder_with(&names);
+    for name in names {
+        let error = load_error(folder.path(), name);
+        assert!(
+            matches!(error, NetworkLoadError::SeparateWeights),
+            "{name}: {error:?}"
+        );
+    }
 }
 
 #[test]

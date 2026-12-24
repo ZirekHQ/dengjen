@@ -6,7 +6,7 @@ EXPECTED_ENTRIES = 193
 
 def main(argv):
     if len(argv) != 2:
-        print("usage: gen_ja_map.py <misaki ja.py>", file=sys.stderr)
+        print("usage: gen_ja_map.py <misaki ja.py> > crates/dengjen/models/kokoro/src/japanese/kana_table.rs", file=sys.stderr)
         return 2
     with open(argv[1], encoding="utf-8") as f:
         src = f.read()

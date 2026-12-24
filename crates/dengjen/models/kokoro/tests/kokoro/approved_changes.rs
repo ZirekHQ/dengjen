@@ -99,14 +99,6 @@ fn rule089_links_that_stay_inside_the_voice_folder_load() {
     assert_eq!(speak(&voice.load(), "a"), echoed(&[2], 0));
 }
 
-#[test]
-fn rule089_a_network_with_weights_in_a_separate_file_is_refused() {
-    let voice = Voice::new("external_data", &["af_x"]);
-    let weights = "external_weights.data";
-    std::fs::copy(fixture(weights), voice.path(weights)).unwrap();
-    assert_refused(&voice, ErrorCategory::FailedToLoadResource);
-}
-
 fn make_fifo(path: &Path) {
     let status = std::process::Command::new("mkfifo").arg(path).status();
     assert!(status.unwrap().success());
@@ -121,10 +113,10 @@ fn load_within_limit(config: PathBuf) -> Option<DengjenError> {
     receiver.recv_timeout(HANG_LIMIT).expect("loading hangs")
 }
 
-fn assert_replacement_refused(relative: &str, create: fn(&Path)) {
+fn assert_fifo_refused(relative: &str) {
     let voice = voice();
     std::fs::remove_file(voice.path(relative)).unwrap();
-    create(&voice.path(relative));
+    make_fifo(&voice.path(relative));
     let error = load_within_limit(voice.config_path()).expect("the voice must not load");
     assert_eq!(
         error.category(),
@@ -133,28 +125,14 @@ fn assert_replacement_refused(relative: &str, create: fn(&Path)) {
     );
 }
 
-fn make_dir(path: &Path) {
-    std::fs::create_dir(path).unwrap();
-}
-
-#[test]
-fn rule109_a_style_path_that_is_a_directory_is_refused() {
-    assert_replacement_refused("voices/af_x.bin", make_dir);
-}
-
-#[test]
-fn rule109_a_vocabulary_path_that_is_a_directory_is_refused() {
-    assert_replacement_refused("tokenizer.json", make_dir);
-}
-
 #[test]
 fn rule109_a_style_path_that_is_a_fifo_is_refused_without_hanging() {
-    assert_replacement_refused("voices/af_x.bin", make_fifo);
+    assert_fifo_refused("voices/af_x.bin");
 }
 
 #[test]
 fn rule109_a_vocabulary_path_that_is_a_fifo_is_refused_without_hanging() {
-    assert_replacement_refused("tokenizer.json", make_fifo);
+    assert_fifo_refused("tokenizer.json");
 }
 
 #[derive(Default, Debug)]

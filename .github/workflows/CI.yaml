@@ -261,7 +261,7 @@ jobs:
       - name: cargo test (voice manager and its C API)
         run: cargo test -p dengjen-voices -p libdengjen-voices --no-fail-fast
       - name: cargo test (network loader refuses separate weights)
-        run: cargo test -p dengjen-tts-core --features ort-providers --test network
+        run: cargo test -p dengjen-tts-core --features ort-providers --test network --test network_working_directory
 
   native-scripts:
     runs-on: ubuntu-latest

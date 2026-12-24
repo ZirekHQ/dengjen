@@ -34,7 +34,8 @@ pub struct KokoroVoiceConfig {
 ///
 /// - [`DengjenError::FailedToLoadResource`] if the file cannot be read or parsed, or describes
 ///   another model type.
-/// - [`DengjenError::InvalidConfiguration`] if a path leaves the folder.
+/// - [`DengjenError::InvalidConfiguration`] if a path is empty or absolute, leaves the folder, or
+///   cannot be inspected.
 pub fn load_config(config_path: &Path) -> DengjenResult<KokoroVoiceConfig> {
     let manifest = read_manifest(config_path)?;
     if manifest.model_type != MODEL_TYPE {

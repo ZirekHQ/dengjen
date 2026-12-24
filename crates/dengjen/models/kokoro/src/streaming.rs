@@ -3,7 +3,7 @@
 use dengjen_tts_core::{AudioSamples, CancellationToken, DengjenResult};
 use std::num::NonZeroUsize;
 
-/// Yields `samples` in chunks of `chunk_len`, the last one shorter, until `cancel_token` is
+/// Yields `samples` in chunks of `chunk_len`, the last one possibly shorter, until `cancel_token` is
 /// cancelled.
 pub(crate) fn stream(
     samples: AudioSamples,

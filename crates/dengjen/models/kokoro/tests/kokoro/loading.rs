@@ -1,7 +1,7 @@
 //! The order of the load checks, the vocabulary checks and the audio format.
 
 use crate::audio::{assert_error, speak};
-use crate::common::Voice;
+use crate::common::{fixture, Voice};
 use dengjen_tts_core::{DengjenError, DengjenModel, ErrorCategory::FailedToLoadResource};
 use serde_json::json;
 
@@ -71,8 +71,39 @@ fn rule109_a_missing_network_is_refused() {
 
 #[test]
 fn rule089_missing_separate_weights_are_a_load_error() {
+    assert_separate_weights_refused(&Voice::new("external_data", &["af_x"]));
+}
+
+#[test]
+fn rule089_a_network_with_weights_in_a_separate_file_is_refused() {
     let voice = Voice::new("external_data", &["af_x"]);
-    assert_starts(&voice.load_error(), &network_error_start(&voice));
+    let weights = "external_weights.data";
+    std::fs::copy(fixture(weights), voice.path(weights)).unwrap();
+    assert_separate_weights_refused(&voice);
+}
+
+fn assert_separate_weights_refused(voice: &Voice) {
+    let error = voice.load_error();
+    assert_starts(&error, &network_error_start(voice));
+    assert!(error.message().contains("export it as one file"), "{error}");
+}
+
+fn assert_directory_refused(relative: &str) {
+    let voice = Voice::new("echo", &["af_x"]);
+    std::fs::remove_file(voice.path(relative)).unwrap();
+    std::fs::create_dir(voice.path(relative)).unwrap();
+    let error = voice.load_error();
+    assert_eq!(error.category(), FailedToLoadResource, "{error}");
+}
+
+#[test]
+fn rule109_a_style_path_that_is_a_directory_is_refused() {
+    assert_directory_refused("voices/af_x.bin");
+}
+
+#[test]
+fn rule109_a_vocabulary_path_that_is_a_directory_is_refused() {
+    assert_directory_refused("tokenizer.json");
 }
 
 fn vocab_path(voice: &Voice) -> String {

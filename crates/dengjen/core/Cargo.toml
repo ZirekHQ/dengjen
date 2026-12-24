@@ -37,3 +37,11 @@ tempfile = "3"
 version = "=2.0.0-rc.15"
 default-features = false
 features = ["std", "api-22", "download-binaries", "tls-rustls", "copy-dylibs"]
+
+[[test]]
+name = "network"
+required-features = ["ort-providers"]
+
+[[test]]
+name = "network_working_directory"
+required-features = ["ort-providers"]

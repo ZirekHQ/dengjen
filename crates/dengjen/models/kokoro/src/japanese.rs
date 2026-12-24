@@ -1,4 +1,4 @@
-//! Japanese text to Kokoro phonemes with OpenJTalk.
+//! Japanese text to Kokoro phonemes with `jpreprocess`.
 
 mod kana_table;
 mod moras;

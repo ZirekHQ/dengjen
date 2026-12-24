@@ -2,30 +2,31 @@
 
 The tests pin the behavior of the crate, including the known defects listed below.
 
-| File | Tests | Rules |
-| --- | --- | --- |
-| `tokens.rs` | 15 | 019, 215 |
-| `voice_styles.rs` | 12 | 022, 109 |
-| `config.rs` | 11 | 089, 109 |
-| `loading.rs` | 15 | 079, 089, 109 |
-| `synthesis.rs` | 15 | 019, 022, 169 |
-| `streaming.rs` | 10 | 079 |
-| `tracing_targets.rs` | 5 | none: log targets that filters name |
-| `real_voices.rs` | 3 | 022, 079, 169 |
-| `approved_changes.rs` (Unix) | 16 | 089, 109 |
-| `phonemize*.rs` | 6 without features, 39 with `espeak`, 22 with `japanese`, 54 with both | 020, 021, 214 |
+| File | Subject |
+| --- | --- |
+| `tokens.rs` | Phonemes to token ids, and splitting of long text |
+| `voice_styles.rs` | Style files and the style row for a length |
+| `config.rs` | The config file and the paths it names |
+| `loading.rs` | Loading a voice, and the errors for damaged or missing files |
+| `synthesis.rs` | Audio, speakers and synthesis settings |
+| `streaming.rs` | Chunks of finished audio |
+| `tracing_targets.rs` | Log targets that filters name |
+| `real_voices.rs` | A real Kokoro v1.0 voice |
+| `approved_changes.rs` (Unix) | Links, FIFOs and files that change during a load |
+| `phonemize*.rs` | Text to phonemes, with and without `espeak` and `japanese` |
+
+A test name starts with the id of the rule it pins.
 
 These files are modules of one test binary, `tests/kokoro/main.rs`. Five files stay separate:
 
 - `synthetic_inference.rs` and `streaming_synthesis.rs` use the `synthetic_kokoro.onnx` network.
 - `e2e_real_voice.rs` needs a real voice.
-- `config_working_directory.rs` (1 test, rule 109) changes the working directory, so it needs its own
+- `config_working_directory.rs` changes the working directory, so it needs its own process.
+- `phonemize_japanese_env.rs` (`japanese`) changes the process environment, so it needs its own
   process.
-- `phonemize_japanese_env.rs` (13 tests, `japanese`) changes the process environment, so it needs its
-  own process.
 
 The unit tests in `src` cover what the public API does not show, such as the order of the 17 eSpeak
-substitutions, the Japanese rewrites of `K` and `ᵝ`, and a voice change between two pieces (rule 169).
+substitutions, the Japanese rewrites of `K` and `ᵝ`, and a voice change between two pieces.
 
 ## Run
 
@@ -42,7 +43,7 @@ Run `cargo test -p dengjen-tts-kokoro` with each of the four feature sets: none,
 `real_voices.rs` and `rule020_only_two_output_symbols_are_missing_from_the_model_vocabulary` need the
 Kokoro v1.0 voice with all its speakers. Set `DENGJEN_KOKORO_TEST_VOICE_CONFIG` to its `config.json`.
 Without the variable these tests print `SKIP` and pass. A configured voice that fails to load fails them.
-The sample count belongs to this voice.
+`SAMPLES` in `real_voices.rs` is the length of one sentence from its `af_heart` speaker.
 
 `e2e_real_voice.rs` runs with any Kokoro voice. CI runs it with its one-speaker voice.
 
@@ -58,6 +59,9 @@ uv run --with onnx --with numpy python tests/fixtures/generate_echo_models.py
 - `fails_on_high_ids` fails at run time for a high token id.
 - `constant_outside` is the network that must never load from outside the folder.
 - `external_data` keeps its weights in `external_weights.data`.
+
+The script also writes the network loader fixtures in `crates/dengjen/core/tests/fixtures`.
+`synthetic_kokoro.onnx` has no generator in this repository.
 
 ## Known defects pinned as they are
 
@@ -76,5 +80,4 @@ uv run --with onnx --with numpy python tests/fixtures/generate_echo_models.py
 ## Not covered here
 
 - The error for a network without outputs, and tensor construction errors: no valid network causes them.
-- A swap test for the vocabulary file.
-- Windows: these tests ran on Linux only.
+- Windows: CI runs these tests on Linux only.

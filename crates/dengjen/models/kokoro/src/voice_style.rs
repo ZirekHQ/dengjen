@@ -24,7 +24,8 @@ impl VoiceStyles {
     ///
     /// # Errors
     ///
-    /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves `voices_dir`.
+    /// - [`DengjenError::InvalidConfiguration`] if a file is a link that leaves `voices_dir`, or
+    ///   its path is not valid UTF-8.
     /// - [`DengjenError::FailedToLoadResource`] if a voice name is not a plain file name, or a file
     ///   cannot be read or has the wrong size.
     pub fn load(voices_dir: &Path, voices: &[String]) -> DengjenResult<Self> {
@@ -48,6 +49,9 @@ impl VoiceStyles {
     }
 
     /// The style row of `voice_name` for a sequence of `token_len` tokens, with shape `[1, 256]`.
+    ///
+    /// Row `token_len - 1` holds that style. A length of 0 uses the first row, and a length above
+    /// the size of the table uses the last row.
     ///
     /// # Errors
     ///

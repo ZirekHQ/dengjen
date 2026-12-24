@@ -68,9 +68,9 @@ file in `voices_dir`. The network must be one file: a network that keeps its wei
 file (`.onnx.data`) is refused, so export it as one file.
 
 Kokoro does implement `stream_synthesis`, so realtime mode is available, but it slices an
-already-fully-synthesized sentence into chunks rather than generating incrementally. It lowers perceived latency for playback (first chunk arrives before
-the whole WAV is written out) but not actual synthesis latency the way a streaming Piper voice
-does.
+already-fully-synthesized sentence into chunks rather than generating incrementally. It lowers
+perceived latency for playback (first chunk arrives before the whole WAV is written out) but not
+actual synthesis latency the way a streaming Piper voice does.
 
 == MeloTTS
 

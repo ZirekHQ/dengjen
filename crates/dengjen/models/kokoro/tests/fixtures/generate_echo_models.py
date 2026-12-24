@@ -1,17 +1,20 @@
-"""Generates the Kokoro echo networks next to this file.
+"""Generates the Kokoro echo networks next to this file, and the networks of the loader tests in
+`crates/dengjen/core/tests/fixtures`.
 
 `echo` returns its inputs as one float32 vector: the token ids, the first and last value of the
 style row, then the speed.
 """
 
 import pathlib
+import shutil
 
 import numpy as np
 import onnx
 from onnx import TensorProto as T
 from onnx import helper, numpy_helper
 
-HERE = pathlib.Path(__file__).parent
+HERE = pathlib.Path(__file__).resolve().parent
+LOADER = HERE.parents[3] / "core/tests/fixtures"
 
 
 def node(op, inputs, output, **attrs):
@@ -124,8 +127,66 @@ def save_external_data():
     write("external_data", nodes, [declare("audio")], [weights], "external_weights.data")
 
 
+def external(name, location):
+    """A tensor of 8 floats that lies in a separate file at `location`."""
+    tensor = onnx.TensorProto(name=name, data_type=T.FLOAT, dims=[8])
+    tensor.data_location = T.EXTERNAL
+    for key, value in {"location": location, "offset": "0", "length": "32"}.items():
+        tensor.external_data.add(key=key, value=value)
+    return tensor
+
+
+def write_loader(name, nodes, initializers=()):
+    """Skips the ONNX checker, which refuses locations outside the folder of the network."""
+    graph = helper.make_graph(
+        nodes,
+        name,
+        [declare("speed", shape=(1,))],
+        [declare("audio")],
+        initializer=list(initializers),
+    )
+    model = helper.make_model(graph, ir_version=10, opset_imports=[helper.make_opsetid("", 17)])
+    (LOADER / f"{name}.onnx").write_bytes(model.SerializeToString())
+
+
+def save_external_locations():
+    locations = {
+        "external_parent": "../external_weights.data",
+        "external_absolute": "/external_weights.data",
+        "external_memory": "*/_ORT_MEM_ADDR_/*",
+    }
+    for name, location in locations.items():
+        nodes = [node("Mul", ["speed", "weights"], "audio")]
+        write_loader(name, nodes, [external("weights", location)])
+
+
+def save_external_positions():
+    """The weights lie outside the initializers of the main graph."""
+    weights = external("weights", "external_weights.data")
+    constant = [node("Constant", [], "weights", value=weights), node("Mul", ["speed", "weights"], "audio")]
+    write_loader("external_constant", constant)
+    branch = helper.make_graph(
+        [node("Mul", ["speed", "weights"], "scaled")],
+        "branch",
+        [],
+        [declare("scaled")],
+        initializer=[weights],
+    )
+    condition = numpy_helper.from_array(np.array(True), name="condition")
+    choice = node("If", ["condition"], "audio", then_branch=branch, else_branch=branch)
+    write_loader("external_subgraph", [choice], [condition])
+
+
+def copy_to_loader():
+    for name in ["echo.onnx", "external_data.onnx", "external_weights.data"]:
+        shutil.copyfile(HERE / name, LOADER / name)
+
+
 save("echo")
 save("echo_renamed", names=("tokens", "voice", "rate"))
 save_variants()
 save_fails_on_high_ids()
 save_external_data()
+save_external_locations()
+save_external_positions()
+copy_to_loader()

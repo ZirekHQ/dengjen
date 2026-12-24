@@ -3,6 +3,7 @@
 use dengjen_core::ConfinedReadError;
 use dengjen_tts_core::{load_network, DengjenError, DengjenResult, NetworkLoadError};
 use ort::session::Session;
+use std::error::Error;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
@@ -47,8 +48,7 @@ impl VoiceFile<'_> {
     }
 
     fn location(&self, failure: &str) -> DengjenResult<(&Path, &str)> {
-        let folder = self.folder();
-        let relative = self.path.strip_prefix(folder).unwrap_or(&self.path);
+        let (folder, relative) = self.split()?;
         if relative.file_name().is_none() {
             return Err(self.failed(failure, "the path does not name a file"));
         }
@@ -56,19 +56,25 @@ impl VoiceFile<'_> {
         Ok((folder, relative))
     }
 
-    fn folder(&self) -> &Path {
+    /// The folder, and the rest of the path below it.
+    fn split(&self) -> DengjenResult<(&Path, &Path)> {
         match self.confinement {
-            Confinement::VoiceFolder(folder) => folder,
-            Confinement::OwnFolder => self.path.parent().unwrap_or(Path::new("")),
+            Confinement::VoiceFolder(folder) => {
+                let relative = self.path.strip_prefix(folder);
+                Ok((folder, relative.map_err(|_| self.escape())?))
+            }
+            Confinement::OwnFolder => {
+                let folder = self.path.parent().unwrap_or(Path::new(""));
+                Ok((folder, self.path.strip_prefix(folder).unwrap_or(&self.path)))
+            }
         }
     }
 
     fn network_error(&self, cause: NetworkLoadError) -> DengjenError {
         match cause {
-            NetworkLoadError::Runtime(cause) => {
-                DengjenError::FailedToLoadResource(cause.to_string())
-            }
+            NetworkLoadError::Runtime(cause) => self.failed_with(NETWORK_FAILURE, cause),
             NetworkLoadError::Read(cause) => self.read_error(NETWORK_FAILURE, cause),
+            NetworkLoadError::Session(cause) => self.failed_with(NETWORK_FAILURE, cause),
             other => self.failed(NETWORK_FAILURE, other),
         }
     }
@@ -76,9 +82,17 @@ impl VoiceFile<'_> {
     fn read_error(&self, failure: &str, cause: ConfinedReadError) -> DengjenError {
         match cause {
             ConfinedReadError::Escapes(_) => self.escape(),
-            ConfinedReadError::Io { source, .. } => self.failed(failure, source),
-            other => self.failed(failure, other),
+            ConfinedReadError::Io { source, .. } => self.failed_with(failure, source),
+            other => self.failed_with(failure, other),
         }
+    }
+
+    fn failed_with(
+        &self,
+        failure: &str,
+        cause: impl Error + Send + Sync + 'static,
+    ) -> DengjenError {
+        self.failed(failure, &cause).with_source(cause)
     }
 
     fn failed(&self, failure: &str, cause: impl Display) -> DengjenError {
@@ -86,8 +100,12 @@ impl VoiceFile<'_> {
     }
 
     fn escape(&self) -> DengjenError {
+        let folder = match self.confinement {
+            Confinement::VoiceFolder(_) => "the voice directory",
+            Confinement::OwnFolder => "its own directory",
+        };
         DengjenError::InvalidConfiguration(format!(
-            "`{}` must be a file inside the voice directory, also after following symlinks",
+            "`{}` must be a file inside {folder}, also after following symlinks",
             self.path.display()
         ))
     }
@@ -103,6 +121,7 @@ impl VoiceFile<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dengjen_core::RuntimeSetupError;
 
     const FAILURE: &str = "Failed to read";
 
@@ -164,9 +183,44 @@ mod tests {
             .load_network()
             .unwrap_err();
         assert!(
-            matches!(&error, DengjenError::FailedToLoadResource(text) if text.starts_with(NETWORK_FAILURE)),
+            matches!(error.kind(), DengjenError::FailedToLoadResource(text) if text.starts_with(NETWORK_FAILURE)),
             "{error:?}"
         );
+        assert!(error.source().is_some());
+    }
+
+    #[test]
+    fn a_runtime_failure_names_the_network() {
+        let file = Confinement::OwnFolder.file(PathBuf::from("model.onnx"));
+        let cause = RuntimeSetupError::Session(ort::Error::new("refused"));
+        let error = file.network_error(NetworkLoadError::Runtime(cause));
+        assert!(error.message().contains("`model.onnx`"), "{error:?}");
+        assert!(error.source().is_some());
+    }
+
+    #[test]
+    fn a_missing_file_keeps_its_io_error() {
+        let voice = tempfile::tempdir().unwrap();
+        let error = read_error(Confinement::OwnFolder, &voice.path().join("missing"));
+        let cause = error.source().and_then(|cause| cause.downcast_ref());
+        assert_eq!(
+            cause.map(std::io::Error::kind),
+            Some(std::io::ErrorKind::NotFound)
+        );
+    }
+
+    #[test]
+    fn an_escape_names_the_folder_that_confines_the_file() {
+        for (confinement, folder) in [
+            (
+                Confinement::VoiceFolder(Path::new("voice")),
+                "the voice directory",
+            ),
+            (Confinement::OwnFolder, "its own directory"),
+        ] {
+            let error = confinement.file(PathBuf::from("x")).escape();
+            assert!(error.message().contains(folder), "{error:?}");
+        }
     }
 
     #[cfg(unix)]
