@@ -53,7 +53,7 @@ func TestRule164_OnlyFinishedAndErrorAreTerminal(t *testing.T) {
 func TestRule164_SpeechChunkKeepsItsFullLength(t *testing.T) {
 	type chunkCase struct {
 		in     int64
-		want   int
+		want   int64
 		hasLen bool
 	}
 	cases := []chunkCase{
@@ -72,7 +72,7 @@ func TestRule164_SpeechChunkKeepsItsFullLength(t *testing.T) {
 	}
 	for _, c := range cases {
 		got, ok := chunkLen(c.in)
-		if got != c.want || ok != c.hasLen {
+		if int64(got) != c.want || ok != c.hasLen {
 			t.Errorf("chunkLen(%d) = (%d, %t), want (%d, %t)", c.in, got, ok, c.want, c.hasLen)
 		}
 	}

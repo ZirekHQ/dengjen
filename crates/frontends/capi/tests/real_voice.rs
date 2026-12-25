@@ -145,9 +145,11 @@ fn rule149_124_std_voice_audio_info_default_and_fallback_config() {
     // SAFETY: live voice.
     let config = unsafe { libdengjenGetPiperDefaultSynthConfig(voice, &mut error) };
     assert_eq!(take(error).0, 0);
-    assert!(!config.is_null());
-    // SAFETY: the pointer came from the library and `PiperSynthConfig` is the layout twin.
-    let view = unsafe { std::ptr::read(config.cast::<PiperConfigView>()) };
+    // SAFETY: the pointer is null or came from the library, and `PiperConfigView` is the layout
+    // twin of `PiperSynthConfig`.
+    let view = unsafe { config.cast::<PiperConfigView>().as_ref() }
+        .copied()
+        .expect("the library returned no default config");
     println!("default piper config: {view:?}");
     assert!(view.length_scale > 0.0 && view.noise_scale > 0.0 && view.noise_w > 0.0);
     // SAFETY: allocated by the library and freed once.

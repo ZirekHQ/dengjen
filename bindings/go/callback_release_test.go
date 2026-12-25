@@ -30,10 +30,12 @@ func TestCloseFromANestedCallbackLeavesTheOuterRequestItsFinished(t *testing.T) 
 	v := loadSynthetic(t)
 	var once sync.Once
 	var last EventType
+	var nestedRan bool
 	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
 		last = e.Type
 		once.Do(func() {
 			inner := v.Speak("Test.", lazyParams(), func(SynthesisEvent) bool {
+				nestedRan = true
 				_ = v.Close()
 				return true
 			})
@@ -42,6 +44,9 @@ func TestCloseFromANestedCallbackLeavesTheOuterRequestItsFinished(t *testing.T) 
 		return true
 	})
 	requireNilOrClosed(t, "Speak", err)
+	if !nestedRan {
+		t.Error("the nested callback did not run")
+	}
 	if last != EventFinished {
 		t.Errorf("last event of the outer request = %d, want FINISHED", last)
 	}
@@ -53,10 +58,12 @@ func TestCloseFromANestedCallbackThatStopsLeavesTheOuterRequestItsFinished(t *te
 	v := loadSynthetic(t)
 	var once sync.Once
 	var last EventType
+	var nestedRan bool
 	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
 		last = e.Type
 		once.Do(func() {
 			inner := v.Speak("Test.", lazyParams(), func(SynthesisEvent) bool {
+				nestedRan = true
 				_ = v.Close()
 				return false
 			})
@@ -65,6 +72,9 @@ func TestCloseFromANestedCallbackThatStopsLeavesTheOuterRequestItsFinished(t *te
 		return true
 	})
 	requireNilOrClosed(t, "Speak", err)
+	if !nestedRan {
+		t.Error("the nested callback did not run")
+	}
 	if last != EventFinished {
 		t.Errorf("last event of the outer request = %d, want FINISHED", last)
 	}
