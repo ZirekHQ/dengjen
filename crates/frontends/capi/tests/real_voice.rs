@@ -210,19 +210,22 @@ fn rule124_std_voice_set_synthesis_parameter_changes_the_output() {
     let Some(voice) = load("LIBDENGJEN_TEST_PIPER_STD") else {
         return;
     };
-    let (before, _) = speak_all(voice, synth_mode::SYNTH_MODE_LAZY, 0);
-    let mut error = ExternError::default();
-    // SAFETY: live voice and valid key.
-    unsafe {
-        libdengjenSetSynthesisParameter(
-            voice,
-            FfiStr::from_raw(c"length_scale".as_ptr()),
-            2.0,
-            &mut error,
-        )
+    let speak_at = |length_scale: f32| {
+        let mut error = ExternError::default();
+        // SAFETY: live voice and valid key.
+        unsafe {
+            libdengjenSetSynthesisParameter(
+                voice,
+                FfiStr::from_raw(c"length_scale".as_ptr()),
+                length_scale,
+                &mut error,
+            )
+        };
+        assert_eq!(take(error).0, 0);
+        speak_all(voice, synth_mode::SYNTH_MODE_LAZY, 0).0
     };
-    assert_eq!(take(error).0, 0);
-    let (after, _) = speak_all(voice, synth_mode::SYNTH_MODE_LAZY, 0);
+    let before = speak_at(1.0);
+    let after = speak_at(2.0);
     assert!(
         after.len() > before.len(),
         "length_scale 2.0 must lengthen the audio"
