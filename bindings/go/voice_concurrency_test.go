@@ -326,6 +326,56 @@ func growStack(depth int) byte {
 	return growStack(depth-1) + pad[depth%len(pad)]
 }
 
+func checkVoiceInfoAndParameters(v *Voice, errs chan<- error) {
+	growStack(64)
+	if info, err := v.AudioInfo(); err != nil || info.SampleRate != 22050 {
+		errs <- errors.Join(err, errors.New("AudioInfo mismatch"))
+	}
+	runtime.GC()
+	growStack(128)
+	if err := v.SetSynthesisParameter("noise_scale", 0.5); err != nil {
+		errs <- err
+	}
+	growStack(64)
+	if _, ok, err := v.SynthesisParameter("noise_scale"); err != nil || !ok {
+		errs <- errors.Join(err, errors.New("SynthesisParameter not found"))
+	}
+	runtime.GC()
+}
+
+func checkVoiceSpeakAndClose(v *Voice, errs chan<- error) {
+	total := 0
+	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool { total += len(e.Data); return true })
+	growStack(128)
+	if err != nil || total != 16000 {
+		errs <- errors.Join(err, errors.New("Speak byte count mismatch"))
+	}
+	growStack(64)
+	if err := v.Cancel(); err != nil {
+		errs <- err
+	}
+	runtime.GC()
+	if err := v.Close(); err != nil {
+		errs <- err
+	}
+	growStack(64)
+	if _, err := v.AudioInfo(); err != error(ErrVoiceClosed) {
+		errs <- errors.Join(err, errors.New("want ErrVoiceClosed"))
+	}
+}
+
+func stressVoices(cfgPath string, iterations int, errs chan<- error) {
+	for i := 0; i < iterations; i++ {
+		v, err := LoadVoice(cfgPath)
+		if err != nil {
+			errs <- err
+			return
+		}
+		checkVoiceInfoAndParameters(v, errs)
+		checkVoiceSpeakAndClose(v, errs)
+	}
+}
+
 // Native handles are never held in Go pointer-typed values; stack growth and GC are safe.
 func TestRule153_StressStackGrowthAndGCWithManyVoices(t *testing.T) {
 	const goroutines, iterations = 16, 3
@@ -336,45 +386,7 @@ func TestRule153_StressStackGrowthAndGCWithManyVoices(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
-				v, err := LoadVoice(cfgPath)
-				if err != nil {
-					errs <- err
-					return
-				}
-				growStack(64)
-				if info, err := v.AudioInfo(); err != nil || info.SampleRate != 22050 {
-					errs <- errors.Join(err, errors.New("AudioInfo mismatch"))
-				}
-				runtime.GC()
-				growStack(128)
-				if err := v.SetSynthesisParameter("noise_scale", 0.5); err != nil {
-					errs <- err
-				}
-				growStack(64)
-				if _, ok, err := v.SynthesisParameter("noise_scale"); err != nil || !ok {
-					errs <- errors.Join(err, errors.New("SynthesisParameter not found"))
-				}
-				runtime.GC()
-				total := 0
-				err = v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool { total += len(e.Data); return true })
-				growStack(128)
-				if err != nil || total != 16000 {
-					errs <- errors.Join(err, errors.New("Speak byte count mismatch"))
-				}
-				growStack(64)
-				if err := v.Cancel(); err != nil {
-					errs <- err
-				}
-				runtime.GC()
-				if err := v.Close(); err != nil {
-					errs <- err
-				}
-				growStack(64)
-				if _, err := v.AudioInfo(); err != error(ErrVoiceClosed) {
-					errs <- errors.Join(err, errors.New("want ErrVoiceClosed"))
-				}
-			}
+			stressVoices(cfgPath, iterations, errs)
 		}()
 	}
 	done := make(chan struct{})
