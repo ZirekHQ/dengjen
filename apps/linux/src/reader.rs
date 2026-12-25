@@ -128,6 +128,12 @@ pub enum Event {
         sentence: usize,
         error: String,
     },
+    /// `reading` cannot go on, for example because its voice did not load or the speech worker
+    /// stopped. [`Event::Finished`] follows.
+    Aborted {
+        reading: ReadingId,
+        error: String,
+    },
     Saved(PathBuf),
     /// Saving failed; the reading in progress goes on.
     SaveFailed(String),
@@ -135,14 +141,39 @@ pub enum Event {
     Failed(String),
 }
 
+/// What became of a sentence that gave no clip.
+enum Fault {
+    /// Only this sentence cannot be read.
+    Sentence(String),
+    /// No sentence of the reading can be read.
+    Reading(String),
+}
+
+impl From<EngineError> for Fault {
+    fn from(error: EngineError) -> Self {
+        match error {
+            EngineError::Runtime(_)
+            | EngineError::Load(_)
+            | EngineError::UnsupportedChannels(_)
+            | EngineError::SampleRate(_) => Self::Reading(format!("Reading stopped: {error}")),
+            EngineError::WorkerStopped => {
+                Self::Reading(format!("Reading stopped: {error}. Restart the app."))
+            }
+            EngineError::Speech(_) | EngineError::Other(_) | EngineError::Interrupted => {
+                Self::Sentence(error.to_string())
+            }
+        }
+    }
+}
+
 /// The audio for `text`, or `None` when its speech gave way to a command.
-fn synthesize(synth: &mut impl Synth, voice: &Voice, text: &str) -> Option<Result<Audio, String>> {
+fn synthesize(synth: &mut impl Synth, voice: &Voice, text: &str) -> Option<Result<Audio, Fault>> {
     match synth.speak(voice, text) {
         Err(EngineError::Interrupted) => None,
         result => Some(
             result
-                .map_err(|error| error.to_string())
-                .and_then(Audio::try_from),
+                .map_err(Fault::from)
+                .and_then(|clip| Audio::try_from(clip).map_err(Fault::Sentence)),
         ),
     }
 }
@@ -247,12 +278,13 @@ impl<S: Synth, O: Output> Reader<S, O> {
     fn save(&mut self, text: &str, voice: &Voice, path: PathBuf) -> Event {
         match self.synth.save(voice, text, &path) {
             Ok(()) => Event::Saved(path),
-            Err(error) => Event::SaveFailed(error.to_string()),
+            Err(error) => Event::SaveFailed(format!("Could not save {}: {error}", path.display())),
         }
     }
 
     /// Synthesizes the next sentence when at most one clip is left. A sentence that fails is
-    /// reported as [`Event::Skipped`] and the reading moves past it. A sentence
+    /// reported as [`Event::Skipped`] and the reading moves past it, unless no
+    /// sentence can be read, which ends the reading with [`Event::Aborted`]. A sentence
     /// whose speech gave way to a command stays next.
     fn queue_next(&mut self, emit: &mut impl FnMut(Event)) {
         if self.output.len() > 1 {
@@ -273,21 +305,25 @@ impl<S: Synth, O: Output> Reader<S, O> {
         self.queue(id, sentence, result, emit);
     }
 
-    /// Queues the audio of `sentence`, or reports it as skipped.
+    /// Queues the audio of `sentence`, or reports why there is none.
     fn queue(
-        &self,
+        &mut self,
         reading: ReadingId,
         sentence: usize,
-        result: Result<Audio, String>,
+        result: Result<Audio, Fault>,
         emit: &mut impl FnMut(Event),
     ) {
         match result {
             Ok(audio) => self.output.append(sentence, audio),
-            Err(error) => emit(Event::Skipped {
+            Err(Fault::Sentence(error)) => emit(Event::Skipped {
                 reading,
                 sentence,
                 error,
             }),
+            Err(Fault::Reading(error)) => {
+                emit(Event::Aborted { reading, error });
+                self.stop(emit);
+            }
         }
     }
 

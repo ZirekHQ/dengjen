@@ -17,8 +17,12 @@ use crate::voices::config_path;
 pub enum EngineError {
     /// The shared ONNX Runtime environment could not be set up.
     Runtime(RuntimeSetupError),
-    /// Loading the voice or synthesizing failed.
+    /// The voice could not be loaded or queried, so no text can be read with it.
+    Load(DengjenError),
+    /// Synthesizing with a loaded voice failed.
     Speech(DengjenError),
+    /// The thread that makes the speech ended, so nothing can be read until a restart.
+    WorkerStopped,
     /// The voice's channel count does not fit in `u16`.
     UnsupportedChannels(usize),
     /// The voice's sample rate does not fit in `u32`.
@@ -35,7 +39,8 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Runtime(error) => error.fmt(f),
-            Self::Speech(error) => error.fmt(f),
+            Self::Load(error) | Self::Speech(error) => error.fmt(f),
+            Self::WorkerStopped => f.write_str("the speech worker stopped"),
             Self::UnsupportedChannels(count) => write!(f, "unsupported channel count {count}"),
             Self::SampleRate(error) => error.fmt(f),
             Self::Other(message) => f.write_str(message),
@@ -48,9 +53,12 @@ impl std::error::Error for EngineError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Runtime(error) => Some(error),
-            Self::Speech(error) => Some(error),
+            Self::Load(error) | Self::Speech(error) => Some(error),
             Self::SampleRate(error) => Some(error),
-            Self::UnsupportedChannels(_) | Self::Other(_) | Self::Interrupted => None,
+            Self::UnsupportedChannels(_)
+            | Self::Other(_)
+            | Self::Interrupted
+            | Self::WorkerStopped => None,
         }
     }
 }
@@ -127,19 +135,20 @@ impl Engine {
             Some(loaded) => loaded,
             None => Loaded {
                 key: key.to_owned(),
-                synth: DengjenSpeechSynthesizer::new(load_piper_voice(&config_path(
-                    &self.voices_dir,
-                    key,
-                ))?)?,
+                synth: self.load(key).map_err(EngineError::Load)?,
             },
         };
         Ok(&self.loaded.insert(loaded).synth)
     }
 
+    fn load(&self, key: &str) -> Result<DengjenSpeechSynthesizer, DengjenError> {
+        DengjenSpeechSynthesizer::new(load_piper_voice(&config_path(&self.voices_dir, key))?)
+    }
+
     /// The whole audio of one sentence.
     pub fn speak(&mut self, voice: &Voice, text: &str) -> Result<Clip, EngineError> {
         let synth = self.synthesizer(&voice.key)?;
-        let info = synth.audio_output_info()?;
+        let info = synth.audio_output_info().map_err(EngineError::Load)?;
         let channels = u16::try_from(info.num_channels)
             .map_err(|_| EngineError::UnsupportedChannels(info.num_channels))?;
         let sample_rate = u32::try_from(info.sample_rate).map_err(EngineError::SampleRate)?;

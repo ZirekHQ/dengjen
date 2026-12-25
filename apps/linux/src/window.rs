@@ -135,6 +135,7 @@ fn content(view: &gtk::TextView, banner: Option<String>) -> adw::ToastOverlay {
         .vexpand(true)
         .build();
     let banner_widget = adw::Banner::new(banner.as_deref().unwrap_or_default());
+    banner_widget.set_use_markup(false);
     banner_widget.set_revealed(banner.is_some());
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.append(&banner_widget);
@@ -336,12 +337,44 @@ fn add_actions(ui: &Rc<Ui>, can_speak: bool) {
 
 impl Ui {
     fn toast(&self, message: &str) {
-        self.toasts.add_toast(adw::Toast::new(message));
+        let toast = adw::Toast::builder()
+            .title(message)
+            .use_markup(false)
+            .build();
+        self.toasts.add_toast(toast);
     }
 
-    fn send(&self, command: Command) {
-        if self.commands.send(command).is_err() {
+    /// Tells whether the speech thread took `command`; if not, ends the reading and says so.
+    fn send(&self, command: Command) -> bool {
+        let sent = self.commands.send(command).is_ok();
+        if !sent {
+            self.finish();
             self.toast("The speech engine stopped. Restart the app.");
+        }
+        sent
+    }
+
+    /// The local path of a file dialog's choice. Says why when there is none, unless the user
+    /// closed the dialog.
+    fn chosen(&self, result: Result<gio::File, glib::Error>) -> Option<PathBuf> {
+        match result {
+            Ok(file) => {
+                let path = file.path();
+                if path.is_none() {
+                    self.toast("Only files on this computer can be used.");
+                }
+                path
+            }
+            Err(error)
+                if error.matches(gtk::DialogError::Dismissed)
+                    || error.matches(gtk::DialogError::Cancelled) =>
+            {
+                None
+            }
+            Err(error) => {
+                self.toast(&format!("Could not open the file chooser: {error}"));
+                None
+            }
         }
     }
 
@@ -431,14 +464,16 @@ impl Ui {
         let Some((sentences, start)) = self.begin(id, index) else {
             return;
         };
-        self.send(Command::Play {
+        let sent = self.send(Command::Play {
             reading: id,
             sentences,
             start,
             voice,
         });
-        self.view.set_editable(false);
-        self.set_playing(true);
+        if sent {
+            self.view.set_editable(false);
+            self.set_playing(true);
+        }
     }
 
     /// Makes `id` the reading in progress: the current reading continues when `index` is given,
@@ -480,12 +515,14 @@ impl Ui {
             self.play_from(None);
             return;
         };
-        self.send(if paused {
+        let command = if paused {
             Command::Pause
         } else {
             Command::Resume
-        });
-        self.set_playing(!paused);
+        };
+        if self.send(command) {
+            self.set_playing(!paused);
+        }
     }
 
     /// Previous and Next: nothing happens with no reading, or past the last sentence.
@@ -573,8 +610,10 @@ impl Ui {
             .build();
         let weak = Rc::downgrade(self);
         dialog.open(Some(&self.window), gio::Cancellable::NONE, move |result| {
-            let path = result.ok().and_then(|file| file.path());
-            if let (Some(ui), Some(path)) = (weak.upgrade(), path) {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Some(path) = ui.chosen(result) {
                 ui.apply(from_file(&path));
             }
         });
@@ -595,8 +634,10 @@ impl Ui {
             .build();
         let weak = Rc::downgrade(self);
         dialog.save(Some(&self.window), gio::Cancellable::NONE, move |result| {
-            let path = result.ok().and_then(|file| file.path());
-            if let (Some(ui), Some(path)) = (weak.upgrade(), path) {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Some(path) = ui.chosen(result) {
                 ui.toast("Saving…");
                 if ui.saves.send(Command::Save { text, voice, path }).is_err() {
                     ui.toast("Saving stopped working. Restart the app.");

@@ -112,7 +112,7 @@ fn the_save_worker_reports_each_save_in_order() {
         events,
         [
             Event::Saved(PathBuf::from("/out/a.wav")),
-            Event::SaveFailed("disk full".to_owned()),
+            Event::SaveFailed("Could not save /out/b.wav: disk full".to_owned()),
             Event::Saved(PathBuf::from("/out/c.wav")),
         ]
     );
@@ -386,16 +386,37 @@ impl Synth for PanickingSynth {
     }
 }
 
+#[test]
+fn a_panicking_save_is_reported_and_the_save_worker_lives_on() {
+    let (sender, receiver) = mpsc::channel();
+    [save("Yek.", "/out/a.wav"), save("Du.", "/out/b.wav")]
+        .into_iter()
+        .for_each(|command| sender.send(command).expect("receiver is alive"));
+    drop(sender);
+    let (events, event_receiver) = async_channel::unbounded();
+    run_saves(PanickingSynth, &receiver, &events);
+    let events: Vec<Event> = std::iter::from_fn(|| event_receiver.try_recv().ok()).collect();
+    assert_eq!(
+        events,
+        ["a", "b"].map(|name| Event::SaveFailed(format!(
+            "Could not save /out/{name}.wav: saving stopped unexpectedly"
+        )))
+    );
+}
+
 // a worker that stopped fails the speech instead of waiting forever
 #[test]
 fn a_stopped_worker_fails_the_speech() {
     let (_commands, receiver) = command_channel();
     let mut synth = Background::spawn(PanickingSynth, receiver.pending());
-    let result = synth.speak(&voice(), "Spas.");
-    assert_eq!(
-        result.map_err(|error| error.to_string()),
-        Err("the speech worker stopped".to_owned())
-    );
+    assert!(matches!(
+        synth.speak(&voice(), "Spas."),
+        Err(EngineError::WorkerStopped)
+    ));
+    assert!(matches!(
+        synth.speak(&voice(), "Baş."),
+        Err(EngineError::WorkerStopped)
+    ));
 }
 
 // Stop ends the reading while its sentence is still

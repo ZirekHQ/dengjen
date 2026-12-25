@@ -55,7 +55,8 @@ impl std::error::Error for UnreadableVoices {
 
 /// Keys of the Piper voices under `voices_dir` that have a config file, Kurmanji voices
 /// (keys starting with [`KURMANJI_PREFIX`]) first, each group in byte order. A missing Piper folder holds no voices; any other
-/// failure to open it is an error. Entries that cannot be read are skipped.
+/// failure to open it is an error. Entries that cannot be read are reported on stderr and
+/// skipped.
 pub fn list_voices(voices_dir: &Path) -> Result<Vec<String>, UnreadableVoices> {
     let folder = voices_dir.join(PIPER_MODEL_TYPE);
     let entries = match std::fs::read_dir(&folder) {
@@ -64,7 +65,13 @@ pub fn list_voices(voices_dir: &Path) -> Result<Vec<String>, UnreadableVoices> {
         Err(error) => return Err(UnreadableVoices { folder, error }),
     };
     let mut keys: Vec<String> = entries
-        .flatten()
+        .filter_map(|entry| {
+            entry
+                .inspect_err(|error| {
+                    eprintln!("skipping an entry of {}: {error}", folder.display());
+                })
+                .ok()
+        })
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|key| config_path(voices_dir, key).is_file())
         .collect();

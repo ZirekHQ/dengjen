@@ -166,6 +166,20 @@ fn save_events_show_toasts() {
 }
 
 #[test]
+fn only_the_current_reading_can_be_aborted() {
+    let mut session = Session::new(NOW);
+    let aborted = |reading| Event::Aborted {
+        reading,
+        error: "Reading stopped: x".to_owned(),
+    };
+    assert_eq!(react(Some(&mut session), aborted(OLD)), Reaction::Ignore);
+    assert_eq!(
+        react(Some(&mut session), aborted(NOW)),
+        Reaction::Fail("Reading stopped: x".to_owned())
+    );
+}
+
+#[test]
 fn failed_ends_the_reading_and_shows_the_error() {
     let mut session = Session::new(NOW);
     assert_eq!(

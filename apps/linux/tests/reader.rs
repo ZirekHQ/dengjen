@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use dengjen_gtk::engine::{Clip, EngineError, Voice};
 use dengjen_gtk::reader::{Audio, Command, Event, Output, Reader, ReadingId, Synth};
+use dengjen_tts::DengjenError;
 
 const FIRST: ReadingId = ReadingId(1);
 const SECOND: ReadingId = ReadingId(2);
@@ -585,6 +586,60 @@ fn a_reading_where_every_sentence_fails_ends_with_finished() {
     assert_eq!(rig.tick(), []);
 }
 
+fn aborted(reading: ReadingId, error: &str) -> Event {
+    Event::Aborted {
+        reading,
+        error: error.to_owned(),
+    }
+}
+
+#[test]
+fn a_voice_that_cannot_load_ends_the_reading_at_once() {
+    let mut rig = Rig::new();
+    let cause = DengjenError::FailedToLoadResource("no model".to_owned());
+    let message = format!("Reading stopped: {cause}");
+    rig.fail_next([Err(EngineError::Load(cause))]);
+    rig.handle(play(FIRST, &["A", "B"], 0));
+    assert_eq!(rig.tick(), [aborted(FIRST, &message), finished(FIRST)]);
+    assert_eq!(rig.tick(), []);
+    assert_eq!(rig.spoken(), ["A"]);
+}
+
+#[test]
+fn a_voice_with_unsupported_audio_ends_the_reading_at_once() {
+    let mut rig = Rig::new();
+    rig.fail_next([Err(EngineError::UnsupportedChannels(3))]);
+    rig.handle(play(FIRST, &["A", "B"], 0));
+    assert_eq!(
+        rig.tick(),
+        [
+            aborted(FIRST, "Reading stopped: unsupported channel count 3"),
+            finished(FIRST)
+        ]
+    );
+    assert_eq!(rig.spoken(), ["A"]);
+}
+
+#[test]
+fn a_stopped_speech_worker_ends_the_reading() {
+    let mut rig = Rig::new();
+    rig.fail_next([Ok(clip()), Err(EngineError::WorkerStopped)]);
+    rig.handle(play(FIRST, &["A", "B", "C"], 0));
+    assert_eq!(rig.tick(), [started(FIRST, 0)]);
+    assert_eq!(
+        rig.tick(),
+        [
+            aborted(
+                FIRST,
+                "Reading stopped: the speech worker stopped. Restart the app."
+            ),
+            finished(FIRST)
+        ]
+    );
+    assert!(rig.queued().is_empty());
+    assert_eq!(rig.tick(), []);
+}
+
 #[test]
 fn pause_and_resume_call_the_output_and_emit_nothing() {
     let mut rig = Rig::new();
@@ -681,7 +736,9 @@ fn save_failure_reports_save_failed_with_the_message() {
     *rig.synth.save_error.borrow_mut() = Some("disk full");
     assert_eq!(
         rig.handle(save("Silav.", "out.wav")),
-        [Event::SaveFailed("disk full".to_owned())]
+        [Event::SaveFailed(
+            "Could not save out.wav: disk full".to_owned()
+        )]
     );
 }
 
@@ -694,7 +751,9 @@ fn a_failed_save_leaves_the_reading_in_progress_untouched() {
     let calls_before = rig.output.calls.borrow().clone();
     assert_eq!(
         rig.handle(save("A B C", "out.wav")),
-        [Event::SaveFailed("disk full".to_owned())]
+        [Event::SaveFailed(
+            "Could not save out.wav: disk full".to_owned()
+        )]
     );
     assert_eq!(*rig.output.calls.borrow(), calls_before);
     assert_eq!(rig.queued(), [0]);

@@ -71,6 +71,9 @@ pub fn react(session: Option<&mut Session>, event: Event) -> Reaction {
             error,
         } => this(session, reading)
             .map_or(Reaction::Ignore, |session| warn(session, sentence, &error)),
+        Event::Aborted { reading, error } => {
+            this(session, reading).map_or(Reaction::Ignore, |_| Reaction::Fail(error))
+        }
         Event::Saved(path) => Reaction::Toast(format!("Saved {}", path.display())),
         Event::SaveFailed(error) => Reaction::Toast(error),
         Event::Failed(error) => Reaction::Fail(error),

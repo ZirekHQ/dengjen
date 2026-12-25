@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use dengjen_gtk::engine::{start_runtime, Engine, Voice};
+use dengjen_gtk::engine::{start_runtime, Engine, EngineError, Voice};
 use dengjen_gtk::voices::{config_path, SUGGESTED_VOICE};
 
 const SENTENCE: &str = "Silav, tu çawa yî?";
@@ -80,6 +80,16 @@ fn speak_loads_the_voice_and_reports_it_as_loaded() {
         .speak(&voice(SUGGESTED_VOICE, None), SENTENCE)
         .unwrap();
     assert_eq!(engine.loaded_voice(), Some(SUGGESTED_VOICE));
+}
+
+#[test]
+fn an_uninstalled_voice_is_a_load_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Engine::new(dir.path().to_path_buf());
+    assert!(matches!(
+        engine.speak(&voice("xx_XX-nothing-low", None), SENTENCE),
+        Err(EngineError::Load(_))
+    ));
 }
 
 // The old voice is dropped before the new one loads

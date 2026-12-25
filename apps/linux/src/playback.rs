@@ -3,6 +3,7 @@
 //! writes WAV files beside it.
 
 use std::cell::Cell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError};
@@ -188,7 +189,9 @@ impl Background {
     fn ask(&mut self, job: Job) -> Result<(), EngineError> {
         self.in_hand = None;
         let number = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
-        self.jobs.send((number, job)).map_err(|_| stopped())
+        self.jobs
+            .send((number, job))
+            .map_err(|_| EngineError::WorkerStopped)
     }
 
     /// The answer to the latest job, or `None` when a command was sent, a replaced job was
@@ -199,7 +202,7 @@ impl Background {
                 Ok(Some(answer))
             }
             Ok(_) => Ok(None),
-            Err(_) if self.worker.is_finished() => Err(stopped()),
+            Err(_) if self.worker.is_finished() => Err(EngineError::WorkerStopped),
             Err(_) => Ok(None),
         }
     }
@@ -240,10 +243,6 @@ impl Synth for Background {
         self.ask(Job::Save(voice.clone(), text.to_owned(), path.to_owned()))?;
         self.wait_saved()
     }
-}
-
-fn stopped() -> EngineError {
-    EngineError::Other("the speech worker stopped".to_owned())
 }
 
 /// Does each job in turn, skipping any that `latest` no longer names, until the jobs or the
@@ -449,7 +448,21 @@ pub fn run(synth: impl Synth + Send + 'static, commands: &CommandReceiver, event
 /// needs a sound card. Returns when the command channel closes or the event
 /// receiver is gone.
 pub fn run_saves(synth: impl Synth, commands: &Receiver<Command>, events: &Sender<Event>) {
-    read(&mut Reader::new(synth, Silent), commands, events);
+    read(&mut Reader::new(Guarded(synth), Silent), commands, events);
+}
+
+/// A [`Synth`] whose panicking save fails that save only, so later saves are still served.
+struct Guarded<S>(S);
+
+impl<S: Synth> Synth for Guarded<S> {
+    fn speak(&mut self, voice: &Voice, text: &str) -> Result<Clip, EngineError> {
+        self.0.speak(voice, text)
+    }
+
+    fn save(&mut self, voice: &Voice, text: &str, path: &Path) -> Result<(), EngineError> {
+        catch_unwind(AssertUnwindSafe(|| self.0.save(voice, text, path)))
+            .unwrap_or_else(|_| Err(EngineError::Other("saving stopped unexpectedly".to_owned())))
+    }
 }
 
 /// Feeds `reader` each command and a tick at least every `TICK`, until the command channel
