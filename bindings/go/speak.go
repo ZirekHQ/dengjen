@@ -4,16 +4,12 @@ package dengjen
 #include <stdlib.h>
 #include "libdengjen.h"
 
-// _cgo_export.h (declaring the //export'd goDengjenSpeechCallback) is itself
-// generated from this preamble, so #include-ing it here is a chicken-and-egg
-// problem. Redeclare the prototype instead, matching the signature exactly.
+// _cgo_export.h is generated from this preamble, so it cannot be included here; the prototype
+// is redeclared with the exact signature instead.
 extern uint8_t goDengjenSpeechCallback(struct SynthesisEvent event, void *userData);
 */
 import "C"
-import (
-	"runtime"
-	"unsafe"
-)
+import "unsafe"
 
 const (
 	SynthModeLazy     int32 = C.SYNTH_MODE_LAZY
@@ -22,6 +18,7 @@ const (
 	SynthModeBatched  int32 = C.SYNTH_MODE_BATCHED
 )
 
+// SynthesisParams controls one synthesis request.
 type SynthesisParams struct {
 	Mode              int32
 	Rate              uint8
@@ -39,7 +36,8 @@ func boolToUint8(b bool) C.uint8_t {
 }
 
 // newCParams allocates the parameter struct in C memory. The caller sets `callback` and
-// `user_data` where needed and frees it with C.free.
+// `user_data` where needed and frees it with C.free once the call returns: libdengjen copies the
+// struct, nonblocking calls included.
 func newCParams(params SynthesisParams) *C.struct_SynthesisParams {
 	cParams := (*C.struct_SynthesisParams)(C.calloc(1, C.sizeof_struct_SynthesisParams))
 	cParams.struct_size = C.uint32_t(C.sizeof_struct_SynthesisParams)
@@ -52,57 +50,57 @@ func newCParams(params SynthesisParams) *C.struct_SynthesisParams {
 	return cParams
 }
 
+// SpeakToFile writes the speech for text to a WAV file at outFilename and reports whether a file
+// was written.
 func (v *Voice) SpeakToFile(text string, params SynthesisParams, outFilename string) (bool, error) {
-	if v.ptr == nil {
-		return false, ErrVoiceClosed
-	}
-	cText := C.CString(text)
-	defer C.free(unsafe.Pointer(cText))
-	cOutFilename := C.CString(outFilename)
-	defer C.free(unsafe.Pointer(cOutFilename))
+	var wrote bool
+	err := v.use(func(ptr *C.struct_DengjenVoice) error {
+		cText := C.CString(text)
+		defer C.free(unsafe.Pointer(cText))
+		cOutFilename := C.CString(outFilename)
+		defer C.free(unsafe.Pointer(cOutFilename))
+		cParams := newCParams(params)
+		defer C.free(unsafe.Pointer(cParams))
 
-	cParams := newCParams(params)
-	defer C.free(unsafe.Pointer(cParams))
-	var cErr C.struct_ExternError
-	wrote := C.libdengjenSpeakToFile(v.ptr, C.FfiStr(cText), cParams, C.FfiStr(cOutFilename), &cErr)
-	if err := checkError(cErr); err != nil {
+		var cErr C.struct_ExternError
+		result := C.libdengjenSpeakToFile(ptr, C.FfiStr(cText), cParams, C.FfiStr(cOutFilename), &cErr)
+		wrote = result != 0
+		return checkError(cErr)
+	})
+	if err != nil {
 		return false, err
 	}
-	runtime.KeepAlive(v)
-	return wrote != 0, nil
+	return wrote, nil
 }
 
+// Speak synthesizes text and delivers its events to onEvent; returning false from onEvent stops
+// synthesis. With params.Nonblocking set, Speak returns before the events arrive.
 func (v *Voice) Speak(text string, params SynthesisParams, onEvent func(SynthesisEvent) bool) error {
-	if v.ptr == nil {
-		return ErrVoiceClosed
-	}
-	cText := C.CString(text)
-	defer C.free(unsafe.Pointer(cText))
+	return v.use(func(ptr *C.struct_DengjenVoice) error {
+		cText := C.CString(text)
+		defer C.free(unsafe.Pointer(cText))
+		cParams := newCParams(params)
+		defer C.free(unsafe.Pointer(cParams))
 
-	token := registerCallback(onEvent)
+		token := registerVoiceCallback(v, onEvent)
+		cParams.callback = C.SpeechSynthesisCallback(C.goDengjenSpeechCallback)
+		cParams.user_data = unsafe.Pointer(token)
 
-	cParams := newCParams(params)
-	defer C.free(unsafe.Pointer(cParams))
-	cParams.callback = C.SpeechSynthesisCallback(C.goDengjenSpeechCallback)
-	cParams.user_data = unsafe.Pointer(token)
-
-	var cErr C.struct_ExternError
-	C.libdengjenSpeak(v.ptr, C.FfiStr(cText), cParams, &cErr)
-	if err := checkError(cErr); err != nil {
-
-		releaseCallback(token)
+		var cErr C.struct_ExternError
+		C.libdengjenSpeak(ptr, C.FfiStr(cText), cParams, &cErr)
+		err := checkError(cErr)
+		if err != nil {
+			releaseCallback(token)
+		}
 		return err
-	}
-	runtime.KeepAlive(v)
-	return nil
+	})
 }
 
+// Cancel stops the voice's running realtime stream; with none running it does nothing.
 func (v *Voice) Cancel() error {
-	if v.ptr == nil {
-		return ErrVoiceClosed
-	}
-	var cErr C.struct_ExternError
-	C.libdengjenCancel(v.ptr, &cErr)
-	runtime.KeepAlive(v)
-	return checkError(cErr)
+	return v.use(func(ptr *C.struct_DengjenVoice) error {
+		var cErr C.struct_ExternError
+		C.libdengjenCancel(ptr, &cErr)
+		return checkError(cErr)
+	})
 }

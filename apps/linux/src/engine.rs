@@ -1,37 +1,76 @@
 //! Loads installed Piper voices and synthesizes one sentence or a whole text.
 
+use std::fmt;
+use std::num::TryFromIntError;
 use std::path::{Path, PathBuf};
 
-use dengjen_tts::{AudioOutputConfig, DengjenModel, DengjenSpeechSynthesizer, StreamMode};
+use dengjen_core::{initialize, RuntimeSetup, RuntimeSetupError};
+use dengjen_tts::{
+    AudioOutputConfig, DengjenError, DengjenModel, DengjenSpeechSynthesizer, StreamMode,
+};
 use dengjen_voice_loader::load_piper_voice;
-use dengjen_voices::{resolve_voices_dir, PIPER_MODEL_TYPE as MODEL_TYPE, VOICES_DIR_ENV};
 
-pub const SUGGESTED_VOICE: &str = "ku_TR-berfin_renas-medium";
+use crate::voices::config_path;
 
-/// The voices directory `dengjen voices install` writes to.
-pub fn voices_dir() -> Option<PathBuf> {
-    let env = std::env::var_os(VOICES_DIR_ENV).map(PathBuf::from);
-    resolve_voices_dir(None, env, dirs::data_dir())
+/// Why the engine could not start, load a voice or synthesize.
+#[derive(Debug)]
+pub enum EngineError {
+    /// The shared ONNX Runtime environment could not be set up.
+    Runtime(RuntimeSetupError),
+    /// Loading the voice or synthesizing failed.
+    Speech(DengjenError),
+    /// The voice's channel count does not fit in `u16`.
+    UnsupportedChannels(usize),
+    /// The voice's sample rate does not fit in `u32`.
+    SampleRate(TryFromIntError),
+    /// A failure described only by its message, for `Synth` implementations other than
+    /// [`Engine`].
+    Other(String),
+    /// A `Synth` stopped waiting for speech because a command arrived; nothing failed, and the
+    /// same text may be asked for again.
+    Interrupted,
 }
 
-fn config_path(voices_dir: &Path, key: &str) -> PathBuf {
-    dengjen_voices::config_path(voices_dir, MODEL_TYPE, key)
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Runtime(error) => error.fmt(f),
+            Self::Speech(error) => error.fmt(f),
+            Self::UnsupportedChannels(count) => write!(f, "unsupported channel count {count}"),
+            Self::SampleRate(error) => error.fmt(f),
+            Self::Other(message) => f.write_str(message),
+            Self::Interrupted => f.write_str("speech gave way to a command"),
+        }
+    }
 }
 
-/// Installed voice keys, sorted, with Kurmanji voices first.
-pub fn installed_voices(voices_dir: &Path) -> Vec<String> {
-    let mut keys: Vec<String> = std::fs::read_dir(voices_dir.join(MODEL_TYPE))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|key| config_path(voices_dir, key).is_file())
-        .collect();
-    keys.sort_by_key(|key| (!key.starts_with("ku"), key.clone()));
-    keys
+impl std::error::Error for EngineError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Runtime(error) => Some(error),
+            Self::Speech(error) => Some(error),
+            Self::SampleRate(error) => Some(error),
+            Self::UnsupportedChannels(_) | Self::Other(_) | Self::Interrupted => None,
+        }
+    }
 }
 
-/// Speech settings taken from the window when reading starts.
+impl From<DengjenError> for EngineError {
+    fn from(error: DengjenError) -> Self {
+        Self::Speech(error)
+    }
+}
+
+/// Sets up the process-wide ONNX Runtime environment on the CPU. Call once, before the first
+/// [`Engine::speak`] or [`Engine::save`]; a second call fails.
+pub fn start_runtime() -> Result<(), EngineError> {
+    let providers = vec![ort::ep::CPU::default().build()];
+    initialize(RuntimeSetup::new("dengjen").with_providers(providers)).map_err(EngineError::Runtime)
+}
+
+/// Speech settings for a reading: taken from the window when it starts, and changed by
+/// [`crate::reader::Command::Tune`] while it runs. `None` keeps the voice's own
+/// rate or pitch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Voice {
     pub key: String,
@@ -50,16 +89,23 @@ impl Voice {
     }
 }
 
-/// Mono 16-bit samples of one sentence.
+/// The 16-bit samples of one sentence, `channels` interleaved per frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
     pub sample_rate: u32,
+    pub channels: u16,
     pub samples: Vec<i16>,
 }
 
+struct Loaded {
+    key: String,
+    synth: DengjenSpeechSynthesizer,
+}
+
+/// Synthesizes with one loaded voice at a time, from the voices under one directory.
 pub struct Engine {
     voices_dir: PathBuf,
-    loaded: Option<(String, DengjenSpeechSynthesizer)>,
-    ort_ready: bool,
+    loaded: Option<Loaded>,
 }
 
 impl Engine {
@@ -67,83 +113,53 @@ impl Engine {
         Self {
             voices_dir,
             loaded: None,
-            ort_ready: false,
         }
     }
 
-    fn synthesizer(&mut self, key: &str) -> Result<&DengjenSpeechSynthesizer, String> {
-        if !self.ort_ready {
-            let environment = ort::init()
-                .with_name("dengjen")
-                .with_execution_providers([ort::ep::CPU::default().build()])
-                .build()
-                .map_err(|error| error.to_string())?;
-            dengjen_tts_core::install_environment(environment)
-                .map_err(|error| error.to_string())?;
-            self.ort_ready = true;
-        }
-        if self.loaded.as_ref().is_none_or(|(loaded, _)| loaded != key) {
-            self.loaded = None;
-            let model = load_piper_voice(&config_path(&self.voices_dir, key))
-                .map_err(|error| error.to_string())?;
-            let synth = DengjenSpeechSynthesizer::new(model).map_err(|error| error.to_string())?;
-            self.loaded = Some((key.to_owned(), synth));
-        }
-        self.loaded
-            .as_ref()
-            .map(|(_, synth)| synth)
-            .ok_or_else(|| "voice not loaded".to_owned())
+    /// The key of the loaded voice. A failed switch leaves no voice loaded.
+    pub fn loaded_voice(&self) -> Option<&str> {
+        self.loaded.as_ref().map(|loaded| loaded.key.as_str())
+    }
+
+    /// The synthesizer for voice `key`; the previous voice is dropped before a new one loads.
+    fn synthesizer(&mut self, key: &str) -> Result<&DengjenSpeechSynthesizer, EngineError> {
+        let loaded = match self.loaded.take().filter(|loaded| loaded.key == key) {
+            Some(loaded) => loaded,
+            None => Loaded {
+                key: key.to_owned(),
+                synth: DengjenSpeechSynthesizer::new(load_piper_voice(&config_path(
+                    &self.voices_dir,
+                    key,
+                ))?)?,
+            },
+        };
+        Ok(&self.loaded.insert(loaded).synth)
     }
 
     /// The whole audio of one sentence.
-    pub fn speak(&mut self, voice: &Voice, text: &str) -> Result<Clip, String> {
+    pub fn speak(&mut self, voice: &Voice, text: &str) -> Result<Clip, EngineError> {
         let synth = self.synthesizer(&voice.key)?;
-        let info = synth
-            .audio_output_info()
-            .map_err(|error| error.to_string())?;
-        if info.num_channels != 1 {
-            return Err(format!("unsupported channel count {}", info.num_channels));
-        }
-        let sample_rate = u32::try_from(info.sample_rate).map_err(|error| error.to_string())?;
-        let mut samples = Vec::new();
-        for chunk in synth
-            .synthesize_samples(text.to_owned(), Some(voice.output()), StreamMode::Lazy)
-            .map_err(|error| error.to_string())?
-        {
-            samples.extend(chunk.map_err(|error| error.to_string())?.to_i16_vec());
-        }
+        let info = synth.audio_output_info()?;
+        let channels = u16::try_from(info.num_channels)
+            .map_err(|_| EngineError::UnsupportedChannels(info.num_channels))?;
+        let sample_rate = u32::try_from(info.sample_rate).map_err(EngineError::SampleRate)?;
+        let samples = synth
+            .synthesize_samples(text.to_owned(), Some(voice.output()), StreamMode::Lazy)?
+            .try_fold(Vec::new(), |mut samples, chunk| {
+                samples.extend(chunk?.to_i16_vec());
+                Ok::<_, DengjenError>(samples)
+            })?;
         Ok(Clip {
             sample_rate,
+            channels,
             samples,
         })
     }
 
-    /// Writes the whole text to a WAV file.
-    pub fn save(&mut self, voice: &Voice, text: &str, path: &Path) -> Result<(), String> {
+    /// Writes the whole text to a WAV file at `path`.
+    pub fn save(&mut self, voice: &Voice, text: &str, path: &Path) -> Result<(), EngineError> {
         self.synthesizer(&voice.key)?
             .synthesize_to_file(path, text.to_owned(), Some(voice.output()))
-            .map_err(|error| error.to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn installed_voices_lists_only_complete_voices_kurmanji_first() {
-        let dir = std::env::temp_dir().join(format!("dengjen-gtk-{}", std::process::id()));
-        for key in ["en_US-lessac-medium", "ku_TR-berfin_renas-medium", "half"] {
-            std::fs::create_dir_all(dir.join(MODEL_TYPE).join(key)).unwrap();
-        }
-        for key in ["en_US-lessac-medium", "ku_TR-berfin_renas-medium"] {
-            std::fs::write(config_path(&dir, key), "{}").unwrap();
-        }
-        assert_eq!(
-            installed_voices(&dir),
-            ["ku_TR-berfin_renas-medium", "en_US-lessac-medium"]
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(installed_voices(&dir).is_empty());
+            .map_err(EngineError::Speech)
     }
 }

@@ -1,5 +1,6 @@
-use crate::{error_codes, error_slot, DengjenFFIError, DengjenFFIResult};
-use ffi_support::{call_with_result, ExternError};
+//! Forwards the library's `tracing` events to one host callback, registered once.
+
+use crate::errors::FfiError;
 use std::cell::Cell;
 use std::ffi::{c_char, c_void, CString};
 use std::fmt::{Debug, Write};
@@ -51,16 +52,13 @@ thread_local! {
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Marks this thread as inside the host callback; events raised meanwhile are dropped.
 struct Reentry;
 
 impl Reentry {
     fn enter() -> Option<Self> {
         // Never build the guard when refusing entry: dropping it clears the flag.
-        if IN_CALLBACK.replace(true) {
-            None
-        } else {
-            Some(Reentry)
-        }
+        (!IN_CALLBACK.replace(true)).then(|| Reentry)
     }
 }
 
@@ -139,14 +137,6 @@ where
 }
 
 impl CallbackLayer {
-    fn new(callback: LogFn, user_data: *mut c_void, max_level: Level) -> Self {
-        Self {
-            callback,
-            user_data,
-            max_level,
-        }
-    }
-
     /// Spans always pass, so that an event keeps the context of a span above `max_level`.
     fn wants(&self, metadata: &Metadata<'_>) -> bool {
         !metadata.is_event() || *metadata.level() <= self.max_level
@@ -208,62 +198,24 @@ where
     }
 }
 
-fn register(
+/// Installs `callback` as the process-wide `tracing` subscriber; succeeds once per process.
+pub(crate) fn register(
     callback: DengjenLogCallback,
     user_data: *mut c_void,
     max_level: i32,
-) -> DengjenFFIResult<()> {
-    let callback = callback.ok_or_else(|| DengjenFFIError::null_pointer("callback"))?;
+) -> Result<(), FfiError> {
+    let callback = callback.ok_or(FfiError::NullPointer("callback"))?;
     let (_, max_level) = LEVELS
         .into_iter()
         .find(|(code, _)| *code == max_level)
-        .ok_or_else(|| {
-            DengjenFFIError(
-                error_codes::INVALID_CONFIGURATION,
-                format!("unknown log level: {max_level}"),
-            )
-        })?;
-    let layer = CallbackLayer::new(callback, user_data, max_level);
-    tracing::subscriber::set_global_default(Registry::default().with(layer)).map_err(|error| {
-        DengjenFFIError(
-            error_codes::OPERATION_ERROR,
-            format!("cannot register the log callback: {error}"),
-        )
-    })
-}
-
-/// Sends the library's `tracing` events at `max_level` (a `DENGJEN_LOG_*` value) or more severe to
-/// `callback`. `target` names the source of the event; `message` is its text and fields, followed
-/// by the spans enclosing it. Records that dependencies write through the `log` crate are not sent.
-/// Without a callback the library writes no log output; Rust still prints a panic to stderr.
-///
-/// Succeeds once per process: the callback and `max_level` cannot be changed or removed. Fails with
-/// `NULL_POINTER` for a null `callback`, `INVALID_CONFIGURATION` for an unknown `max_level`, and
-/// `OPERATION_ERROR` if a callback or another Rust `tracing` subscriber is already installed.
-///
-/// The library calls `callback` from any of its threads, possibly concurrently. `target` and
-/// `message` are valid only until it returns. It must not unwind or throw into the library, and
-/// must not call libdengjen or wait for a thread that does. Events raised on its own thread while
-/// it runs are dropped. One failure can produce several error events. Messages can contain file
-/// paths.
-///
-/// # Safety
-/// `callback` and `user_data` must stay valid, and usable from any thread, until the process exits.
-/// `out_error` may be NULL; the call then does nothing. Otherwise it must be aligned, initialized,
-/// writable and not accessed by anything else during the call.
-#[no_mangle]
-#[allow(non_snake_case)]
-pub unsafe extern "C" fn libdengjenSetLogCallback(
-    callback: DengjenLogCallback,
-    user_data: *mut c_void,
-    max_level: i32,
-    out_error: *mut ExternError,
-) {
-    // SAFETY: the caller guarantees a non-null `out_error` is valid, per this function's `# Safety` doc.
-    let Some(out_error) = (unsafe { error_slot(out_error) }) else {
-        return;
+        .ok_or_else(|| FfiError::InvalidConfiguration(format!("unknown log level: {max_level}")))?;
+    let layer = CallbackLayer {
+        callback,
+        user_data,
+        max_level,
     };
-    call_with_result(out_error, move || register(callback, user_data, max_level))
+    tracing::subscriber::set_global_default(Registry::default().with(layer))
+        .map_err(|error| FfiError::Operation(format!("cannot register the log callback: {error}")))
 }
 
 #[cfg(test)]
@@ -293,8 +245,11 @@ mod tests {
 
     fn captured(max_level: Level, emit: impl FnOnce()) -> Vec<(i32, String, String)> {
         let records = Records::default();
-        let user_data = std::ptr::from_ref(&records).cast_mut().cast();
-        let layer = CallbackLayer::new(record, user_data, max_level);
+        let layer = CallbackLayer {
+            callback: record,
+            user_data: std::ptr::from_ref(&records).cast_mut().cast(),
+            max_level,
+        };
         tracing::subscriber::with_default(Registry::default().with(layer), emit);
         records.into_inner().unwrap()
     }

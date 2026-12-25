@@ -1,3 +1,5 @@
+//! Without a registered callback the library writes no output. Custom harness: the
+//! parent re-runs itself as a child and checks that stdout and stderr stay empty.
 use ffi_support::{ExternError, FfiStr};
 use libdengjen::libdengjenLoadVoiceFromConfigPath;
 use std::ffi::CString;
@@ -6,15 +8,14 @@ use std::process::{Command, ExitCode};
 const CHILD: &str = "DENGJEN_LOG_SILENT_CHILD";
 
 fn load_invalid_voice() -> ExitCode {
-    let dir = std::env::temp_dir().join(format!("dengjen_log_silent_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let config = dir.join("voice.onnx.json");
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("voice.onnx.json");
     std::fs::write(&config, "{}").unwrap();
     let path = CString::new(config.to_str().unwrap()).unwrap();
     let mut error = ExternError::success();
     // SAFETY: `path` is NUL-terminated and `error` is a live slot.
-    let voice = unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_cstr(&path), &mut error) };
-    std::fs::remove_dir_all(&dir).unwrap();
+    let voice =
+        unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_raw(path.as_ptr()), &mut error) };
     // SAFETY: the message is not read again.
     unsafe { error.manually_release() };
     if voice.is_null() {
@@ -35,5 +36,6 @@ fn main() -> ExitCode {
     assert!(output.status.success(), "{:?}", output.status);
     assert_eq!(output.stdout, b"");
     assert_eq!(output.stderr, b"");
+    println!("rule208_log_silent: ok");
     ExitCode::SUCCESS
 }

@@ -26,20 +26,17 @@ japanese = ["dengjen-tts-kokoro/japanese", "dengjen-tts-piper/japanese"]
 hebrew = ["dengjen-tts-piper/hebrew"]
 pinyin = ["dengjen-tts-piper/pinyin", "dengjen-tts-melotts/pinyin"]
 kurmanji = ["dengjen-tts-piper/kurmanji"]
-
-
-
-cuda = ["dengjen-tts-piper/cuda", "dengjen-tts-kokoro/cuda", "dengjen-tts-melotts/cuda"]
-coreml = ["dengjen-tts-piper/coreml", "dengjen-tts-kokoro/coreml", "dengjen-tts-melotts/coreml"]
-directml = ["dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
-ort-dylib = ["ort/load-dynamic"]
+cuda = ["dengjen-core/cuda", "dengjen-tts-piper/cuda", "dengjen-tts-kokoro/cuda", "dengjen-tts-melotts/cuda"]
+coreml = ["dengjen-core/coreml", "dengjen-tts-piper/coreml", "dengjen-tts-kokoro/coreml", "dengjen-tts-melotts/coreml"]
+directml = ["dengjen-core/directml", "dengjen-tts-piper/directml", "dengjen-tts-kokoro/directml", "dengjen-tts-melotts/directml"]
+ort-dylib = ["dengjen-core/ort-dylib", "ort/load-dynamic"]
 nnapi = []
 
 [dependencies]
+dengjen-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts.workspace = true
 ffi-support = "0.4.4"
-libc = "0.2.150"
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 dengjen-tts-piper.workspace = true
@@ -62,6 +59,9 @@ features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "cop
 version = "=2.0.0-rc.15"
 default-features = false
 features = ["std", "ndarray", "tracing", "download-binaries", "tls-rustls", "copy-dylibs", "api-27", "coreml"]
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 cbindgen = "0.29.4"

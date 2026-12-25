@@ -16,6 +16,10 @@ The app uses the Piper voices `dengjen voices install` puts in `~/.local/share/d
 dengjen voices install ku_TR-berfin_renas-medium
 ```
 
+When neither `DENGJEN_VOICES_DIR` nor a home data folder is set, the app lists no voices.
+When no voice is installed, a banner shows the install command above. When the voices folder
+exists but the app cannot read it, the banner names the folder and the error instead.
+
 ## Build and run
 
 Needs GTK 4.12, libadwaita 1.4 and ALSA headers:
@@ -28,6 +32,10 @@ cargo run --release
 That downloads ONNX Runtime at build time. To use a system ONNX Runtime instead, build with
 `--features ort-dylib` and point `ORT_DYLIB_PATH` at `libonnxruntime.so`.
 
+The app starts ONNX Runtime when it opens. If ONNX Runtime cannot start, a banner shows the
+error, and Play, Previous, Next, Read clipboard and Save stay disabled. Opening a file and
+editing text still work.
+
 ## Keys
 
 | Key | Action |
@@ -39,8 +47,10 @@ That downloads ONNX Runtime at build time. To use a system ONNX Runtime instead,
 | Ctrl+Shift+V | Read the clipboard |
 | Ctrl+S | Save as audio |
 
-Reading starts at the sentence under the caret. A new voice, speed or pitch is used from the
-next time reading starts or moves to another sentence with the buttons.
+Reading starts at the sentence under the caret. A new voice is used from the next time
+reading starts or moves to another sentence with the buttons. A speed or pitch change applies
+to the reading in progress, from its next sentence on. Saving runs on its own thread with its own copy of the voice, so reading goes on during a save, and saving works
+on a machine with no audio device. A failed save shows the error and leaves reading alone.
 
 ## Tests
 
@@ -49,3 +59,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+The engine tests need a Piper voice: point `DENGJEN_GTK_TEST_VOICES_DIR` at a voices folder
+that holds `ku_TR-berfin_renas-medium`. Without it they print a skip notice and pass; with it
+set to a folder that does not load, they fail.

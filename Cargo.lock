@@ -2054,6 +2054,7 @@ name = "libdengjen"
 version = "5.1.0"
 dependencies = [
  "cbindgen",
+ "dengjen-core",
  "dengjen-tts",
  "dengjen-tts-core",
  "dengjen-tts-kokoro",
@@ -2061,8 +2062,8 @@ dependencies = [
  "dengjen-tts-piper",
  "dengjen-voice-loader",
  "ffi-support",
- "libc",
  "ort",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "workspace-hack",

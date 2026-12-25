@@ -1,198 +1,296 @@
-use super::*;
-use delivery::delivery_threads;
+//! Speak requests: how they start, stream to the host's callback and end.
 
-pub(super) fn _load_voice(config_path_ptr: FfiStr) -> DengjenFFIResult<DengjenVoice> {
-    let config_path = required_utf8(config_path_ptr)?;
-    init_ort_environment()?;
-    let model = load_voice(&PathBuf::from(config_path))?;
+use crate::activity::{Activity, Frame};
+use crate::delivery::delivery_threads;
+use crate::errors::FfiError;
+use crate::events::{synth_mode, SpeechSynthesisCallback, SynthesisEvent};
+use crate::params::SynthesisParams;
+use crate::runtime;
+use crate::voices::{self, DengjenVoice, Lease, Voice};
+use dengjen_core::{lock_ignoring_poison, panic_message, CancellationToken};
+use dengjen_tts::{default_batch_size, AudioOutputConfig, DengjenSpeechSynthesizer, StreamMode};
+use dengjen_tts_core::{AudioSamples, DengjenError, DengjenResult};
+use dengjen_voice_loader::load_voice as load_model;
+use std::ffi::c_void;
+use std::ops::ControlFlow;
+use std::panic::AssertUnwindSafe;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// Phonemes per realtime chunk, and the phonemes of context each chunk overlaps by.
+const REALTIME_CHUNK_SIZE: usize = 72;
+const REALTIME_CHUNK_PADDING: usize = 3;
+
+/// Loads the voice whose config is at `config_path` and returns its handle.
+pub(crate) fn load_voice(config_path: &str) -> Result<*mut DengjenVoice, FfiError> {
+    runtime::initialize()?;
+    let model = load_model(Path::new(config_path))?;
     let synth = DengjenSpeechSynthesizer::new(model)?;
-    Ok(synth.into())
+    voices::register(synth)
 }
 
-pub(super) fn _cancel(cancel_slot: &Arc<Mutex<Option<CancellationToken>>>) -> DengjenFFIResult<()> {
-    let held_token = cancel_slot
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(active_token) = held_token.as_ref() {
-        active_token.cancel();
+/// The cancellation token of the voice's most recent realtime request.
+#[derive(Default)]
+pub(crate) struct CancelSlot(Arc<Mutex<Option<CancellationToken>>>);
+
+impl CancelSlot {
+    /// Cancels the most recent realtime request, if it has not ended.
+    pub(crate) fn cancel(&self) {
+        if let Some(token) = lock_ignoring_poison(&self.0).as_ref() {
+            token.cancel();
+        }
     }
-    Ok(())
-}
 
-pub(super) struct CancelSlotGuard {
-    pub(super) slot: Arc<Mutex<Option<CancellationToken>>>,
-    pub(super) token: CancellationToken,
-}
-
-impl CancelSlotGuard {
-    /// Creates a request's token and, for realtime mode, makes it the one a cancel reaches.
-    fn for_request(slot: Arc<Mutex<Option<CancellationToken>>>, mode: i32) -> Self {
+    /// Creates a request's token and, for realtime mode, makes it the one [`Self::cancel`] reaches.
+    fn claim(&self, mode: i32) -> CancelClaim {
         let token = CancellationToken::new();
         if mode == synth_mode::SYNTH_MODE_REALTIME {
-            *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token.clone());
+            *lock_ignoring_poison(&self.0) = Some(token.clone());
         }
-        Self { slot, token }
+        CancelClaim {
+            slot: Arc::clone(&self.0),
+            token,
+        }
     }
 }
 
-impl Drop for CancelSlotGuard {
+/// A request's token; on drop it leaves the slot unless a later request took it over.
+struct CancelClaim {
+    slot: Arc<Mutex<Option<CancellationToken>>>,
+    token: CancellationToken,
+}
+
+impl Drop for CancelClaim {
     fn drop(&mut self) {
-        let mut held_token = self
-            .slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let still_owns_slot = held_token
+        let mut held = lock_ignoring_poison(&self.slot);
+        if held
             .as_ref()
-            .is_some_and(|current| current.points_to_same_flag(&self.token));
-        if still_owns_slot {
-            *held_token = None;
+            .is_some_and(|current| current.points_to_same_flag(&self.token))
+        {
+            *held = None;
         }
     }
 }
 
-pub(super) fn _synthesize(
-    synth: AssertUnwindSafe<Arc<DengjenSpeechSynthesizer>>,
-    cancel_slot: Arc<Mutex<Option<CancellationToken>>>,
-    in_flight: Arc<InFlight>,
-    text_ptr: FfiStr,
-    params: SynthesisParams,
-) -> DengjenFFIResult<()> {
-    let text = required_utf8(text_ptr)?;
-    let Some(callback) = params.callback else {
-        return Err(DengjenFFIError::null_pointer("params.callback"));
-    };
-    // Started before the request takes the cancel slot, so a failure leaves the slot alone.
+/// The host's `user_data`, carried to a delivery thread.
+#[derive(Clone, Copy)]
+struct UserData(*mut c_void);
+
+// SAFETY: the library never dereferences `user_data`; making it usable from the delivery threads
+// is the caller's contract on `SynthesisParams`.
+unsafe impl Send for UserData {}
+
+/// Where a request's events go.
+#[derive(Clone, Copy)]
+struct Sink {
+    callback: SpeechSynthesisCallback,
+    user_data: UserData,
+}
+
+impl Sink {
+    /// Delivers `event`; true when the host wants more.
+    fn send(self, event: SynthesisEvent) -> bool {
+        (self.callback)(event, self.user_data.0) == 0
+    }
+}
+
+struct Request {
+    text: String,
+    sink: Sink,
+    output: AudioOutputConfig,
+    mode: i32,
+    cancel: CancelClaim,
+}
+
+/// Starts a speak request. A blocking request returns when its last event is delivered; a
+/// nonblocking one is queued and reports every later failure as an ERROR event.
+pub(crate) fn speak(voice: Lease, text: String, params: &SynthesisParams) -> Result<(), FfiError> {
+    let callback = params
+        .callback
+        .ok_or(FfiError::NullPointer("params.callback"))?;
+    // Started before the request claims the cancel slot, so a failure leaves the slot alone.
     let delivery = (params.nonblocking != 0)
         .then(delivery_threads)
         .transpose()?;
-    let cancellation = CancelSlotGuard::for_request(cancel_slot, params.mode);
-    let Some(delivery) = delivery else {
-        return _do_synthesize(synth, cancellation, &in_flight, text, callback, params);
+    let request = Request {
+        text,
+        sink: Sink {
+            callback,
+            user_data: UserData(params.user_data),
+        },
+        output: params.output_config(),
+        mode: params.mode,
+        cancel: voice.cancel.claim(params.mode),
     };
-
-    let report_to_caller = callback;
-    let report_user_data = UserDataPtr(params.user_data);
-    let worker_guard = in_flight.enter();
-    // A panic in synthesis is reported as an error event, so the request still ends with one.
-    let job = Box::new(move || {
-        let _worker_guard = worker_guard;
-        let voice_id = Arc::as_ptr(&_worker_guard.0) as usize;
-        let previous_voice = ACTIVE_WORKER_VOICE.with(|id| id.replace(voice_id));
-        VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
-        let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            _do_synthesize(
-                synth,
-                cancellation,
-                &_worker_guard.0,
-                text,
-                callback,
-                params,
-            )
-        }))
-        .unwrap_or_else(|payload| {
-            Err(DengjenError::InferenceError(format!(
-                "synthesis worker panicked: {}",
-                panic_message(payload.as_ref())
-            ))
-            .into())
-        });
-        if let Err(error) = outcome {
-            invoke_callback(
-                report_to_caller,
-                SynthesisEvent::with_error(error),
-                report_user_data,
-            );
-        }
-        ACTIVE_WORKER_VOICE.with(|id| id.set(previous_voice));
-        VOICE_UNLOADED_FROM_OWN_CALLBACK.with(|unloaded| unloaded.set(0));
-    });
-    in_flight.submit(delivery, job)?;
+    let Some(delivery) = delivery else {
+        let frame = voice.activity.frame();
+        return request.run(&voice, &frame);
+    };
+    let activity = Arc::clone(&voice.activity);
+    activity.submit(delivery, Box::new(move || run_queued(&voice, request)))?;
     Ok(())
 }
 
-fn _do_synthesize(
-    synth: AssertUnwindSafe<Arc<DengjenSpeechSynthesizer>>,
-    cancellation: CancelSlotGuard,
-    in_flight: &InFlight,
-    text: String,
-    callback: SpeechSynthesisCallback,
-    params: SynthesisParams,
-) -> DengjenFFIResult<()> {
-    const REALTIME_CHUNK_SIZE: usize = 72;
-    const REALTIME_CHUNK_PADDING: usize = 3;
+/// Runs a nonblocking request. A failure, including a panic, is sent as an ERROR event. When
+/// the host's callback unloaded the voice itself, the failure is logged instead and no event
+/// is sent, because the host may have freed `user_data`.
+fn run_queued(voice: &Lease, request: Request) {
+    let sink = request.sink;
+    let frame = voice.activity.frame();
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| request.run(voice, &frame)))
+        .unwrap_or_else(|payload| {
+            let message = panic_message(payload.as_ref());
+            Err(
+                DengjenError::InferenceError(format!("synthesis worker panicked: {message}"))
+                    .into(),
+            )
+        });
+    match outcome {
+        Err(error) if frame.unloaded_from_own_callback() => {
+            tracing::warn!("a request failed after its callback unloaded the voice: {error}");
+        }
+        Err(error) => {
+            sink.send(SynthesisEvent::error(error));
+        }
+        Ok(()) => {}
+    }
+}
 
-    let output_config = Some(params.as_synth_output_config());
-    let user_data = params.user_data;
+impl Request {
+    fn run(self, voice: &Voice, frame: &Frame) -> Result<(), FfiError> {
+        let mode = stream_mode(self.mode, &self.cancel.token)?;
+        let stream = (!voice.activity.is_closing())
+            .then(|| {
+                voice
+                    .synth
+                    .synthesize_samples(self.text, Some(self.output), mode)
+            })
+            .transpose()?;
+        deliver(
+            stream.into_iter().flatten(),
+            self.sink,
+            &voice.activity,
+            frame,
+        );
+        Ok(())
+    }
+}
 
-    let mode = match params.mode {
-        synth_mode::SYNTH_MODE_LAZY => StreamMode::Lazy,
-        synth_mode::SYNTH_MODE_PARALLEL => StreamMode::Parallel,
-        synth_mode::SYNTH_MODE_BATCHED => StreamMode::Batched {
+fn stream_mode(mode: i32, token: &CancellationToken) -> Result<StreamMode, FfiError> {
+    match mode {
+        synth_mode::SYNTH_MODE_LAZY => Ok(StreamMode::Lazy),
+        synth_mode::SYNTH_MODE_PARALLEL => Ok(StreamMode::Parallel),
+        synth_mode::SYNTH_MODE_BATCHED => Ok(StreamMode::Batched {
             batch_size: default_batch_size(),
-        },
-        synth_mode::SYNTH_MODE_REALTIME => StreamMode::Realtime {
+        }),
+        synth_mode::SYNTH_MODE_REALTIME => Ok(StreamMode::Realtime {
             chunk_size: REALTIME_CHUNK_SIZE,
             chunk_padding: REALTIME_CHUNK_PADDING,
-            cancel_token: cancellation.token.clone(),
-        },
-        _ => return Err(DengjenFFIError::invalid_synthesis_mode()),
-    };
-
-    let stream = synth
-        .synthesize_samples(text, output_config, mode)
-        .map_err(DengjenFFIError::from)?;
-    iterate_stream(stream, callback, user_data, in_flight)
+            cancel_token: token.clone(),
+        }),
+        _ => Err(FfiError::InvalidSynthesisMode),
+    }
 }
 
-fn iterate_stream(
-    stream: impl Iterator<Item = DengjenResult<AudioSamples>> + Send + Sync + 'static,
-    callback: SpeechSynthesisCallback,
-    user_data: *mut c_void,
-    in_flight: &InFlight,
-) -> DengjenFFIResult<()> {
-    for item in stream {
-        if in_flight.is_closing() {
-            break;
-        }
-        let audio = match item {
-            Ok(audio) => audio,
-            Err(error) => {
-                callback(
-                    SynthesisEvent::with_error(DengjenFFIError::from(error)),
-                    user_data,
-                );
-                return Ok(());
+/// Sends each chunk as a SPEECH event until the stream ends, fails, the host asks to stop or
+/// the voice is unloading; no chunk is synthesized once the unload has begun. A failure sends
+/// one ERROR event and ends the request. FINISHED follows the end of the stream and an unload,
+/// except when the host's callback unloaded the voice itself and may have freed its `user_data`.
+fn deliver(
+    mut stream: impl Iterator<Item = DengjenResult<AudioSamples>>,
+    sink: Sink,
+    activity: &Activity,
+    frame: &Frame,
+) {
+    let flow = std::iter::from_fn(|| (!activity.is_closing()).then(|| stream.next()).flatten())
+        .try_for_each(|item| match item {
+            Ok(audio) if sink.send(SynthesisEvent::speech(audio.as_wave_bytes())) => {
+                ControlFlow::Continue(())
             }
-        };
-        let caller_wants_more = callback(
-            SynthesisEvent::with_speech(audio.as_wave_bytes()),
-            user_data,
-        ) == 0;
-        if !caller_wants_more {
-            return Ok(());
-        }
+            Ok(_) => ControlFlow::Break(()),
+            Err(error) => {
+                sink.send(SynthesisEvent::error(error.into()));
+                ControlFlow::Break(())
+            }
+        });
+    if flow.is_continue() && !frame.unloaded_from_own_callback() {
+        sink.send(SynthesisEvent::finished());
     }
-    // The callback unloaded its own voice and may have freed its `user_data`, so FINISHED is not sent.
-    if in_flight.was_unloaded_from_its_own_callback() {
-        return Ok(());
-    }
-    callback(SynthesisEvent::with_finished(), user_data);
-    Ok(())
 }
 
-pub(super) fn _synthesize_to_file(
-    synth: AssertUnwindSafe<Arc<DengjenSpeechSynthesizer>>,
-    text_ptr: FfiStr,
-    params: SynthesisParams,
-    out_filename_ptr: FfiStr,
-) -> DengjenFFIResult<()> {
-    let text = required_utf8(text_ptr)?;
-    let out_filename = required_utf8(out_filename_ptr)?;
-    synth
-        .synthesize_to_file(
-            &PathBuf::from(out_filename),
-            text,
-            Some(params.as_synth_output_config()),
-        )
-        .map_err(DengjenFFIError::from)
+/// Synthesizes `text` into the WAV file at `out_path`; no callback is involved.
+pub(crate) fn speak_to_file(
+    voice: &Voice,
+    text: String,
+    params: &SynthesisParams,
+    out_path: &str,
+) -> Result<(), FfiError> {
+    voice
+        .synth
+        .synthesize_to_file(Path::new(out_path), text, Some(params.output_config()))
+        .map_err(FfiError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule125_realtime_mode_uses_chunk_72_and_padding_3() {
+        let mode = stream_mode(synth_mode::SYNTH_MODE_REALTIME, &CancellationToken::new());
+        assert!(matches!(
+            mode,
+            Ok(StreamMode::Realtime {
+                chunk_size: 72,
+                chunk_padding: 3,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn rule042_batched_mode_uses_the_default_batch_size() {
+        let mode = stream_mode(synth_mode::SYNTH_MODE_BATCHED, &CancellationToken::new());
+        assert!(
+            matches!(mode, Ok(StreamMode::Batched { batch_size }) if batch_size == default_batch_size())
+        );
+    }
+
+    extern "C" fn record_type(event: SynthesisEvent, user_data: *mut c_void) -> u8 {
+        // SAFETY: the test passes a live `Mutex<Vec<i32>>` as `user_data`.
+        let types = unsafe { &*user_data.cast::<Mutex<Vec<i32>>>() };
+        lock_ignoring_poison(types).push(event.event_type);
+        // SAFETY: `deliver` passed `event` to this callback, which frees it once.
+        unsafe { event.release() };
+        0
+    }
+
+    #[test]
+    fn rule154_an_unloading_voice_synthesizes_no_chunk_and_still_finishes() {
+        let activity = Activity::new(usize::MAX);
+        activity.close_and_wait();
+        let frame = activity.frame();
+        let types = Mutex::new(Vec::<i32>::new());
+        let pulled = std::cell::Cell::new(0);
+        let stream = std::iter::from_fn(|| {
+            pulled.set(pulled.get() + 1);
+            None::<DengjenResult<AudioSamples>>
+        });
+        let sink = Sink {
+            callback: record_type,
+            user_data: UserData(std::ptr::from_ref(&types).cast_mut().cast()),
+        };
+        deliver(stream, sink, &activity, &frame);
+        assert_eq!(pulled.get(), 0, "a chunk was synthesized during the unload");
+        assert_eq!(
+            *lock_ignoring_poison(&types),
+            vec![crate::events::synth_event::SYNTH_EVENT_FINISHED]
+        );
+    }
+
+    #[test]
+    fn rule125_mode_4_is_rejected() {
+        let mode = stream_mode(4, &CancellationToken::new());
+        assert!(matches!(mode, Err(FfiError::InvalidSynthesisMode)));
+    }
 }

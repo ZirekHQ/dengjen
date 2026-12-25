@@ -485,8 +485,8 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "dengjen-app",
+ "dengjen-core",
  "dengjen-tts",
- "dengjen-tts-core",
  "dengjen-tts-piper",
  "dengjen-voice-loader",
  "dengjen-voices",
@@ -495,6 +495,7 @@ dependencies = [
  "libadwaita",
  "ort",
  "rodio",
+ "tempfile",
 ]
 
 [[package]]
@@ -2254,6 +2255,19 @@ name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "terminal_size"

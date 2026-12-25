@@ -5,7 +5,7 @@ STT_LIB_PATH = $(abspath $(TARGET_DIR)):$(shell find $(abspath ../../target) -pa
 # The stt package links libdengjen-stt, which only test-stt builds.
 PKGS := $(shell go list ./... | grep -v /stt)
 
-.PHONY: native native-stt test test-stt test-race coverage vet fmt-check clean
+.PHONY: native native-stt test test-stt test-race test-asan coverage vet fmt-check clean
 
 native:
 	cargo build --release --manifest-path $(CARGO_MANIFEST) -p libdengjen
@@ -41,6 +41,11 @@ test-race: native
 	LD_LIBRARY_PATH=$(TARGET_DIR):$$LD_LIBRARY_PATH \
 	DYLD_LIBRARY_PATH=$(TARGET_DIR):$$DYLD_LIBRARY_PATH \
 	go test -race $(PKGS) -v
+
+test-asan: native
+	LD_LIBRARY_PATH=$(TARGET_DIR):$$LD_LIBRARY_PATH \
+	DYLD_LIBRARY_PATH=$(TARGET_DIR):$$DYLD_LIBRARY_PATH \
+	go test -asan $(PKGS) -v
 
 vet: native
 	LD_LIBRARY_PATH=$(TARGET_DIR):$$LD_LIBRARY_PATH \

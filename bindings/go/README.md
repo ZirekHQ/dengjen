@@ -5,7 +5,7 @@ Go bindings for [`libdengjen`](../../crates/frontends/capi), the C API for
 
 ## Prerequisites
 
-- Go 1.22+
+- Go 1.27+
 - A Rust toolchain (to build `libdengjen` from source — see the parent
   repository's own build prerequisites)
 - A C compiler (for cgo)
@@ -16,10 +16,17 @@ Go bindings for [`libdengjen`](../../crates/frontends/capi), the C API for
 ## Building and testing
 
 ```bash
-make test    # builds libdengjen in release mode, then runs `go test ./...`
+make test        # builds libdengjen in release mode, then runs `go test` on the dengjen package
+make test-race   # the same under the race detector
+make test-asan   # the same under AddressSanitizer
+make test-stt    # builds libdengjen-stt, then tests the stt package
 ```
 
 `make native` alone builds just the native library, without running tests.
+The close-race tests use the synthetic voice fixture by default. Set
+`LIBDENGJEN_TEST_PIPER_STD` and `LIBDENGJEN_TEST_PIPER_RT` to the config files
+of a standard and a realtime Piper voice to run them on real voices; without
+`LIBDENGJEN_TEST_PIPER_RT` the realtime case skips.
 
 ## Usage
 
@@ -52,42 +59,50 @@ err = voice.Speak("Hello, world.", params, func(e dengjen.SynthesisEvent) bool {
 })
 ```
 
+## Closing a voice
+
+A `Voice` is safe for concurrent use, and `Close` may run while other calls on
+the same voice are in progress:
+
+- `Close` stops the voice's requests at their next audio chunk, then waits for
+  calls still running on the voice, blocking `Speak` and `SpeakToFile`
+  included. A call that starts after `Close` returns `ErrVoiceClosed`.
+- `Close` called from the voice's own `Speak` callback returns without
+  waiting for that `Speak`; the stream then ends.
+- A second `Close` does nothing. A voice that is never closed is unloaded by
+  the garbage collector.
+
 ## Callback safety
 
-`onEvent` (passed to `Speak`) must not panic and must not call
-`runtime.Goexit` (which `testing.T.Fatal` does internally) — either would
-unwind across the C/Rust call frames that invoke it, which is undefined
-behavior at this FFI boundary. Recover from panics inside your own callback
-if there's any chance it might panic.
+`onEvent` (passed to `Speak`) must not call `runtime.Goexit` (which
+`testing.T.Fatal` does internally): it would unwind across the C/Rust call
+frames that invoke it, which is undefined behavior at this FFI boundary. A
+panic in `onEvent` is recovered and stops synthesis, as if `onEvent` had
+returned false.
 
 ## Known limitations
 
-- This directory is the **development copy** of the Go bindings, used by
-  this monorepo's own CI (`rust-lint.yaml`, `sonar.yaml`) and for local
-  iteration. Its cgo build flags (`dengjen.go`) resolve `libdengjen.h`
-  and the built native library via paths relative to this directory
-  (`../../crates/frontends/capi`, `../../target/release`), which only
-  exist inside a checkout of this repository — it is not `go get`-able
-  as a standalone dependency from here.
+- This is the **development copy** of the Go bindings. Its cgo build flags
+  (`dengjen.go`) resolve `libdengjen.h` and the built native library via
+  paths relative to this directory (`../../crates/frontends/capi`,
+  `../../target/release`), so it is not `go get`-able as a
+  standalone dependency from here.
 - For a standalone, `go get`-able module with prebuilt binaries for
   linux/amd64, linux/arm64, windows/amd64, and darwin/arm64, use
   [github.com/ZirekHQ/dengjen-tts-go](https://github.com/ZirekHQ/dengjen-tts-go)
-  instead — it's generated from this directory on every tagged release
-  (see `.github/workflows/publish-go.yaml`). Changes to the bindings
-  themselves are made here, not in that repo.
+  instead — it's generated from the bindings on every tagged release.
 - A consumer binary built against *this* development copy needs
   `LD_LIBRARY_PATH` (or an equivalent runtime library search path)
   pointing at the directory holding the built `libdengjen` shared
-  library at *run time*, not just at build/test time — `make test`'s
-  `LD_LIBRARY_PATH=$(TARGET_DIR)` wiring only covers the test binary.
+  library at *run time*, not just at build/test time — the Makefile's
+  library path only covers the test binary.
   (`dengjen-tts-go` doesn't have this limitation on Linux and macOS — it
   bakes an rpath in. Windows has no rpath equivalent; its consumers still
   need `libdengjen.dll` next to their built executable, or its directory
   on `PATH`. `dengjen-tts-go`'s Windows DLL also needs the
   [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
   on the target machine, since it's built with MSVC's default dynamic C
-  runtime — usually already present, but not guaranteed on a minimal
-  install.)
+  runtime.)
 - This is a thin wrapper: `Speak`'s callback shape mirrors the C API
   closely rather than offering a fully idiomatic Go redesign (channels,
   `context.Context`-driven cancellation).
@@ -110,5 +125,7 @@ if errors.Is(err, stt.ErrInvalidAudio) {
 }
 ```
 
-On Windows, put `stt/lib/windows_amd64` on `PATH` next to your executable's DLLs.
+A `Recognizer` runs one call at a time; `Close` waits for a running `Recognize`, and a call after
+`Close` returns `stt.ErrClosed`.
 
+On Windows, put `stt/lib/windows_amd64` on `PATH` next to your executable's DLLs.
