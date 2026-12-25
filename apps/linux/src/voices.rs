@@ -1,7 +1,7 @@
 //! Where installed Piper voices live and which of them are complete.
 
 use std::fmt;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use dengjen_voices::{resolve_voices_dir, PIPER_MODEL_TYPE, VOICES_DIR_ENV};
@@ -68,7 +68,12 @@ pub fn list_voices(voices_dir: &Path) -> Result<Vec<String>, UnreadableVoices> {
         .filter_map(|entry| {
             entry
                 .inspect_err(|error| {
-                    eprintln!("skipping an entry of {}: {error}", folder.display());
+                    // Unlike `eprintln!`, a failed stderr write does not panic.
+                    let _ = writeln!(
+                        io::stderr(),
+                        "skipping an entry of {}: {error}",
+                        folder.display()
+                    );
                 })
                 .ok()
         })
