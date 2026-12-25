@@ -8,7 +8,9 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,12 +48,23 @@ final class SpeakTrampoline {
                 Arena.global());
   }
 
+  private static final ThreadLocal<Deque<SpeakTrampoline>> RUNNING_HANDLERS =
+      ThreadLocal.withInitial(ArrayDeque::new);
+
   private final SynthesisEventHandler handler;
   private final long id;
+  private Voice voice;
+  private boolean closedOwnVoice;
 
   private SpeakTrampoline(SynthesisEventHandler handler, long id) {
     this.handler = handler;
     this.id = id;
+  }
+
+  /** Names the voice this call runs on; must precede the native call. */
+  SpeakTrampoline on(Voice voice) {
+    this.voice = voice;
+    return this;
   }
 
   static SpeakTrampoline create(SynthesisEventHandler handler) {
@@ -77,6 +90,36 @@ final class SpeakTrampoline {
     }
   }
 
+  // Mirrors libdengjen: an unload from a callback silences only this thread's innermost call of
+  // that voice, which then ends without a FINISHED event.
+  static void voiceClosed(Voice voice) {
+    Deque<SpeakTrampoline> running = RUNNING_HANDLERS.get();
+    for (SpeakTrampoline call : running) {
+      if (call.voice == voice) {
+        call.closedOwnVoice = true;
+        break;
+      }
+    }
+    forgetThreadWithoutHandlers(running);
+  }
+
+  private static void forgetThreadWithoutHandlers(Deque<SpeakTrampoline> running) {
+    if (running.isEmpty()) {
+      RUNNING_HANDLERS.remove();
+    }
+  }
+
+  private boolean deliver(SynthesisEvent event) {
+    Deque<SpeakTrampoline> running = RUNNING_HANDLERS.get();
+    running.push(this);
+    try {
+      return handler.onEvent(event);
+    } finally {
+      running.pop();
+      forgetThreadWithoutHandlers(running);
+    }
+  }
+
   static byte invoke(MemorySegment eventSegment, MemorySegment userData) {
     SpeakTrampoline trampoline = null;
     boolean freed = false;
@@ -92,11 +135,10 @@ final class SpeakTrampoline {
       }
 
       boolean wantsMore =
-          trampoline.handler.onEvent(
-              new SynthesisEvent(decoded.type(), decoded.data(), decoded.error()));
+          trampoline.deliver(new SynthesisEvent(decoded.type(), decoded.data(), decoded.error()));
 
       boolean terminal = decoded.type() == EventType.FINISHED || decoded.type() == EventType.ERROR;
-      if (terminal || !wantsMore) {
+      if (terminal || !wantsMore || trampoline.closedOwnVoice) {
         trampoline.release();
       }
       return (byte) (wantsMore ? 0 : 1);

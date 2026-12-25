@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -121,6 +123,57 @@ class VoiceIntegrationTest {
       voice.close();
     }
     assertThat(releases[0]).isEqualTo(1);
+  }
+
+  @Test
+  void nonblockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir)
+      throws InterruptedException {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    CountDownLatch released = new CountDownLatch(1);
+    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
+    SpeakTrampoline.testCallReleased.set(released::countDown);
+    try {
+      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0, true);
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            voice.close();
+            return true;
+          });
+      assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      SpeakTrampoline.testCallReleased.set(prevHook);
+      voice.close();
+    }
+  }
+
+  @Test
+  void closingTheVoiceFromANestedCallStillFinishesTheOuterCall(@TempDir Path tempDir) {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+    List<EventType> outer = new ArrayList<>();
+    try {
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            outer.add(event.type());
+            if (event.type() == EventType.SPEECH) {
+              voice.speak(
+                  "Test.",
+                  params,
+                  nested -> {
+                    voice.close();
+                    return true;
+                  });
+            }
+            return true;
+          });
+    } finally {
+      voice.close();
+    }
+    assertThat(outer).containsExactly(EventType.SPEECH, EventType.FINISHED);
   }
 
   @Test

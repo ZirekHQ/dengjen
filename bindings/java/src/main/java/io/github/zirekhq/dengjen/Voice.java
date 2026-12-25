@@ -45,6 +45,7 @@ public final class Voice implements AutoCloseable {
       } catch (Throwable t) {
         throw new IllegalStateException("libdengjenUnloadDengjenVoice downcall failed", t);
       }
+      SpeakTrampoline.voiceClosed(this);
     } finally {
       lock.unlock();
     }
@@ -208,7 +209,7 @@ public final class Voice implements AutoCloseable {
 
   public void speak(String text, SynthesisParams params, SynthesisEventHandler handler) {
     MemorySegment voicePtr = requireOpenPtr();
-    SpeakTrampoline trampoline = SpeakTrampoline.create(handler);
+    SpeakTrampoline trampoline = SpeakTrampoline.create(handler).on(this);
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment cText = arena.allocateFrom(text);
       MemorySegment cParams =
@@ -217,10 +218,6 @@ public final class Voice implements AutoCloseable {
       MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
       Downcalls.run("libdengjenSpeak", DengjenLib.SPEAK, voicePtr, cText, cParams, outError);
       ErrorChecks.checkAndThrow(outError);
-      // A blocking call ends without a FINISHED event when its handler closed this voice.
-      if (!params.nonblocking()) {
-        trampoline.release();
-      }
     } catch (RuntimeException | Error t) {
       trampoline.release();
       throw t;
