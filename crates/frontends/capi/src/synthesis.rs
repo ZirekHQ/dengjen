@@ -192,25 +192,27 @@ fn stream_mode(mode: i32, token: &CancellationToken) -> Result<StreamMode, FfiEr
     }
 }
 
-/// Sends each chunk as a SPEECH event until the stream ends, fails, the host asks to stop or
-/// the voice is unloading; no chunk is synthesized once the unload has begun. A failure sends
-/// one ERROR event and ends the request. FINISHED follows the end of the stream and an unload,
-/// except when the host's callback unloaded the voice itself and may have freed its `user_data`.
+/// Sends each chunk as a SPEECH event until the stream ends or fails, the host asks to stop, or
+/// the voice is unloaded; a failure sends one ERROR. FINISHED follows the stream's end or an
+/// unload, unless the host's callback unloaded the voice and may have freed `user_data`.
 fn deliver(
     mut stream: impl Iterator<Item = DengjenResult<AudioSamples>>,
     sink: Sink,
     activity: &Activity,
     frame: &Frame,
 ) {
-    let flow = std::iter::from_fn(|| (!activity.is_closing()).then(|| stream.next()).flatten())
-        .try_for_each(|item| match item {
-            Ok(audio) if sink.send(SynthesisEvent::speech(audio.as_wave_bytes())) => {
-                ControlFlow::Continue(())
-            }
-            Ok(_) => ControlFlow::Break(()),
-            Err(error) => {
-                sink.send(SynthesisEvent::error(error.into()));
-                ControlFlow::Break(())
+    let stopped = || activity.is_closing() || frame.unloaded_from_own_callback();
+    let flow =
+        std::iter::from_fn(|| (!stopped()).then(|| stream.next()).flatten()).try_for_each(|item| {
+            match item {
+                Ok(audio) if sink.send(SynthesisEvent::speech(audio.as_wave_bytes())) => {
+                    ControlFlow::Continue(())
+                }
+                Ok(_) => ControlFlow::Break(()),
+                Err(error) => {
+                    sink.send(SynthesisEvent::error(error.into()));
+                    ControlFlow::Break(())
+                }
             }
         });
     if flow.is_continue() && !frame.unloaded_from_own_callback() {
@@ -286,6 +288,47 @@ mod tests {
             *lock_ignoring_poison(&types),
             vec![crate::events::synth_event::SYNTH_EVENT_FINISHED]
         );
+    }
+
+    extern "C" fn record_and_mark_unloaded(event: SynthesisEvent, user_data: *mut c_void) -> u8 {
+        crate::activity::mark_own_call_unloaded(usize::MAX - 1);
+        record_type(event, user_data)
+    }
+
+    #[test]
+    fn a_call_marked_unloaded_by_its_callback_synthesizes_no_further_chunk() {
+        let activity = Activity::new(usize::MAX - 1);
+        let frame = activity.frame();
+        let types = Mutex::new(Vec::<i32>::new());
+        let stream = (0..2).map(|_| Ok(AudioSamples::from(vec![0.1; 4])));
+        let sink = Sink {
+            callback: record_and_mark_unloaded,
+            user_data: UserData(std::ptr::from_ref(&types).cast_mut().cast()),
+        };
+        deliver(stream, sink, &activity, &frame);
+        assert_eq!(
+            *lock_ignoring_poison(&types),
+            vec![crate::events::synth_event::SYNTH_EVENT_SPEECH]
+        );
+    }
+
+    #[test]
+    fn a_finished_realtime_request_leaves_the_cancel_slot_empty() {
+        let slot = CancelSlot::default();
+        let claim = slot.claim(synth_mode::SYNTH_MODE_REALTIME);
+        assert!(lock_ignoring_poison(&slot.0).is_some());
+        drop(claim);
+        assert!(lock_ignoring_poison(&slot.0).is_none());
+    }
+
+    #[test]
+    fn an_earlier_request_ending_leaves_the_later_request_cancellable() {
+        let slot = CancelSlot::default();
+        let first = slot.claim(synth_mode::SYNTH_MODE_REALTIME);
+        let second = slot.claim(synth_mode::SYNTH_MODE_REALTIME);
+        drop(first);
+        slot.cancel();
+        assert!(second.token.is_cancelled());
     }
 
     #[test]

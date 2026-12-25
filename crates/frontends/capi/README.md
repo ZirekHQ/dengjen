@@ -17,14 +17,14 @@ A `DengjenVoice *` is an opaque token, not an address: never dereference it. A c
 
 ## Unloading a voice
 
-`libdengjenUnloadDengjenVoice` removes the voice, stops its running synthesis and waits until no call on it runs on another thread. This includes blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`). A running `libdengjenSpeakToFile` is not stopped: the unload waits for it to write its whole file. While waiting, it finishes the voice's unstarted requests on a temporary thread: each one synthesizes nothing and sends one FINISHED. So a callback can unload another voice while every delivery thread is busy. If that thread cannot be started, such an unload can still deadlock.
+`libdengjenUnloadDengjenVoice` removes the voice, stops its running synthesis and waits until no call on it runs on another thread. This includes blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`). A running `libdengjenSpeakToFile` is not stopped: the unload waits for it to write its whole file. While waiting, it finishes the voice's unstarted requests on a temporary thread: each one synthesizes nothing and sends one FINISHED, or one ERROR if its synthesis mode is invalid. So a callback can unload another voice while every delivery thread is busy. If that thread cannot be started, such an unload can still deadlock.
 
 It does not wait in two cases, and logs a warning in the second:
 
 - The unload runs inside a call on the same voice, such as from that voice's callback. The voice stops delivering chunks, and its resources are freed when that call returns. That request sends no further event, not even FINISHED or ERROR: a failure after the unload is logged as a warning instead.
 - Waiting would close a cycle of unloads between callbacks (A's unloads B while B's unloads A, or any longer chain). Keep the `user_data` of each nonblocking synthesis alive until its last event.
 
-Unloading a handle that is not loaded, including a second unload of the same handle, does nothing and logs a warning. NULL does nothing. A panic inside the unload stops it and does not reach the caller; Rust prints the panic to stderr.
+Unloading a handle that is not loaded, including a second unload of the same handle, does not wait, even while the first unload is still waiting. It logs a warning, except inside a call on that voice, where it stops that request's further events as described above. NULL does nothing. A panic inside the unload stops it and does not reach the caller; Rust prints the panic to stderr.
 
 ## Logging
 

@@ -6,7 +6,8 @@
  * - libdengjenUnloadDengjenVoice stops the voice's speak requests at their next chunk and waits
  *   until no call runs on it, blocking calls included. A running libdengjenSpeakToFile is not
  *   stopped: the unload waits for its whole file. Afterwards every function reports
- *   INVALID_HANDLE for that handle, and unloading it again does nothing.
+ *   INVALID_HANDLE for that handle. Unloading it again does not wait, but inside a callback of
+ *   the voice it still ends that request's events.
  * - Two unloads do not wait: one from a callback of the same voice, and one that closes a cycle
  *   of unloads from callbacks (A's unloads B while B's unloads A, or any longer chain). Keep the
  *   user_data of each nonblocking synthesis on that voice alive until its last event.

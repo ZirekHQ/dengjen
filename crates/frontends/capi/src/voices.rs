@@ -1,7 +1,7 @@
 //! Voice handles: opaque tokens looked up in a registry, so a stale handle is reported instead
 //! of dereferenced.
 
-use crate::activity::{Activity, Running};
+use crate::activity::{mark_own_call_unloaded, Activity, Running};
 use crate::errors::FfiError;
 use crate::synthesis::CancelSlot;
 use dengjen_core::lock_ignoring_poison;
@@ -80,6 +80,8 @@ pub(crate) fn unload(handle: *mut DengjenVoice) {
             voice.cancel.cancel();
             voice.activity.close_and_wait();
         }
+        // Another thread's unload may have removed the voice whose callback is running here.
+        None if mark_own_call_unloaded(handle.addr()) => {}
         None => tracing::warn!("ignoring an unload of a voice handle that is not loaded"),
     }
 }

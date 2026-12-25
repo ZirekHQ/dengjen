@@ -140,6 +140,12 @@ impl Drop for Running {
     }
 }
 
+/// Marks this thread's innermost call of voice `token` as unloaded; false when the thread is
+/// inside none.
+pub(crate) fn mark_own_call_unloaded(token: usize) -> bool {
+    frames::mark_innermost_unloaded(token)
+}
+
 /// This thread's place inside a call of one voice, removed on drop. Not `Send`: it names a
 /// position in the current thread's stack of frames.
 pub(crate) struct Frame {
@@ -200,19 +206,25 @@ mod frames {
 
     /// Marks the innermost frame of voice `token` as unloaded; false when there is none.
     pub(super) fn mark_innermost_unloaded(token: usize) -> bool {
-        FRAMES.with_borrow_mut(|frames| {
-            frames
-                .iter_mut()
-                .rev()
-                .find(|frame| frame.token == token)
-                .map(|frame| frame.unloaded = true)
-                .is_some()
-        })
+        // A thread whose locals are already destroyed is inside no call.
+        FRAMES
+            .try_with(|frames| {
+                frames
+                    .borrow_mut()
+                    .iter_mut()
+                    .rev()
+                    .find(|frame| frame.token == token)
+                    .map(|frame| frame.unloaded = true)
+                    .is_some()
+            })
+            .unwrap_or(false)
     }
 
     /// The voices whose calls enclose this thread's current position.
     pub(super) fn voices() -> Vec<usize> {
-        FRAMES.with_borrow(|frames| frames.iter().map(|frame| frame.token).collect())
+        FRAMES
+            .try_with(|frames| frames.borrow().iter().map(|frame| frame.token).collect())
+            .unwrap_or_default()
     }
 }
 
