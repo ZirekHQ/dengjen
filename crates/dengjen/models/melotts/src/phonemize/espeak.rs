@@ -1,36 +1,23 @@
-#[cfg(not(feature = "espeak"))]
-pub(super) use disabled::espeak_phone_tone_pairs;
-#[cfg(feature = "espeak")]
-pub(super) use enabled::espeak_phone_tone_pairs;
+//! eSpeak phones: one entry per sentence, without a tone.
+
+use crate::phone_sequence::PhoneTone;
+use dengjen_tts_core::DengjenResult;
 
 #[cfg(feature = "espeak")]
-mod enabled {
-    use dengjen_tts_core::DengjenResult;
+pub(super) fn sentences(text: &str, voice: &str) -> DengjenResult<Vec<Vec<PhoneTone>>> {
+    use crate::phone_sequence::NO_TONE;
+    use dengjen_phonemizer::{phonemize, Backend};
 
-    pub(crate) fn espeak_phone_tone_pairs(
-        text: &str,
-        voice: &str,
-    ) -> DengjenResult<Vec<Vec<(String, String)>>> {
-        let sentences =
-            dengjen_phonemizer::phonemize(dengjen_phonemizer::Backend::Espeak, text, voice)?;
-        Ok(sentences
-            .to_vec()
-            .into_iter()
-            .map(|sentence| vec![(sentence, "_".to_string())])
-            .collect())
-    }
+    Ok(phonemize(Backend::Espeak, text, voice)?
+        .to_vec()
+        .into_iter()
+        .map(|sentence| vec![(sentence, NO_TONE.to_string())])
+        .collect())
 }
 
 #[cfg(not(feature = "espeak"))]
-mod disabled {
-    use dengjen_tts_core::{DengjenError, DengjenResult};
-
-    pub(crate) fn espeak_phone_tone_pairs(
-        _text: &str,
-        _voice: &str,
-    ) -> DengjenResult<Vec<Vec<(String, String)>>> {
-        Err(DengjenError::PhonemizationError(
-            "MeloTTS espeak phonemization requires the `espeak` feature (GPL-3.0-or-later, via espeak-ng), but it is disabled".to_string(),
-        ))
-    }
+pub(super) fn sentences(_text: &str, _voice: &str) -> DengjenResult<Vec<Vec<PhoneTone>>> {
+    Err(dengjen_tts_core::DengjenError::PhonemizationError(
+        "MeloTTS espeak phonemization requires the `espeak` feature (GPL-3.0-or-later, via espeak-ng), but it is disabled".to_string(),
+    ))
 }

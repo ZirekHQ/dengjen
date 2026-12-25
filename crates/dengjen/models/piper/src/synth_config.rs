@@ -1,3 +1,5 @@
+//! Piper's three synthesis scales and their conversion to the generic parameter map.
+
 use dengjen_tts_core::SynthesisConfig;
 use std::collections::HashMap;
 

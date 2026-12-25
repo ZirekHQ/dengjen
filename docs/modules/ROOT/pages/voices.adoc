@@ -47,6 +47,11 @@ only manifests with `"streaming": true` ship the split `encoder.onnx`/`decoder.o
 `VitsStreamingModel` needs (see `crates/dengjen/models/piper/src/lib.rs`); other Piper voices
 load as the standard single-file `VitsModel` and only support the `lazy`, `parallel` and `batched` modes.
 
+Each Piper network must be one regular file in its own folder. For a voice loaded from its config,
+that is the config's folder; for `VitsModel::new`, the folder of the network path passed in. The
+voice fails to load when a network leads out of that folder through a symlink, keeps its weights in
+a separate file (`.onnx.data`), or is in the ORT format (usually `.ort`), whatever its file name.
+
 == Kokoro
 
 Kokoro voices have no `inference` block at all — `crates/dengjen/models/kokoro/src/config.rs`
@@ -79,6 +84,10 @@ MeloTTS's `inference` block mirrors Piper's shape but with `noise_scale_w` inste
 the perceptual effect of each knob is the same as described above. The phonemizer is chosen per
 voice manifest (`{"type": "espeak", "voice": "..."}` or `{"type": "pinyin", "model_dir": "..."}`)
 rather than being a separate `phoneme_type` field like Piper's.
+
+The network must be one regular file inside the voice directory. The voice fails to load when the
+network keeps its weights in a separate file (`.onnx.data`) or is in the ORT format (usually
+`.ort`), whatever its file name. See xref:usage.adoc[Usage] for the path rules.
 
 MeloTTS models don't override `stream_synthesis`, so they fall back to the `DengjenModel` trait's
 default, which returns `DengjenError::UnsupportedOperation` (`unimplemented` over gRPC) for

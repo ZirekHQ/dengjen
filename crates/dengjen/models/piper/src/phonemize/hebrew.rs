@@ -1,3 +1,5 @@
+//! Hebrew text to phonemes with a Nakdimon diacritizer model.
+
 #[cfg(not(feature = "hebrew"))]
 pub(super) use disabled::Hebrew;
 #[cfg(feature = "hebrew")]

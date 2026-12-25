@@ -1,9 +1,12 @@
+//! The voice config file and the choices it makes for a voice.
+
 use crate::synth_config::PiperSynthesisConfig;
 use dengjen_phonemizer::{backend_for, Backend};
 use dengjen_tts_core::{DengjenError, DengjenResult};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize, Default)]
@@ -105,243 +108,80 @@ impl ModelConfig {
     fn routes_to_kurmanji(&self) -> bool {
         self.espeak.voice == "ku" && self.espeak_backend() == Backend::Edeng
     }
-}
 
-pub(crate) fn load_model_config(
-    config_path: &Path,
-) -> DengjenResult<(ModelConfig, PiperSynthesisConfig)> {
-    let file = File::open(config_path).map_err(|why| {
-        DengjenError::FailedToLoadResource(format!(
-            "Failed to load model config: `{}`. Caused by: `{}`",
-            config_path.display(),
-            why
-        ))
-    })?;
-    let model_config: ModelConfig = serde_json::from_reader(file).map_err(|why| {
-        DengjenError::FailedToLoadResource(format!(
-            "Failed to parse model config from file: `{}`. Caused by: `{}`",
-            config_path.display(),
-            why
-        ))
-    })?;
-    let synth_config = PiperSynthesisConfig {
-        speaker: None,
-        noise_scale: model_config.inference.noise_scale,
-        length_scale: model_config.inference.length_scale,
-        noise_w: model_config.inference.noise_w,
-    };
-    Ok((model_config, synth_config))
-}
+    /// Reads the voice config at `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`DengjenError::FailedToLoadResource`] if the file cannot be read or is not a voice config.
+    pub(crate) fn load(path: &Path) -> DengjenResult<Self> {
+        let file = File::open(path).map_err(|cause| {
+            DengjenError::FailedToLoadResource(format!(
+                "Failed to load model config: `{}`. Caused by: `{cause}`",
+                path.display()
+            ))
+        })?;
+        serde_json::from_reader(BufReader::new(file)).map_err(|cause| {
+            DengjenError::FailedToLoadResource(format!(
+                "Failed to parse model config from file: `{}`. Caused by: `{cause}`",
+                path.display()
+            ))
+        })
+    }
 
-/// Encodes a sentence as BOS, PAD, each matched phoneme id followed by PAD, then EOS.
-pub fn map_phonemes_to_ids(
-    phoneme_id_map: &HashMap<String, Vec<i64>>,
-    phonemes: &str,
-    pad_id: i64,
-    bos_id: i64,
-    eos_id: i64,
-) -> Vec<i64> {
-    encode_between(
-        &[bos_id, pad_id],
-        phoneme_id_map,
-        phonemes,
-        pad_id,
-        eos_id,
-        |_| true,
-    )
-}
-
-/// Whether upstream Piper pads after a pinyin symbol: tones and pauses only, never initials or
-/// finals.
-pub(crate) fn ends_pinyin_group(symbol: &str) -> bool {
-    matches!(
-        symbol,
-        "1" | "2"
-            | "3"
-            | "4"
-            | "5"
-            | "。"
-            | "."
-            | "？"
-            | "?"
-            | "！"
-            | "!"
-            | "—"
-            | "…"
-            | "、"
-            | "，"
-            | ","
-            | "："
-            | ":"
-            | "；"
-            | ";"
-            | " "
-    )
-}
-
-/// Encodes `phonemes` after `prefix`, then `eos_id`. A matched id is followed by `pad_id` when
-/// `pads_after` accepts the matched symbol.
-pub(crate) fn encode_between(
-    prefix: &[i64],
-    phoneme_id_map: &HashMap<String, Vec<i64>>,
-    phonemes: &str,
-    pad_id: i64,
-    eos_id: i64,
-    pads_after: fn(&str) -> bool,
-) -> Vec<i64> {
-    let mut longest_entry_by_first_char: HashMap<char, usize> = HashMap::new();
-    for entry in phoneme_id_map.keys() {
-        let mut entry_chars = entry.chars();
-        if let Some(first) = entry_chars.next() {
-            let len = 1 + entry_chars.count();
-            let slot = longest_entry_by_first_char.entry(first).or_insert(0);
-            *slot = (*slot).max(len);
+    /// The voice's own scales, with no speaker selected.
+    pub(crate) fn synthesis_defaults(&self) -> PiperSynthesisConfig {
+        PiperSynthesisConfig {
+            speaker: None,
+            noise_scale: self.inference.noise_scale,
+            length_scale: self.inference.length_scale,
+            noise_w: self.inference.noise_w,
         }
     }
-    let chars: Vec<char> = phonemes.chars().collect();
 
-    let mut phoneme_ids = Vec::with_capacity(prefix.len() + chars.len() * 2 + 1);
-    phoneme_ids.extend_from_slice(prefix);
-    let mut cursor = 0;
-    while let Some(current) = chars.get(cursor) {
-        let longest_entry = longest_entry_by_first_char
-            .get(current)
-            .copied()
-            .unwrap_or(0);
-        let widest = longest_entry.min(chars.len() - cursor);
+    pub(crate) fn default_speaker(&self) -> i64 {
+        self.default_speaker_id.unwrap_or(0)
+    }
 
-        let matched = (1..=widest).rev().find_map(|width| {
-            let candidate: String = chars.iter().skip(cursor).take(width).collect();
-            phoneme_id_map
-                .get(&candidate)
-                .and_then(|entry| entry.first().map(|&id| (width, id, pads_after(&candidate))))
-        });
-        match matched {
-            Some((width, id, padded)) => {
-                phoneme_ids.push(id);
-                if padded {
-                    phoneme_ids.push(pad_id);
-                }
-                cursor += width;
-            }
-            None => cursor += 1,
+    /// The language the network speaks, or 0 when the config selects none.
+    pub(crate) fn language_id(&self) -> i64 {
+        self.matched_language_id().unwrap_or(0)
+    }
+
+    /// Rejects a voice whose `language_id_map` offers several languages but selects none of them.
+    pub(crate) fn require_language_id(&self) -> DengjenResult<()> {
+        if self.language_id_map.len() > 1 && self.matched_language_id().is_none() {
+            return Err(DengjenError::InvalidConfiguration(
+                "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
+                    .to_string(),
+            ));
         }
+        Ok(())
     }
-    phoneme_ids.push(eos_id);
-    phoneme_ids
-}
 
-pub(crate) fn resolve_default_speaker_id(config: &ModelConfig) -> i64 {
-    config.default_speaker_id.unwrap_or(0)
-}
-
-fn matched_language_id(config: &ModelConfig) -> Option<i64> {
-    let piper_plus = config.piper_plus.as_ref();
-    let code = config.language.as_ref().map(|lang| lang.code.as_str());
-    let prefix = code
-        .and_then(|c| c.split_once(['_', '-']))
-        .map(|(prefix, _)| prefix);
-    piper_plus.and_then(|p| p.language_id).or_else(|| {
-        [
-            piper_plus.and_then(|p| p.language_family.as_deref()),
-            code,
-            prefix,
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|key| config.language_id_map.get(key).copied())
-    })
-}
-
-pub(crate) fn resolve_default_language_id(config: &ModelConfig) -> i64 {
-    matched_language_id(config).unwrap_or(0)
-}
-
-/// Rejects a voice whose `language_id_map` offers several languages but selects none of them.
-pub(crate) fn require_language_id(config: &ModelConfig) -> DengjenResult<()> {
-    if config.language_id_map.len() > 1 && matched_language_id(config).is_none() {
-        return Err(DengjenError::InvalidConfiguration(
-            "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
-                .to_string(),
-        ));
+    fn matched_language_id(&self) -> Option<i64> {
+        let piper_plus = self.piper_plus.as_ref();
+        let family = piper_plus.and_then(|plus| plus.language_family.as_deref());
+        let code = self
+            .language
+            .as_ref()
+            .map(|language| language.code.as_str());
+        let prefix = code
+            .and_then(|code| code.split_once(['_', '-']))
+            .map(|(prefix, _)| prefix);
+        piper_plus.and_then(|plus| plus.language_id).or_else(|| {
+            [family, code, prefix]
+                .into_iter()
+                .flatten()
+                .find_map(|key| self.language_id_map.get(key).copied())
+        })
     }
-    Ok(())
-}
 
-/// Resolves a PUA-mapped OpenJTalk character against `phoneme_id_map`, applying legacy v1.0
-/// (`css10_ja` 53-symbol) fallbacks for `N` variants, extended question markers, and devoiced
-/// vowels when the exact symbol is absent.
-///
-/// Shared by phonemization (`resolve_char_for_vocab`) and ID encoding (`encode_openjtalk`) so
-/// kept tokens and prosody rows cannot drift out of alignment.
-pub(crate) fn resolve_openjtalk_symbol(
-    phoneme_id_map: &HashMap<String, Vec<i64>>,
-    ch: char,
-) -> Option<(char, i64)> {
-    let exact = |target: char| -> Option<(char, i64)> {
-        let mut buf = [0_u8; 4];
-        let id = phoneme_id_map
-            .get(target.encode_utf8(&mut buf))
-            .and_then(|ids| ids.first().copied())?;
-        Some((target, id))
-    };
-    if let Some(hit) = exact(ch) {
-        return Some(hit);
+    pub(crate) fn language_code(&self) -> &str {
+        self.language
+            .as_ref()
+            .map_or(&self.espeak.voice, |language| &language.code)
     }
-    match ch {
-        '\u{E019}' | '\u{E01A}' | '\u{E01B}' | '\u{E01C}' => exact('N'),
-        '\u{E016}' | '\u{E017}' | '\u{E018}' => exact('?').or_else(|| exact('$')),
-        '?' => exact('$'),
-        'A' => exact('a'),
-        'I' => exact('i'),
-        'U' => exact('u'),
-        'E' => exact('e'),
-        'O' => exact('o'),
-        _ => None,
-    }
-}
-
-fn lookup_openjtalk_char(phoneme_id_map: &HashMap<String, Vec<i64>>, ch: char) -> Option<i64> {
-    resolve_openjtalk_symbol(phoneme_id_map, ch).map(|(_, id)| id)
-}
-
-/// Encodes an OpenJTalk token sequence without inter-phoneme `PAD` insertion.
-///
-/// OpenJTalk emits `^`, inline Kurihara accent markers (`[`, `]`, `#`), `pau` pauses (`_`), and
-/// sentence-final markers (`$`, `?`, `?!`, `?.`, `?~`) directly in the phoneme sequence.
-pub(crate) fn encode_openjtalk(
-    phoneme_id_map: &HashMap<String, Vec<i64>>,
-    phonemes: &str,
-    bos_id: i64,
-    eos_id: i64,
-) -> Vec<i64> {
-    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
-    let chars: Vec<char> = phonemes.chars().collect();
-    let starts_with_bos = chars.first() == Some(&'^');
-    let ends_with_eos = chars.len() > usize::from(starts_with_bos)
-        && chars
-            .last()
-            .is_some_and(|&c| matches!(c, '$' | '?' | '\u{E016}' | '\u{E017}' | '\u{E018}'));
-
-    let mut ids = Vec::with_capacity(chars.len() + 2);
-    if !starts_with_bos {
-        ids.push(bos_id);
-    }
-    for (idx, &ch) in chars.iter().enumerate() {
-        if idx == 0 && starts_with_bos {
-            ids.push(lookup_openjtalk_char(phoneme_id_map, '^').unwrap_or(bos_id));
-        } else if idx + 1 == chars.len() && ends_with_eos {
-            ids.push(lookup_openjtalk_char(phoneme_id_map, ch).unwrap_or(eos_id));
-        } else if let Some(id) = lookup_openjtalk_char(phoneme_id_map, ch) {
-            ids.push(id);
-        } else {
-            tracing::warn!(phoneme = %ch.escape_unicode(), "dropping a phoneme the voice cannot encode");
-        }
-    }
-    if !ends_with_eos {
-        ids.push(eos_id);
-    }
-    ids
 }
 
 #[cfg(test)]
@@ -520,66 +360,13 @@ mod tests {
         assert_eq!(config.pinyin_model_dir, Some(PathBuf::from("/models/g2pw")));
     }
 
-    fn single_char_phoneme_map() -> HashMap<String, Vec<i64>> {
-        HashMap::from([
-            ("^".to_string(), vec![1]),
-            ("$".to_string(), vec![2]),
-            ("_".to_string(), vec![3]),
-            ("a".to_string(), vec![4]),
-            ("b".to_string(), vec![5]),
-        ])
-    }
-
-    #[test]
-    fn map_phonemes_to_ids_wraps_with_bos_pad_and_eos() {
-        let map = single_char_phoneme_map();
-        let ids = map_phonemes_to_ids(&map, "ab", 3, 1, 2);
-        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
-    }
-
-    #[test]
-    fn map_phonemes_to_ids_skips_unknown_chars() {
-        let map = single_char_phoneme_map();
-        let ids = map_phonemes_to_ids(&map, "azb", 3, 1, 2);
-        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
-    }
-
-    #[test]
-    fn map_phonemes_to_ids_skips_an_entry_with_an_empty_id_list_instead_of_panicking() {
-        let mut map = single_char_phoneme_map();
-        map.insert("z".to_string(), vec![]);
-        let ids = map_phonemes_to_ids(&map, "azb", 3, 1, 2);
-        assert_eq!(ids, vec![1, 3, 4, 3, 5, 3, 2]);
-    }
-
-    #[test]
-    fn map_phonemes_to_ids_greedily_matches_multi_char_cluster_over_single_chars() {
-        let mut map = single_char_phoneme_map();
-        map.insert("aɪ".to_string(), vec![161]);
-        map.insert("ɪ".to_string(), vec![99]);
-        let ids = map_phonemes_to_ids(&map, "aɪ", 3, 1, 2);
-        assert_eq!(ids, vec![1, 3, 161, 3, 2]);
-    }
-
-    #[test]
-    fn map_phonemes_to_ids_matches_correctly_when_key_lengths_vary_by_starting_character() {
-        let map = HashMap::from([
-            ("aaaaaaaaaa".to_string(), vec![1]),
-            ("b".to_string(), vec![2]),
-            ("ba".to_string(), vec![3]),
-        ]);
-        let ids = map_phonemes_to_ids(&map, "ba", 0, 100, 200);
-
-        assert_eq!(ids, vec![100, 0, 3, 0, 200]);
-    }
-
     #[test]
     fn resolve_default_speaker_id_uses_configured_value() {
         let config = ModelConfig {
             default_speaker_id: Some(7),
             ..Default::default()
         };
-        assert_eq!(resolve_default_speaker_id(&config), 7);
+        assert_eq!(config.default_speaker(), 7);
     }
 
     #[test]
@@ -588,7 +375,7 @@ mod tests {
             default_speaker_id: None,
             ..Default::default()
         };
-        assert_eq!(resolve_default_speaker_id(&config), 0);
+        assert_eq!(config.default_speaker(), 0);
     }
 
     #[test]
@@ -606,7 +393,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stamped.effective_phoneme_type(), PhonemeType::Openjtalk);
-        assert_eq!(resolve_default_language_id(&stamped), 4);
+        assert_eq!(stamped.language_id(), 4);
 
         let from_map: ModelConfig = serde_json::from_str(
             r#"{
@@ -618,29 +405,8 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(resolve_default_language_id(&from_map), 3);
-        assert_eq!(resolve_default_language_id(&ModelConfig::default()), 0);
-    }
-
-    #[test]
-    fn encode_openjtalk_preserves_inline_markers_and_applies_v1_vocab_fallbacks() {
-        let v10_map = HashMap::from([
-            ("_".to_string(), vec![0]),
-            ("^".to_string(), vec![1]),
-            ("$".to_string(), vec![2]),
-            ("?".to_string(), vec![3]),
-            ("[".to_string(), vec![5]),
-            ("k".to_string(), vec![20]),
-            ("o".to_string(), vec![11]),
-            ("N".to_string(), vec![17]),
-            ("u".to_string(), vec![9]),
-        ]);
-        // ^ k [ o N_ng U ?!  ->  [1, 20, 5, 11, 17, 9, 3] with no inter-phoneme PAD (0)
-        let ids = encode_openjtalk(&v10_map, "^k[o\u{E01B}U\u{E016}", 1, 2);
-        assert_eq!(ids, vec![1, 20, 5, 11, 17, 9, 3]);
-
-        // Bare phoneme string without ^ / $ gets wrapped in bos_id and eos_id
-        assert_eq!(encode_openjtalk(&v10_map, "ko", 1, 2), vec![1, 20, 11, 2]);
+        assert_eq!(from_map.language_id(), 3);
+        assert_eq!(ModelConfig::default().language_id(), 0);
     }
 
     #[test]
@@ -652,10 +418,10 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        assert!(require_language_id(&with_map(&[])).is_ok());
-        assert!(require_language_id(&with_map(&[("ja", 0)])).is_ok());
+        assert!(with_map(&[]).require_language_id().is_ok());
+        assert!(with_map(&[("ja", 0)]).require_language_id().is_ok());
         assert!(matches!(
-            require_language_id(&with_map(&[("ja", 0), ("en", 1)])),
+            with_map(&[("ja", 0), ("en", 1)]).require_language_id(),
             Err(DengjenError::InvalidConfiguration(message)) if message.contains("language_id_map")
         ));
     }
@@ -663,7 +429,7 @@ mod tests {
     #[test]
     fn load_model_config_errors_when_file_does_not_exist() {
         let path = std::path::Path::new("/nonexistent-piper-config-xyz.json");
-        let result = load_model_config(path);
+        let result = ModelConfig::load(path);
         assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
     }
 
@@ -675,7 +441,7 @@ mod tests {
             std::process::id()
         ));
         std::fs::write(&path, b"{ not valid json").unwrap();
-        let result = load_model_config(&path);
+        let result = ModelConfig::load(&path);
         std::fs::remove_file(&path).ok();
         assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
     }

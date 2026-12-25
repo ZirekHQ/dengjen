@@ -1,80 +1,74 @@
+//! Pinyin phones: the initial and the finale of a syllable, both with its tone.
+
 #[cfg(not(feature = "pinyin"))]
-pub(super) use disabled::{create_pinyin_backend, pinyin_phone_tone_pairs, PinyinBackend};
+pub(super) use disabled::PinyinPhonemizer;
 #[cfg(feature = "pinyin")]
-pub(super) use enabled::{create_pinyin_backend, pinyin_phone_tone_pairs, PinyinBackend};
+pub(super) use enabled::PinyinPhonemizer;
 
 #[cfg(feature = "pinyin")]
 mod enabled {
+    use crate::phone_sequence::{PhoneTone, NO_TONE};
+    use dengjen_pinyin_phonemizer::{
+        create_pinyin_engine, text_to_pinyin_tokens, PinyinEngine, PinyinToken,
+    };
     use dengjen_tts_core::DengjenResult;
+    use std::path::Path;
 
-    pub(crate) type PinyinBackend = dengjen_pinyin_phonemizer::PinyinEngine;
+    pub(crate) struct PinyinPhonemizer(PinyinEngine);
 
-    pub(crate) fn create_pinyin_backend(
-        model_dir: &std::path::Path,
-    ) -> DengjenResult<PinyinBackend> {
-        dengjen_pinyin_phonemizer::create_pinyin_engine(model_dir)
+    impl PinyinPhonemizer {
+        pub(crate) fn load(model_dir: &Path) -> DengjenResult<Self> {
+            create_pinyin_engine(model_dir).map(Self)
+        }
+
+        pub(crate) fn sentences(&self, text: &str) -> DengjenResult<Vec<Vec<PhoneTone>>> {
+            Ok(text_to_pinyin_tokens(&self.0, text)?
+                .into_iter()
+                .map(|tokens| tokens.into_iter().flat_map(phones).collect())
+                .collect())
+        }
     }
 
-    pub(crate) fn pinyin_phone_tone_pairs(
-        engine: &PinyinBackend,
-        text: &str,
-    ) -> DengjenResult<Vec<Vec<(String, String)>>> {
-        let token_sentences = dengjen_pinyin_phonemizer::text_to_pinyin_tokens(engine, text)?;
-        Ok(token_sentences
-            .into_iter()
-            .map(|tokens| {
-                tokens
+    fn phones(token: PinyinToken) -> Vec<PhoneTone> {
+        match token {
+            PinyinToken::Syllable {
+                initial,
+                finale,
+                tone,
+            } => {
+                let initial = Some(initial).filter(|initial| !initial.is_empty());
+                initial
                     .into_iter()
-                    .flat_map(|token| match token {
-                        dengjen_pinyin_phonemizer::PinyinToken::Syllable {
-                            initial,
-                            finale,
-                            tone,
-                        } => {
-                            let tone_symbol = tone.to_string();
-                            let mut pairs = Vec::new();
-                            if !initial.is_empty() {
-                                pairs.push((initial, tone_symbol.clone()));
-                            }
-                            pairs.push((finale, tone_symbol));
-                            pairs
-                        }
-                        dengjen_pinyin_phonemizer::PinyinToken::Passthrough(s) => {
-                            vec![(s, "_".to_string())]
-                        }
-                        // `PinyinToken` is #[non_exhaustive]; a token kind this crate predates
-                        // yields no phones and no error.
-                        _ => Vec::new(),
-                    })
+                    .chain([finale])
+                    .map(|part| (part, tone.to_string()))
                     .collect()
-            })
-            .collect())
+            }
+            PinyinToken::Passthrough(text) => vec![(text, NO_TONE.to_string())],
+            _ => Vec::new(),
+        }
     }
 }
 
 #[cfg(not(feature = "pinyin"))]
 mod disabled {
+    use crate::phone_sequence::PhoneTone;
     use dengjen_tts_core::{DengjenError, DengjenResult};
+    use std::convert::Infallible;
+    use std::path::Path;
 
-    pub(crate) type PinyinBackend = ();
+    /// Cannot be created without the `pinyin` feature.
+    pub(crate) struct PinyinPhonemizer(Infallible);
 
-    pub(crate) fn create_pinyin_backend(
-        _model_dir: &std::path::Path,
-    ) -> DengjenResult<PinyinBackend> {
-        Err(missing_feature())
-    }
+    impl PinyinPhonemizer {
+        pub(crate) fn load(_model_dir: &Path) -> DengjenResult<Self> {
+            Err(DengjenError::PhonemizationError(
+                "MeloTTS pinyin phonemization requires the `pinyin` feature, but it is disabled"
+                    .to_string(),
+            ))
+        }
 
-    pub(crate) fn pinyin_phone_tone_pairs(
-        _engine: &PinyinBackend,
-        _text: &str,
-    ) -> DengjenResult<Vec<Vec<(String, String)>>> {
-        Err(missing_feature())
-    }
-
-    fn missing_feature() -> DengjenError {
-        DengjenError::PhonemizationError(
-            "MeloTTS pinyin phonemization requires the `pinyin` feature, but it is disabled"
-                .to_string(),
-        )
+        pub(crate) fn sentences(&self, _text: &str) -> DengjenResult<Vec<Vec<PhoneTone>>> {
+            match self.0 {}
+        }
     }
 }

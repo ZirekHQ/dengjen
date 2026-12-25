@@ -1,3 +1,5 @@
+//! Mandarin text to pinyin phonemes, with models from the voice folder.
+
 #[cfg(not(feature = "pinyin"))]
 pub(super) use disabled::Pinyin;
 #[cfg(feature = "pinyin")]

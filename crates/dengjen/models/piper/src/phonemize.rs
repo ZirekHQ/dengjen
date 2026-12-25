@@ -1,3 +1,6 @@
+//! Text to phonemes for every phoneme type except eSpeak, and the optional engines that need a
+//! model or a dictionary.
+
 use crate::config::{ModelConfig, PhonemeType};
 #[cfg(feature = "kurmanji")]
 use dengjen_phonemizer::Backend;
@@ -130,7 +133,7 @@ mod tests {
         ]);
         let ids = |text: &str| {
             let phonemes = dispatch(PhonemeType::Text, text).unwrap().unwrap();
-            crate::config::map_phonemes_to_ids(&map, &phonemes.sentences()[0], 3, 1, 2)
+            crate::encoding::map_phonemes_to_ids(&map, &phonemes.sentences()[0], 3, 1, 2)
         };
         assert_eq!(ids("\u{00E9}"), vec![1, 3, 4, 3, 5, 3, 2]);
         assert_eq!(ids("\u{00E9}"), ids("e\u{0301}"));

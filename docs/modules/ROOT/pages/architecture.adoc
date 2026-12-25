@@ -65,7 +65,7 @@ that adds prosody post-processing and parallel/batched dispatch.
 C4Component
     Container_Boundary(engine, "Synthesis engine") {
         Component(loader, "dengjen-voice-loader", "Rust crate", "Picks the model backend for a voice config")
-        Component(core, "dengjen-tts-core", "Rust crate", "Defines the DengjenModel trait and shared types (Audio, SynthesisConfig, DengjenError); loads Kokoro networks (load_network)")
+        Component(core, "dengjen-tts-core", "Rust crate", "Defines the DengjenModel trait and shared types (Audio, SynthesisConfig, DengjenError); loads each model's networks (load_network)")
         Component(base, "dengjen-core", "Rust crate", "Shared base: execution providers, poison-tolerant locks, reads that stay inside a folder")
         Component(synth, "DengjenSpeechSynthesizer", "Rust struct (dengjen-tts / synth crate)", "Wraps an inner DengjenModel; applies prosody and dispatches via a rayon thread pool")
         Component(piper, "dengjen-tts-piper", "Rust crate", "VitsModel / VitsStreamingModel")
@@ -86,7 +86,9 @@ C4Component
     Rel(kokoro, core, "Implements")
     Rel(melotts, core, "Implements")
     Rel(core, base, "Builds on")
+    Rel(piper, base, "Reads voice files via")
     Rel(kokoro, base, "Reads voice files via")
+    Rel(melotts, base, "Reads voice files via")
     Rel(synth, piper, "Wraps one model, e.g.")
     Rel(synth, audioops, "Post-processes via")
     Rel(piper, phonemizer, "Phonemizes via")
@@ -167,12 +169,12 @@ What differs per backend, and what a shared `Phonemizer` trait would have to
 paper over, is the adaptation from a phonemizer crate's output to that
 model's own phoneme representation:
 
-* Piper (`crates/dengjen/models/piper/src/lib.rs`) dispatches on the voice's
+* Piper (`crates/dengjen/models/piper/src/phonemize.rs`) dispatches on the voice's
   configured phoneme type, optionally diacritizes via libtashkeel first, and
   produces IPA strings shaped for its `phoneme_id_map`. It is the one model
   that can pin a backend (`kurmanji_use_espeak`).
 * MeloTTS (`crates/dengjen/models/melotts/src/phonemize.rs`) dispatches
-  through its own `PhonemizerBackend` enum and reshapes the engine output
+  through its own `Phonemizer` enum and reshapes the engine output
   into `(phone, tone)` pairs, a representation Piper and Kokoro don't use.
 * Kokoro (`crates/dengjen/models/kokoro/src/phonemize.rs`) derives its
   target language from the selected voice's name prefix and calls its own

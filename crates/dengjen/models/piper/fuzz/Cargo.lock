@@ -310,6 +310,7 @@ dependencies = [
 name = "dengjen-tts-piper"
 version = "5.1.0"
 dependencies = [
+ "dengjen-core",
  "dengjen-phonemizer",
  "dengjen-tts-core",
  "ndarray",

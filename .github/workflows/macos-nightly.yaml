@@ -69,6 +69,33 @@ jobs:
       - name: cargo test (voice manager and its C API)
         run: cargo test -p dengjen-voices -p libdengjen-voices --no-fail-fast
 
+  piper:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: install libclang
+        run: |
+          brew install llvm
+          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
+      - name: Stage the eSpeak-ng data built from source
+        run: |
+          bash scripts/stage-espeak-data.sh "$RUNNER_TEMP/espeak"
+          echo "DENGJEN_ESPEAKNG_DATA_DIRECTORY=$RUNNER_TEMP/espeak" >> "$GITHUB_ENV"
+      - name: cargo test (confined file reads)
+        run: cargo test -p dengjen-core --no-fail-fast
+      - name: cargo test (voice config and network loading)
+        run: cargo test -p dengjen-tts-core --features ort-providers --no-fail-fast
+      - name: cargo test (dengjen-tts-piper, hebrew and pinyin features enabled)
+        run: cargo test -p dengjen-tts-piper --no-default-features --features espeak,tashkeel,hebrew,pinyin --no-fail-fast
+      - name: cargo test (dengjen-tts-piper, espeak feature disabled)
+        run: cargo test -p dengjen-tts-piper --no-default-features --features tashkeel --no-fail-fast
+
   natives:
     permissions:
       contents: read
