@@ -38,7 +38,9 @@ fn providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
 
 #[cfg(not(any(all(target_os = "android", feature = "nnapi"), target_os = "ios")))]
 fn providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
-    vec![ort::ep::CPU::default().build()]
+    let mut providers = dengjen_core::execution_providers();
+    providers.push(ort::ep::CPU::default().build());
+    providers
 }
 
 fn describe(error: &RuntimeSetupError) -> String {
@@ -120,3 +122,16 @@ mod library {
 
 #[cfg(feature = "ort-dylib")]
 pub(crate) use library::set_path as set_library_path;
+
+#[cfg(all(
+    test,
+    not(any(all(target_os = "android", feature = "nnapi"), target_os = "ios"))
+))]
+mod tests {
+    #[test]
+    fn desktop_registers_the_feature_selected_providers_and_the_cpu() {
+        let feature_selected = dengjen_core::execution_providers().len();
+
+        assert_eq!(super::providers().len(), feature_selected + 1);
+    }
+}
