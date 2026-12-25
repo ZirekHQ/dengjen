@@ -1,5 +1,8 @@
 package io.github.zirekhq.dengjen;
 
+import java.util.Arrays;
+
+/** Error codes of {@code libdengjen-stt}; an unknown code maps to {@link #UNKNOWN}. */
 public enum SttErrorCode {
   PANIC(-1),
   INVALID_HANDLE(-1000),
@@ -25,11 +28,6 @@ public enum SttErrorCode {
   }
 
   static SttErrorCode fromCode(int code) {
-    for (SttErrorCode value : values()) {
-      if (value.code == code) {
-        return value;
-      }
-    }
-    return UNKNOWN;
+    return Arrays.stream(values()).filter(value -> value.code == code).findFirst().orElse(UNKNOWN);
   }
 }

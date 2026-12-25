@@ -5,65 +5,52 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
-import java.util.HexFormat;
+import java.util.Optional;
 
+/**
+ * Finds {@code libdengjen}: the {@code dengjen.native.library.path} override as is, else the
+ * classpath copy for this platform, extracted into a per-user directory only that user can open.
+ */
 final class NativeLibraryLoader {
+  static final String PATH_PROPERTY = "dengjen.native.library.path";
+
   private NativeLibraryLoader() {}
 
-  /** Classpath resource names use `/` on every platform, unlike {@code File.separator}. */
-  private static final String RESOURCE_PATH_DELIMITER = "/";
-
-  private static final String OWNER_ONLY_MODE = "rwx------";
-
-  private static final FileAttribute<?>[] OWNER_ONLY_PERMISSIONS =
-      FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-          ? new FileAttribute<?>[] {
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
-          }
-          : new FileAttribute<?>[0];
-
   static SymbolLookup load() {
-    String override = System.getProperty("dengjen.native.library.path");
-    if (override != null) {
-      return SymbolLookup.libraryLookup(Path.of(override), Arena.global());
-    }
+    Path library =
+        Optional.ofNullable(System.getProperty(PATH_PROPERTY))
+            .map(Path::of)
+            .orElseGet(NativeLibraryLoader::extractBundled);
+    return SymbolLookup.libraryLookup(library, Arena.global());
+  }
+
+  private static Path extractBundled() {
     String classifier =
         NativePlatform.classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
-    String libraryName = System.mapLibraryName("libdengjen");
-
-    String resourcePath = String.join(RESOURCE_PATH_DELIMITER, "natives", classifier, libraryName);
-    Path extracted;
+    String resourcePath = "natives/" + classifier + "/" + System.mapLibraryName("libdengjen");
     try {
-      extracted = extractResource(resourcePath, NativeLibraryLoader.class.getClassLoader());
+      return extractResource(resourcePath, NativeLibraryLoader.class.getClassLoader());
     } catch (IOException e) {
       throw new UncheckedIOException("failed to extract native library " + resourcePath, e);
     }
-    return SymbolLookup.libraryLookup(extracted, Arena.global());
   }
 
   static Path extractResource(String resourcePath, ClassLoader loader) throws IOException {
     return extractResource(resourcePath, loader, extractionDirectory());
   }
 
+  /** Extracts under a name that starts with the content's digest, reusing a matching copy. */
   static Path extractResource(String resourcePath, ClassLoader loader, Path directory)
       throws IOException {
     byte[] content = readResource(resourcePath, loader);
     String hash = sha256Hex(content);
     Path target = directory.resolve(hash + "-" + resourcePath.replace('/', '_'));
-    if (Files.isRegularFile(target) && sha256Hex(Files.readAllBytes(target)).equals(hash)) {
-      return target;
+    if (!(Files.isRegularFile(target) && sha256Hex(Files.readAllBytes(target)).equals(hash))) {
+      PrivateFiles.writeAtomically(content, directory, target);
     }
-    writeAtomically(content, directory, target);
     return target;
   }
 
@@ -78,23 +65,19 @@ final class NativeLibraryLoader {
   /** Writes {@code content} as {@code directory/fileName} unless that file already holds it. */
   static Path writeInto(byte[] content, Path directory, String fileName) throws IOException {
     Path target = directory.resolve(fileName);
-    if (Files.isRegularFile(target) && Arrays.equals(Files.readAllBytes(target), content)) {
-      return target;
+    if (!(Files.isRegularFile(target) && Arrays.equals(Files.readAllBytes(target), content))) {
+      PrivateFiles.writeAtomically(content, directory, target);
     }
-    writeAtomically(content, directory, target);
     return target;
   }
 
+  /** An owner-only directory inside the checked per-user extraction directory. */
   static Path privateSubdirectory(String name) throws IOException {
-    Path directory = extractionDirectory().resolve(name);
-    FileAttribute<?>[] dirAttrs =
-        OWNER_ONLY_PERMISSIONS.length == 0
-            ? new FileAttribute<?>[0]
-            : new FileAttribute<?>[] {
-              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(OWNER_ONLY_MODE))
-            };
-    Files.createDirectories(directory, dirAttrs);
-    return directory;
+    return PrivateFiles.createDirectories(extractionDirectory().resolve(name));
+  }
+
+  static String sha256Hex(byte[] content) {
+    return PrivateFiles.hex(PrivateFiles.sha256().digest(content));
   }
 
   private static byte[] readResource(String resourcePath, ClassLoader loader) throws IOException {
@@ -112,61 +95,34 @@ final class NativeLibraryLoader {
     }
   }
 
-  private static void writeAtomically(byte[] content, Path directory, Path target)
-      throws IOException {
-    Path partial = Files.createTempFile(directory, "partial-", ".tmp", OWNER_ONLY_PERMISSIONS);
-    try {
-      Files.write(partial, content);
-      moveIntoPlace(partial, target);
-    } catch (IOException | RuntimeException e) {
-      Files.deleteIfExists(partial);
-      throw e;
-    }
-  }
-
+  /**
+   * {@code <tmpdir>/dengjen-native-<user>}. On POSIX file systems it must belong to the current
+   * user and carry mode {@code rwx------}, else extraction is refused.
+   */
   private static Path extractionDirectory() throws IOException {
     String user = System.getProperty("user.name", "unknown").replaceAll("[^A-Za-z0-9_.-]", "_");
-    Path directory = Path.of(System.getProperty("java.io.tmpdir"), "dengjen-native-" + user);
-    FileAttribute<?>[] dirAttrs =
-        OWNER_ONLY_PERMISSIONS.length == 0
-            ? new FileAttribute<?>[0]
-            : new FileAttribute<?>[] {
-              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(OWNER_ONLY_MODE))
-            };
-    Files.createDirectories(directory, dirAttrs);
-    if (OWNER_ONLY_PERMISSIONS.length > 0
-        && (!ownedByCurrentUser(directory)
-            || !Files.getPosixFilePermissions(directory)
-                .equals(PosixFilePermissions.fromString(OWNER_ONLY_MODE)))) {
+    Path directory =
+        PrivateFiles.createDirectories(
+            Path.of(System.getProperty("java.io.tmpdir"), "dengjen-native-" + user));
+    if (PrivateFiles.isPosix() && !isPrivate(directory)) {
       throw new IOException(
           "refusing to extract native library into " + directory + ": not private to " + user);
     }
     return directory;
   }
 
-  private static void moveIntoPlace(Path partial, Path target) throws IOException {
-    try {
-      Files.move(
-          partial, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
-    }
+  private static boolean isPrivate(Path directory) throws IOException {
+    return ownedByCurrentUser(directory)
+        && Files.getPosixFilePermissions(directory).equals(PrivateFiles.OWNER_ONLY_DIRECTORY);
   }
 
+  /** Compares the directory's owner with that of a file this process creates in it. */
   private static boolean ownedByCurrentUser(Path directory) throws IOException {
-    Path probe = Files.createTempFile(directory, "owner-", ".probe", OWNER_ONLY_PERMISSIONS);
+    Path probe = PrivateFiles.createTempFile(directory, "owner-", ".probe");
     try {
       return Files.getOwner(directory).equals(Files.getOwner(probe));
     } finally {
       Files.deleteIfExists(probe);
-    }
-  }
-
-  static String sha256Hex(byte[] content) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 unavailable", e);
     }
   }
 }

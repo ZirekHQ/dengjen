@@ -3,243 +3,300 @@ package io.github.zirekhq.dengjen;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.ref.Cleaner;
 import java.lang.ref.Reference;
 import java.util.Optional;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
+/**
+ * A loaded voice. Every method may run on any thread, concurrently with {@link #close()}: a call
+ * that loses the race throws {@code DengjenException(INVALID_HANDLE, "voice is closed")}. A voice
+ * that becomes unreachable without {@link #close()} is unloaded by a {@link Cleaner}.
+ */
 public final class Voice implements AutoCloseable {
-  private final ReentrantLock lock = new ReentrantLock();
-  private MemorySegment ptr;
+  private sealed interface State permits Open, Closed {}
 
-  private Voice(MemorySegment ptr) {
-    this.ptr = ptr;
+  private record Open(MemorySegment handle) implements State {}
+
+  private record Closed() implements State {}
+
+  @FunctionalInterface
+  private interface Body<T> {
+    T apply(MemorySegment handle, Arena arena, MemorySegment outError);
+  }
+
+  /** Test seam: gets the handle after every unload, from {@link #close()} or the cleaner. */
+  static final AtomicReference<Consumer<MemorySegment>> testCallUnloaded = new AtomicReference<>();
+
+  private static final Cleaner CLEANER = Cleaner.create();
+
+  /**
+   * The state the cleaner shares with the voice. It must not reach the {@code Voice}, or the voice
+   * never becomes unreachable; live requests do reach it, so a speaking voice is never cleaned.
+   */
+  private record Unloader(AtomicReference<State> state, Set<SpeakTrampoline> requests)
+      implements Runnable {
+    @Override
+    public void run() {
+      if (state.getAndSet(new Closed()) instanceof Open(MemorySegment handle)) {
+        try {
+          Native.run(
+              "libdengjenUnloadDengjenVoice",
+              () -> {
+                DengjenLib.get().unloadDengjenVoice.invokeExact(handle);
+              });
+        } finally {
+          SpeakTrampoline.releaseSilenced(requests);
+          Optional.ofNullable(testCallUnloaded.get()).ifPresent(hook -> hook.accept(handle));
+        }
+      }
+    }
+  }
+
+  private final Unloader unloader;
+  private final Cleaner.Cleanable cleanable;
+
+  private Voice(MemorySegment handle) {
+    this.unloader =
+        new Unloader(new AtomicReference<>(new Open(handle)), ConcurrentHashMap.newKeySet());
+    this.cleanable = CLEANER.register(this, unloader);
   }
 
   public static Voice load(String configPath) {
     OnnxRuntime.configure();
     try (Arena arena = Arena.ofConfined()) {
-      MemorySegment cPath = arena.allocateFrom(configPath);
+      MemorySegment path = arena.allocateFrom(configPath);
       MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      MemorySegment ptr;
-      try {
-        ptr = (MemorySegment) DengjenLib.LOAD_VOICE_FROM_CONFIG_PATH.invokeExact(cPath, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenLoadVoiceFromConfigPath downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
-      return new Voice(ptr);
+      MemorySegment handle =
+          Native.call(
+              "libdengjenLoadVoiceFromConfigPath",
+              () ->
+                  (MemorySegment)
+                      DengjenLib.get().loadVoiceFromConfigPath.invokeExact(path, outError));
+      DengjenException.throwIfSet(outError);
+      return new Voice(Native.requireNonNull(handle, "libdengjenLoadVoiceFromConfigPath"));
     }
   }
 
+  /**
+   * Unloads the voice once and releases the handlers of the requests it silences; a handler that
+   * closes its voice from a nested speak leaves the outer request to end. Later calls do nothing. A
+   * call made while the first is still unloading returns without waiting for it.
+   */
   @Override
   public void close() {
-    MemorySegment closingPtr;
-    lock.lock();
-    try {
-      closingPtr = ptr;
-      ptr = null;
-    } finally {
-      lock.unlock();
-    }
-    if (closingPtr == null) {
-      return;
-    }
-    // Keep `lock` released: the unload waits for running handlers, which take it to use this voice.
-    try {
-      DengjenLib.UNLOAD_DENGJEN_VOICE.invokeExact(closingPtr);
-    } catch (Throwable t) {
-      throw new IllegalStateException("libdengjenUnloadDengjenVoice downcall failed", t);
-    }
-    SpeakTrampoline.voiceClosed(this);
+    cleanable.clean();
   }
 
-  private MemorySegment requireOpenPtr() {
-    lock.lock();
-    try {
-      if (ptr == null) {
-        throw new DengjenException(ErrorCode.INVALID_HANDLE, "voice is closed");
-      }
-      return ptr;
-    } finally {
-      lock.unlock();
-    }
+  void track(SpeakTrampoline request) {
+    unloader.requests().add(request);
+  }
+
+  void untrack(SpeakTrampoline request) {
+    unloader.requests().remove(request);
   }
 
   public AudioInfo getAudioInfo() {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment cInfo = arena.allocate(DengjenLayouts.AUDIO_INFO);
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      try {
-        DengjenLib.GET_AUDIO_INFO.invokeExact(voicePtr, cInfo, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenGetAudioInfo downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
+    return withHandle((handle, arena, outError) -> {
+      MemorySegment info = arena.allocate(DengjenLayouts.AUDIO_INFO);
+      Native.run(
+          "libdengjenGetAudioInfo",
+          () -> {
+            DengjenLib.get().getAudioInfo.invokeExact(handle, info, outError);
+          });
+      DengjenException.throwIfSet(outError);
       return new AudioInfo(
-          cInfo.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_SAMPLE_RATE_OFFSET),
-          cInfo.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_NUM_CHANNELS_OFFSET),
-          cInfo.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_SAMPLE_WIDTH_OFFSET));
-    } finally {
-
-      Reference.reachabilityFence(this);
-    }
+          info.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_SAMPLE_RATE_OFFSET),
+          info.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_NUM_CHANNELS_OFFSET),
+          info.get(ValueLayout.JAVA_INT, DengjenLayouts.AUDIO_INFO_SAMPLE_WIDTH_OFFSET));
+    });
   }
 
   public PiperSynthConfig getDefaultSynthConfig() {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      MemorySegment cfgPtr;
-      try {
-        cfgPtr =
-            (MemorySegment)
-                DengjenLib.GET_PIPER_DEFAULT_SYNTH_CONFIG.invokeExact(voicePtr, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenGetPiperDefaultSynthConfig downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
-      MemorySegment cfg = cfgPtr.reinterpret(DengjenLayouts.PIPER_SYNTH_CONFIG.byteSize());
-      PiperSynthConfig result =
-          new PiperSynthConfig(
-              cfg.get(ValueLayout.JAVA_INT, DengjenLayouts.PIPER_SYNTH_CONFIG_SPEAKER_OFFSET),
-              cfg.get(
-                  ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_LENGTH_SCALE_OFFSET),
-              cfg.get(ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_SCALE_OFFSET),
-              cfg.get(ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_W_OFFSET));
-      try {
-        DengjenLib.FREE_PIPER_SYNTH_CONFIG.invokeExact(cfgPtr);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenFreePiperSynthConfig downcall failed", t);
-      }
-      return result;
-    } finally {
-      Reference.reachabilityFence(this);
-    }
+    MemorySegment config =
+        withHandle((handle, arena, outError) -> {
+          MemorySegment pointer =
+              Native.call(
+                  "libdengjenGetPiperDefaultSynthConfig",
+                  () ->
+                      (MemorySegment)
+                          DengjenLib.get()
+                              .getPiperDefaultSynthConfig
+                              .invokeExact(handle, outError));
+          DengjenException.throwIfSet(outError);
+          return Native.requireNonNull(pointer, "libdengjenGetPiperDefaultSynthConfig");
+        });
+    PiperSynthConfig result =
+        readSynthConfig(config.reinterpret(DengjenLayouts.PIPER_SYNTH_CONFIG.byteSize()));
+    Native.run(
+        "libdengjenFreePiperSynthConfig",
+        () -> {
+          DengjenLib.get().freePiperSynthConfig.invokeExact(config);
+        });
+    return result;
   }
 
   public void setSynthConfig(PiperSynthConfig config) {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment cfg = arena.allocate(DengjenLayouts.PIPER_SYNTH_CONFIG);
-      cfg.set(
-          ValueLayout.JAVA_INT, DengjenLayouts.PIPER_SYNTH_CONFIG_SPEAKER_OFFSET, config.speaker());
-      cfg.set(
-          ValueLayout.JAVA_FLOAT,
-          DengjenLayouts.PIPER_SYNTH_CONFIG_LENGTH_SCALE_OFFSET,
-          config.lengthScale());
-      cfg.set(
-          ValueLayout.JAVA_FLOAT,
-          DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_SCALE_OFFSET,
-          config.noiseScale());
-      cfg.set(
-          ValueLayout.JAVA_FLOAT,
-          DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_W_OFFSET,
-          config.noiseW());
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      try {
-        DengjenLib.SET_PIPER_SYNTH_CONFIG.invokeExact(voicePtr, cfg, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSetPiperSynthConfig downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
-    } finally {
-      Reference.reachabilityFence(this);
-    }
+    withHandle((handle, arena, outError) -> {
+      MemorySegment cConfig = writeSynthConfig(arena, config);
+      Native.run(
+          "libdengjenSetPiperSynthConfig",
+          () -> {
+            DengjenLib.get().setPiperSynthConfig.invokeExact(handle, cConfig, outError);
+          });
+      DengjenException.throwIfSet(outError);
+      return null;
+    });
   }
 
   public void setSynthesisParameter(String key, float value) {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
+    withHandle((handle, arena, outError) -> {
       MemorySegment cKey = arena.allocateFrom(key);
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      try {
-        DengjenLib.SET_SYNTHESIS_PARAMETER.invokeExact(voicePtr, cKey, value, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSetSynthesisParameter downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
-    } finally {
-      Reference.reachabilityFence(this);
-    }
+      Native.run(
+          "libdengjenSetSynthesisParameter",
+          () -> {
+            DengjenLib.get().setSynthesisParameter.invokeExact(handle, cKey, value, outError);
+          });
+      DengjenException.throwIfSet(outError);
+      return null;
+    });
   }
 
   public Optional<Float> getSynthesisParameter(String key) {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
+    return withHandle((handle, arena, outError) -> {
       MemorySegment cKey = arena.allocateFrom(key);
       MemorySegment outValue = arena.allocate(ValueLayout.JAVA_FLOAT);
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      boolean found;
-      try {
-        found =
-            (boolean)
-                DengjenLib.GET_SYNTHESIS_PARAMETER.invokeExact(voicePtr, cKey, outValue, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenGetSynthesisParameter downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
+      boolean found =
+          Native.call(
+              "libdengjenGetSynthesisParameter",
+              () ->
+                  (boolean)
+                      DengjenLib.get()
+                          .getSynthesisParameter
+                          .invokeExact(handle, cKey, outValue, outError));
+      DengjenException.throwIfSet(outError);
       return found ? Optional.of(outValue.get(ValueLayout.JAVA_FLOAT, 0)) : Optional.empty();
-    } finally {
-      Reference.reachabilityFence(this);
-    }
+    });
   }
 
   public boolean speakToFile(String text, SynthesisParams params, String outFilename) {
-    MemorySegment voicePtr = requireOpenPtr();
-    try (Arena arena = Arena.ofConfined()) {
+    return withHandle((handle, arena, outError) -> {
       MemorySegment cText = arena.allocateFrom(text);
       MemorySegment cOutFilename = arena.allocateFrom(outFilename);
-      MemorySegment cParams =
-          SynthesisParamsMarshaller.allocate(arena, params, MemorySegment.NULL, MemorySegment.NULL);
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      byte wrote;
-      try {
-        wrote =
-            (byte)
-                DengjenLib.SPEAK_TO_FILE.invokeExact(
-                    voicePtr, cText, cParams, cOutFilename, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSpeakToFile downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
+      MemorySegment cParams = params.toNative(arena, MemorySegment.NULL, MemorySegment.NULL);
+      byte wrote =
+          Native.call(
+              "libdengjenSpeakToFile",
+              () ->
+                  (byte)
+                      DengjenLib.get()
+                          .speakToFile
+                          .invokeExact(handle, cText, cParams, cOutFilename, outError));
+      DengjenException.throwIfSet(outError);
       return wrote != 0;
-    } finally {
-      Reference.reachabilityFence(this);
+    });
+  }
+
+  /**
+   * Speaks {@code text}, delivering each event to {@code handler}. The registration of {@code
+   * handler} ends on a terminal event, on a stop, on a handler failure, or when this voice closes.
+   * A handler that throws stops the request; a blocking speak then rethrows an {@link Error} as it
+   * is and wraps any other throwable in a {@code DengjenException(OPERATION_ERROR)}.
+   */
+  public void speak(String text, SynthesisParams params, SynthesisEventHandler handler) {
+    requireOpen();
+    SpeakTrampoline trampoline = SpeakTrampoline.create(handler, this);
+    try {
+      withHandle((handle, arena, outError) -> {
+        MemorySegment cText = arena.allocateFrom(text);
+        MemorySegment cParams =
+            params.toNative(arena, SpeakTrampoline.stubPointer(), trampoline.userData());
+        Native.run(
+            "libdengjenSpeak",
+            () -> {
+              DengjenLib.get().speak.invokeExact(handle, cText, cParams, outError);
+            });
+        DengjenException.throwIfSet(outError);
+        return null;
+      });
+    } catch (RuntimeException | Error e) {
+      trampoline.release();
+      throw e;
+    }
+    if (!params.nonblocking()) {
+      trampoline.handlerFailure().ifPresent(Voice::rethrowHandlerFailure);
     }
   }
 
-  public void speak(String text, SynthesisParams params, SynthesisEventHandler handler) {
-    MemorySegment voicePtr = requireOpenPtr();
-    SpeakTrampoline trampoline = SpeakTrampoline.create(handler).on(this);
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment cText = arena.allocateFrom(text);
-      MemorySegment cParams =
-          SynthesisParamsMarshaller.allocate(
-              arena, params, SpeakTrampoline.stubPointer(), trampoline.userData());
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      Downcalls.run("libdengjenSpeak", DengjenLib.SPEAK, voicePtr, cText, cParams, outError);
-      ErrorChecks.checkAndThrow(outError);
-    } catch (RuntimeException | Error t) {
-      trampoline.release();
-      throw t;
-    } finally {
-      Reference.reachabilityFence(this);
+  private static void rethrowHandlerFailure(Throwable failure) {
+    if (failure instanceof Error error) {
+      throw error;
     }
+    throw failure instanceof Exception exception
+        ? DengjenException.handlerFailed(exception)
+        : new IllegalStateException("speak handler failed", failure);
   }
 
   public void cancel() {
-    MemorySegment voicePtr = requireOpenPtr();
+    withHandle((handle, arena, outError) -> {
+      Native.run(
+          "libdengjenCancel",
+          () -> {
+            DengjenLib.get().cancel.invokeExact(handle, outError);
+          });
+      DengjenException.throwIfSet(outError);
+      return null;
+    });
+  }
+
+  /** The native handle, or the closed-voice error once the voice is closed. */
+  MemorySegment requireOpen() {
+    return switch (unloader.state().get()) {
+      case Open(MemorySegment handle) -> handle;
+      case Closed ignored -> throw DengjenException.voiceClosed();
+    };
+  }
+
+  /**
+   * Runs {@code body} with the handle, a confined arena and an error out-parameter. INVALID_HANDLE
+   * from a close that won the race becomes the closed-voice error.
+   */
+  private <T> T withHandle(Body<T> body) {
+    MemorySegment handle = requireOpen();
     try (Arena arena = Arena.ofConfined()) {
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      try {
-        DengjenLib.CANCEL.invokeExact(voicePtr, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenCancel downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
+      return body.apply(handle, arena, arena.allocate(DengjenLayouts.EXTERN_ERROR));
+    } catch (DengjenException e) {
+      throw e.errorCode() == ErrorCode.INVALID_HANDLE ? DengjenException.voiceClosed() : e;
     } finally {
       Reference.reachabilityFence(this);
     }
+  }
+
+  private static PiperSynthConfig readSynthConfig(MemorySegment config) {
+    return new PiperSynthConfig(
+        config.get(ValueLayout.JAVA_INT, DengjenLayouts.PIPER_SYNTH_CONFIG_SPEAKER_OFFSET),
+        config.get(ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_LENGTH_SCALE_OFFSET),
+        config.get(ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_SCALE_OFFSET),
+        config.get(ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_W_OFFSET));
+  }
+
+  private static MemorySegment writeSynthConfig(Arena arena, PiperSynthConfig config) {
+    MemorySegment cConfig = arena.allocate(DengjenLayouts.PIPER_SYNTH_CONFIG);
+    cConfig.set(
+        ValueLayout.JAVA_INT, DengjenLayouts.PIPER_SYNTH_CONFIG_SPEAKER_OFFSET, config.speaker());
+    cConfig.set(
+        ValueLayout.JAVA_FLOAT,
+        DengjenLayouts.PIPER_SYNTH_CONFIG_LENGTH_SCALE_OFFSET,
+        config.lengthScale());
+    cConfig.set(
+        ValueLayout.JAVA_FLOAT,
+        DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_SCALE_OFFSET,
+        config.noiseScale());
+    cConfig.set(
+        ValueLayout.JAVA_FLOAT, DengjenLayouts.PIPER_SYNTH_CONFIG_NOISE_W_OFFSET, config.noiseW());
+    return cConfig;
   }
 }

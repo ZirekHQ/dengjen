@@ -6,15 +6,16 @@ Java bindings for [`libdengjen`](../../crates/frontends/capi), the C API for
 
 ## Prerequisites
 
-- JDK 25 (the Gradle toolchain pins 25, the LTS release where the FFM API is
-  stable and non-preview; FFM has been stable since Java 22)
+- To build: JDK 25 (the Gradle toolchain pins it).
+- To use: Java 22 or newer. The classes target Java 22, the first release where the FFM API is
+  final.
 - A Rust toolchain (to build `libdengjen` from source — see the parent
   repository's own build prerequisites)
 
 ## Building and testing
 
 ```bash
-make test    # builds libdengjen in release mode, then runs unit + integration tests
+make test    # builds libdengjen (release), runs all test suites, repeats unit + integration on Java 22
 ```
 
 `make native` alone builds just the native library, without running tests.
@@ -91,10 +92,31 @@ directory.
 
 ## Callback safety
 
-The handler passed to `speak` must not throw and must return promptly — an
-exception is caught and treated as "stop early" rather than propagated,
-since letting one unwind across the native call frames that invoke it would
-be undefined behavior at this FFI boundary.
+The handler passed to `speak` should return promptly. The binding never lets a
+handler's exception unwind across the native call frames that invoke it. It
+catches the first one and stops the request instead.
+
+- A blocking `speak` then rethrows it. An `Error` is rethrown unchanged. Any other
+  exception becomes a `DengjenException` with `ErrorCode.OPERATION_ERROR`, the
+  message `speak handler failed` and the exception as its cause.
+- A nonblocking `speak` has already returned, so the request only stops.
+
+## Closing a voice
+
+- `close` is idempotent and safe to call from any thread. Every later call on the voice throws a
+  `DengjenException` with `ErrorCode.INVALID_HANDLE` and the message `voice is closed`.
+- A `close` from another thread waits for the voice's running calls to return. A queued
+  nonblocking `speak` that has not started synthesizes nothing and gets one `FINISHED` event.
+- A `close` from inside the voice's own `speak` handler returns without waiting. That request
+  gets no further event, and the binding releases its callback. When the handler is inside a
+  nested `speak`, only the nested request is silenced, and the outer request still ends normally.
+- The voice's other requests keep their callbacks until their own `FINISHED` or `ERROR`, which can
+  arrive after a `close` made from a handler has returned.
+- A second `close` made while the first is still waiting returns at once.
+- A handler must not hand `close` to another thread and then wait for that thread. The `close`
+  waits for the handler's own call, so both wait until the handler gives up.
+- A voice that becomes unreachable without `close` is unloaded by a `Cleaner`. A voice with a
+  running request stays reachable. Call `close` instead of relying on the `Cleaner`.
 
 ## Known limitations
 

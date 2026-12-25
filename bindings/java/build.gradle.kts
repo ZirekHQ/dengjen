@@ -7,10 +7,12 @@ import org.gradle.internal.os.OperatingSystem
 
 
 
+// JReleaser needs GpgObjectSigner, which JGit 7 removed; git-versioning 7 needs
+// PersonIdent.getWhenAsInstant, which JGit 6.10 added. Spotless would otherwise pull JGit 7.
 buildscript {
     configurations.classpath {
         resolutionStrategy {
-            force("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
+            force("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
         }
     }
 }
@@ -60,10 +62,13 @@ fun currentNativeClassifier(): String {
 
 
 
+val devNativeLibraryFile: File =
+    file("../../target/release/${System.mapLibraryName("libdengjen")}")
+
 val nativeTestJar by tasks.registering(Jar::class) {
     archiveBaseName.set("dengjen-java-bindings-native-test")
     archiveClassifier.set(currentNativeClassifier())
-    val nativeLibraryFile = file("../../target/release/${System.mapLibraryName("libdengjen")}")
+    val nativeLibraryFile = devNativeLibraryFile
     from(nativeLibraryFile) { into("natives/${currentNativeClassifier()}") }
     doFirst {
         check(nativeLibraryFile.exists()) {
@@ -78,6 +83,11 @@ java {
     }
     withSourcesJar()
     withJavadocJar()
+}
+
+// The Foreign Function and Memory API is final from Java 22, the oldest runtime the binding supports.
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 22
 }
 
 // The javadoc tool copies ~4 MB of DejaVu fonts into every output; browsers fall back to system fonts.
@@ -166,7 +176,7 @@ tasks.withType<Test>().configureEach {
 
 
 
-val devNativeLibraryPath = file("../../target/release/${System.mapLibraryName("libdengjen")}").absolutePath
+val devNativeLibraryPath = devNativeLibraryFile.absolutePath
 
 listOf("test", "integrationTest", "e2e").forEach { suiteName ->
     tasks.named<Test>(suiteName) {
@@ -190,6 +200,26 @@ listOf("test", "integrationTest").forEach { suiteName ->
             System.getenv(variable)?.let { systemProperty(property, it) }
         }
     }
+}
+
+// Runs the unit and integration suites again on Java 22, the oldest runtime the classes target.
+val java22Suites =
+    listOf("test", "integrationTest").map { suiteName ->
+        val suite = tasks.named<Test>(suiteName)
+        tasks.register<Test>("${suiteName}Java22") {
+            description = "Runs the $suiteName suite on a Java 22 runtime."
+            group = LifecycleBasePlugin.VERIFICATION_GROUP
+            testClassesDirs = suite.get().testClassesDirs
+            classpath = suite.get().classpath
+            systemProperties(suite.get().systemProperties)
+            javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(22) }
+            useJUnitPlatform()
+            shouldRunAfter(suite)
+        }
+    }
+
+tasks.named("check") {
+    dependsOn(java22Suites)
 }
 
 tasks.jacocoTestReport {

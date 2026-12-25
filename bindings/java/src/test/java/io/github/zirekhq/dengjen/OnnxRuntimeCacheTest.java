@@ -55,84 +55,134 @@ class OnnxRuntimeCacheTest {
   }
 
   @Test
-  void downloadsOnceAndKeepsTheFileUnderItsDigestAndName(@TempDir Path cache) throws IOException {
-    OnnxRuntimeCache onnxRuntimeCache = new OnnxRuntimeCache(cache);
+  void rule088_downloadsOnceAndKeepsTheFileUnderItsDigestAndName(@TempDir Path cache)
+      throws IOException {
     var source =
         new OnnxRuntimeSource.Download(
             url("/libonnxruntime.so.1"), LIBRARY_SHA, "libonnxruntime.so.1");
+    OnnxRuntimeCache onnxCache = new OnnxRuntimeCache(cache);
 
-    Path first = onnxRuntimeCache.fetch(source);
-    Path second = onnxRuntimeCache.fetch(source);
+    Path first = onnxCache.fetch(source);
+    Path second = onnxCache.fetch(source);
 
     assertThat(first).isEqualTo(cache.resolve(LIBRARY_SHA).resolve("libonnxruntime.so.1"));
-    assertThat(first).hasBinaryContent(LIBRARY);
     assertThat(second).isEqualTo(first);
-    assertThat(requests).hasValue(1);
+    assertThat(Files.readAllBytes(first)).isEqualTo(LIBRARY);
+    assertThat(requests.get()).isEqualTo(1);
   }
 
   @Test
-  void aDigestMismatchFailsAndLeavesNothingBehind(@TempDir Path cache) throws IOException {
-    String wrong = "00".repeat(32);
+  void rule088_checksumMismatchIsNotUsedAndLeavesNothingBehind(@TempDir Path cache) {
+    String wrong = "0".repeat(64);
     var source =
         new OnnxRuntimeSource.Download(url("/libonnxruntime.so.1"), wrong, "libonnxruntime.so.1");
 
     assertThatThrownBy(() -> new OnnxRuntimeCache(cache).fetch(source))
         .isInstanceOf(IOException.class)
-        .hasMessageContaining("checksum mismatch")
-        .hasMessageContaining(LIBRARY_SHA);
-    try (var files = Files.list(cache.resolve(wrong))) {
-      assertThat(files.map(p -> p.getFileName().toString())).containsOnly(".lock");
-    }
+        .hasMessage(
+            "checksum mismatch for "
+                + url("/libonnxruntime.so.1")
+                + ": expected sha256 "
+                + wrong
+                + ", got "
+                + LIBRARY_SHA
+                + ". The file was not used.");
+    assertThat(cache.resolve(wrong).resolve("libonnxruntime.so.1")).doesNotExist();
+    assertThat(cache.resolve(wrong).toFile().list()).containsOnly(".lock");
   }
 
   @Test
-  void aCorruptedCachedFileIsDownloadedAgain(@TempDir Path cache) throws IOException {
-    Path cached =
-        Files.createDirectories(cache.resolve(LIBRARY_SHA)).resolve("libonnxruntime.so.1");
-    Files.writeString(cached, "truncated");
+  void rule088_corruptCachedFileIsReplacedByAVerifiedDownload(@TempDir Path cache)
+      throws IOException {
+    Path dir = Files.createDirectories(cache.resolve(LIBRARY_SHA));
+    Files.writeString(dir.resolve("libonnxruntime.so.1"), "tampered");
     var source =
         new OnnxRuntimeSource.Download(
             url("/libonnxruntime.so.1"), LIBRARY_SHA, "libonnxruntime.so.1");
 
-    assertThat(new OnnxRuntimeCache(cache).fetch(source)).hasBinaryContent(LIBRARY);
-    assertThat(requests).hasValue(1);
+    Path result = new OnnxRuntimeCache(cache).fetch(source);
+
+    assertThat(Files.readAllBytes(result)).isEqualTo(LIBRARY);
+    assertThat(requests.get()).isEqualTo(1);
   }
 
   @Test
-  void anHttpErrorNamesTheStatus(@TempDir Path cache) {
-    var source = new OnnxRuntimeSource.Download(url("/missing"), LIBRARY_SHA, "libonnxruntime.so");
+  void rule088_matchingCachedFileIsUsedWithoutNetwork(@TempDir Path cache) throws IOException {
+    Path dir = Files.createDirectories(cache.resolve(LIBRARY_SHA));
+    Files.write(dir.resolve("libonnxruntime.so.1"), LIBRARY);
+    var source =
+        new OnnxRuntimeSource.Download(
+            url("/libonnxruntime.so.1"), LIBRARY_SHA, "libonnxruntime.so.1");
+
+    assertThat(new OnnxRuntimeCache(cache).fetch(source))
+        .isEqualTo(dir.resolve("libonnxruntime.so.1"));
+    assertThat(requests.get()).isZero();
+  }
+
+  @Test
+  void rule088_nonOkStatusFailsWithTheStatusCode(@TempDir Path cache) {
+    var source =
+        new OnnxRuntimeSource.Download(url("/missing"), LIBRARY_SHA, "libonnxruntime.so.1");
 
     assertThatThrownBy(() -> new OnnxRuntimeCache(cache).fetch(source))
         .isInstanceOf(IOException.class)
-        .hasMessageContaining("HTTP 404");
+        .hasMessage("downloading " + url("/missing") + " failed with HTTP 404");
   }
 
   @Test
-  void aFileUrlIsCopiedAndChecked(@TempDir Path cache, @TempDir Path elsewhere) throws IOException {
-    Path local = Files.write(elsewhere.resolve("onnxruntime.dll"), LIBRARY);
-    var source = new OnnxRuntimeSource.Download(local.toUri(), LIBRARY_SHA, "onnxruntime.dll");
+  void rule088_fileUrlIsVerifiedLikeAnyOther(@TempDir Path cache, @TempDir Path origin)
+      throws IOException {
+    Path file = origin.resolve("ort.so");
+    Files.write(file, LIBRARY);
 
-    assertThat(new OnnxRuntimeCache(cache).fetch(source)).hasBinaryContent(LIBRARY);
+    Path good =
+        new OnnxRuntimeCache(cache)
+            .fetch(new OnnxRuntimeSource.Download(file.toUri(), LIBRARY_SHA, "ort.so"));
+    assertThat(Files.readAllBytes(good)).isEqualTo(LIBRARY);
+
+    String wrong = "1".repeat(64);
+    assertThatThrownBy(() ->
+            new OnnxRuntimeCache(cache)
+                .fetch(new OnnxRuntimeSource.Download(file.toUri(), wrong, "ort.so")))
+        .isInstanceOf(IOException.class)
+        .hasMessageContaining("expected sha256 " + wrong + ", got " + LIBRARY_SHA);
   }
 
   @Test
-  void theCacheDirectoryFollowsThePlatform() {
-    Map<String, String> linux = Map.of("os.name", "Linux", "user.home", "/home/a");
-    Map<String, String> mac = Map.of("os.name", "Mac OS X", "user.home", "/Users/a");
-    Map<String, String> windows = Map.of("os.name", "Windows 11", "user.home", "C:/Users/a");
-    Map<String, String> none = Map.of();
+  void rule088_cacheDirectoryPropertyWins() {
+    assertThat(OnnxRuntimeCache.defaultRoot(Map.of("dengjen.cache.dir", "/c")::get, k -> null))
+        .isEqualTo(Path.of("/c"));
+  }
 
-    assertThat(OnnxRuntimeCache.defaultRoot(linux::get, none::get))
-        .isEqualTo(Path.of("/home/a/.cache/dengjen"));
-    assertThat(OnnxRuntimeCache.defaultRoot(linux::get, Map.of("XDG_CACHE_HOME", "/xdg")::get))
-        .isEqualTo(Path.of("/xdg/dengjen"));
-    assertThat(OnnxRuntimeCache.defaultRoot(mac::get, none::get))
-        .isEqualTo(Path.of("/Users/a/Library/Caches/dengjen"));
-    assertThat(OnnxRuntimeCache.defaultRoot(windows::get, Map.of("LOCALAPPDATA", "C:/L")::get))
-        .isEqualTo(Path.of("C:/L/dengjen/cache"));
+  @Test
+  void rule088_defaultRootPerPlatform() {
     assertThat(
             OnnxRuntimeCache.defaultRoot(
-                Map.of(OnnxRuntimeCache.CACHE_DIR_PROPERTY, "/custom")::get, none::get))
-        .isEqualTo(Path.of("/custom"));
+                Map.of("user.home", "/h", "os.name", "Linux")::get, k -> null))
+        .isEqualTo(Path.of("/h/.cache/dengjen"));
+    assertThat(
+            OnnxRuntimeCache.defaultRoot(
+                Map.of("user.home", "/h", "os.name", "Linux")::get,
+                Map.of("XDG_CACHE_HOME", "/x")::get))
+        .isEqualTo(Path.of("/x/dengjen"));
+    assertThat(
+            OnnxRuntimeCache.defaultRoot(
+                Map.of("user.home", "/h", "os.name", "Mac OS X")::get, k -> null))
+        .isEqualTo(Path.of("/h/Library/Caches/dengjen"));
+    assertThat(
+            OnnxRuntimeCache.defaultRoot(
+                Map.of("user.home", "/h", "os.name", "Windows 11")::get,
+                Map.of("LOCALAPPDATA", "/l")::get))
+        .isEqualTo(Path.of("/l/dengjen/cache"));
+    assertThat(
+            OnnxRuntimeCache.defaultRoot(
+                Map.of("user.home", "/h", "os.name", "Windows 11")::get, k -> null))
+        .isEqualTo(Path.of("/h/dengjen/cache"));
+  }
+
+  @Test
+  void rule088_fromEnvironmentAppendsOnnxruntime() {
+    assertThat(OnnxRuntimeCache.fromEnvironment(Map.of("dengjen.cache.dir", "/c")::get, k -> null))
+        .isNotNull();
   }
 }

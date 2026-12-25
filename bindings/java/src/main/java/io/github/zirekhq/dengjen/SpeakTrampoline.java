@@ -5,72 +5,57 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.Deque;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
+/**
+ * Routes native synthesis events to the handler of one {@code speak} request. Native code holds a
+ * registry id, never a Java reference; the registration ends on a terminal event, a stop, a handler
+ * failure, or the close of the owning voice.
+ */
 final class SpeakTrampoline {
+  private static final byte CONTINUE = 0;
+  private static final byte STOP = 1;
 
+  /** Test seam: runs on every release of a live registration. */
   static final AtomicReference<Runnable> testCallReleased = new AtomicReference<>();
 
-  private static final Map<Long, SpeakTrampoline> REGISTRY = new ConcurrentHashMap<>();
-
-  private static final AtomicLong NEXT_ID = new AtomicLong(1);
-
-  private static final MemorySegment STUB;
-
-  static {
-    MethodHandle invokeHandle;
-    try {
-      invokeHandle =
-          MethodHandles.lookup()
-              .findStatic(
-                  SpeakTrampoline.class,
-                  "invoke",
-                  MethodType.methodType(byte.class, MemorySegment.class, MemorySegment.class));
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
-    }
-    STUB =
-        Linker.nativeLinker()
-            .upcallStub(
-                invokeHandle,
-                FunctionDescriptor.of(
-                    ValueLayout.JAVA_BYTE, DengjenLayouts.SYNTHESIS_EVENT, ValueLayout.ADDRESS),
-                Arena.global());
-  }
-
-  private static final ThreadLocal<Deque<SpeakTrampoline>> RUNNING_HANDLERS =
+  private static final ThreadLocal<Deque<SpeakTrampoline>> RUNNING =
       ThreadLocal.withInitial(ArrayDeque::new);
+  private static final Map<Long, SpeakTrampoline> REGISTRY = new ConcurrentHashMap<>();
+  private static final AtomicLong NEXT_ID = new AtomicLong(1);
+  private static final MemorySegment STUB = upcallStub();
 
   private final SynthesisEventHandler handler;
+  private final Optional<Voice> owner;
   private final long id;
-  private Voice voice;
-  private boolean closedOwnVoice;
+  private final AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
 
-  private SpeakTrampoline(SynthesisEventHandler handler, long id) {
+  private SpeakTrampoline(SynthesisEventHandler handler, Optional<Voice> owner, long id) {
     this.handler = handler;
+    this.owner = owner;
     this.id = id;
   }
 
-  /** Names the voice this call runs on; must precede the native call. */
-  SpeakTrampoline on(Voice voice) {
-    this.voice = voice;
-    return this;
+  static SpeakTrampoline create(SynthesisEventHandler handler) {
+    return register(new SpeakTrampoline(handler, Optional.empty(), NEXT_ID.getAndIncrement()));
   }
 
-  static SpeakTrampoline create(SynthesisEventHandler handler) {
-    SpeakTrampoline trampoline = new SpeakTrampoline(handler, NEXT_ID.getAndIncrement());
-    REGISTRY.put(trampoline.id, trampoline);
-    return trampoline;
+  /** Registers a request of {@code owner}, which releases it when the voice closes. */
+  static SpeakTrampoline create(SynthesisEventHandler handler, Voice owner) {
+    SpeakTrampoline trampoline =
+        new SpeakTrampoline(handler, Optional.of(owner), NEXT_ID.getAndIncrement());
+    owner.track(trampoline);
+    return register(trampoline);
   }
 
   static MemorySegment stubPointer() {
@@ -82,152 +67,148 @@ final class SpeakTrampoline {
   }
 
   void release() {
+    owner.ifPresent(voice -> voice.untrack(this));
     if (REGISTRY.remove(id) != null) {
-      Runnable hook = testCallReleased.get();
-      if (hook != null) {
-        hook.run();
+      Optional.ofNullable(testCallReleased.get()).ifPresent(Runnable::run);
+    }
+  }
+
+  /**
+   * Releases the request that an unload silences: this thread's innermost running one among {@code
+   * requests}. libdengjen sends no terminal event to it. Every other request stays registered until
+   * its own terminal event, which can follow an unload made from a callback.
+   */
+  static void releaseSilenced(Set<SpeakTrampoline> requests) {
+    Deque<SpeakTrampoline> running = RUNNING.get();
+    Optional<SpeakTrampoline> silenced = running.stream().filter(requests::contains).findFirst();
+    forgetIdleThread(running);
+    silenced.ifPresent(SpeakTrampoline::release);
+  }
+
+  /** The first throwable the handler threw, if any. */
+  Optional<Throwable> handlerFailure() {
+    return Optional.ofNullable(handlerFailure.get());
+  }
+
+  /**
+   * The upcall. Frees the event before the handler runs and answers {@link #STOP} for an unknown
+   * registration, an undecodable event, or a handler that fails or wants no more.
+   */
+  static byte invoke(MemorySegment event, MemorySegment userData) {
+    return invoke(event, userData, SpeakTrampoline::freeEvent);
+  }
+
+  /** {@link #invoke(MemorySegment, MemorySegment)} with {@code free} releasing the event once. */
+  static byte invoke(MemorySegment event, MemorySegment userData, Consumer<MemorySegment> free) {
+    Optional<SpeakTrampoline> trampoline = Optional.ofNullable(REGISTRY.get(userData.address()));
+    boolean freeAttempted = false;
+    try {
+      SynthesisEvent decoded = decode(event);
+      freeAttempted = true;
+      free.accept(event);
+      return trampoline.map(t -> t.deliver(decoded)).orElse(STOP);
+    } catch (Throwable t) {
+      if (!freeAttempted) {
+        freeQuietly(event, free);
       }
+      trampoline.ifPresent(SpeakTrampoline::release);
+      return STOP;
     }
   }
 
-  // Mirrors libdengjen: an unload from a callback silences only this thread's innermost call of
-  // that voice, which then ends without a FINISHED event.
-  static void voiceClosed(Voice voice) {
-    Deque<SpeakTrampoline> running = RUNNING_HANDLERS.get();
-    for (SpeakTrampoline call : running) {
-      if (call.voice == voice) {
-        call.closedOwnVoice = true;
-        break;
-      }
+  private byte deliver(SynthesisEvent event) {
+    boolean wantsMore;
+    try {
+      wantsMore = runHandler(event);
+    } catch (Throwable t) {
+      handlerFailure.compareAndSet(null, t);
+      release();
+      return STOP;
     }
-    forgetThreadWithoutHandlers(running);
+    if (event.type().isTerminal() || !wantsMore) {
+      release();
+    }
+    return wantsMore ? CONTINUE : STOP;
   }
 
-  private static void forgetThreadWithoutHandlers(Deque<SpeakTrampoline> running) {
-    if (running.isEmpty()) {
-      RUNNING_HANDLERS.remove();
-    }
-  }
-
-  private boolean deliver(SynthesisEvent event) {
-    Deque<SpeakTrampoline> running = RUNNING_HANDLERS.get();
+  private boolean runHandler(SynthesisEvent event) {
+    Deque<SpeakTrampoline> running = RUNNING.get();
     running.push(this);
     try {
       return handler.onEvent(event);
     } finally {
       running.pop();
-      forgetThreadWithoutHandlers(running);
+      forgetIdleThread(running);
     }
   }
 
-  static byte invoke(MemorySegment eventSegment, MemorySegment userData) {
-    SpeakTrampoline trampoline = null;
-    boolean freed = false;
+  private static void forgetIdleThread(Deque<SpeakTrampoline> running) {
+    if (running.isEmpty()) {
+      RUNNING.remove();
+    }
+  }
+
+  private static void freeEvent(MemorySegment event) {
+    Native.run(
+        "libdengjenFreeSynthesisEvent",
+        () -> {
+          DengjenLib.get().freeSynthesisEvent.invokeExact(event);
+        });
+  }
+
+  private static SynthesisEvent decode(MemorySegment event) {
+    EventType type =
+        EventType.fromValue(
+            event.get(ValueLayout.JAVA_INT, DengjenLayouts.SYNTHESIS_EVENT_TYPE_OFFSET));
+    return new SynthesisEvent(type, speechData(type, event), error(type, event));
+  }
+
+  private static byte[] speechData(EventType type, MemorySegment event) {
+    long len = event.get(ValueLayout.JAVA_LONG, DengjenLayouts.SYNTHESIS_EVENT_LEN_OFFSET);
+    return type == EventType.SPEECH && len > 0
+        ? event
+            .get(ValueLayout.ADDRESS, DengjenLayouts.SYNTHESIS_EVENT_DATA_OFFSET)
+            .reinterpret(len)
+            .toArray(ValueLayout.JAVA_BYTE)
+        : new byte[0];
+  }
+
+  private static DengjenException error(EventType type, MemorySegment event) {
+    MemorySegment error =
+        event.get(ValueLayout.ADDRESS, DengjenLayouts.SYNTHESIS_EVENT_ERROR_PTR_OFFSET);
+    return type == EventType.ERROR && !Native.isNull(error)
+        ? DengjenException.borrowed(error)
+        : null;
+  }
+
+  /** Used only while invoke already unwinds from another failure, which it reports as STOP. */
+  private static void freeQuietly(MemorySegment event, Consumer<MemorySegment> free) {
     try {
-      trampoline = REGISTRY.get(userData.address());
-      DecodedEvent decoded = decodeEvent(eventSegment);
-
-      freeEventOrThrow(eventSegment);
-      freed = true;
-
-      if (trampoline == null) {
-        return 1;
-      }
-
-      boolean wantsMore =
-          trampoline.deliver(new SynthesisEvent(decoded.type(), decoded.data(), decoded.error()));
-
-      boolean terminal = decoded.type() == EventType.FINISHED || decoded.type() == EventType.ERROR;
-      if (terminal || !wantsMore || trampoline.closedOwnVoice) {
-        trampoline.release();
-      }
-      return (byte) (wantsMore ? 0 : 1);
-    } catch (
-        @SuppressWarnings("java:S1181")
-        Throwable t) {
-
-      if (!freed) {
-        tryFreeEvent(eventSegment);
-      }
-      if (trampoline != null) {
-        trampoline.release();
-      }
-      return 1;
+      free.accept(event);
+    } catch (Throwable ignored) {
+      // A failure to free must not replace the failure already being reported.
     }
   }
 
-  record DecodedEvent(EventType type, byte[] data, DengjenException error) {
-    @Override
-    public boolean equals(Object obj) {
-      if (this == obj) {
-        return true;
-      }
-      if (!(obj instanceof DecodedEvent other)) {
-        return false;
-      }
-      return type == other.type
-          && Arrays.equals(data, other.data)
-          && Objects.equals(error, other.error);
-    }
-
-    @Override
-    public int hashCode() {
-      return Objects.hash(type, Arrays.hashCode(data), error);
-    }
-
-    @Override
-    public String toString() {
-      return "DecodedEvent[type="
-          + type
-          + ", data="
-          + Arrays.toString(data)
-          + ", error="
-          + error
-          + "]";
-    }
+  private static SpeakTrampoline register(SpeakTrampoline trampoline) {
+    REGISTRY.put(trampoline.id, trampoline);
+    return trampoline;
   }
 
-  private static DecodedEvent decodeEvent(MemorySegment eventSegment) {
-    int eventType =
-        eventSegment.get(ValueLayout.JAVA_INT, DengjenLayouts.SYNTHESIS_EVENT_TYPE_OFFSET);
-    long len = eventSegment.get(ValueLayout.JAVA_LONG, DengjenLayouts.SYNTHESIS_EVENT_LEN_OFFSET);
-    MemorySegment dataPtr =
-        eventSegment.get(ValueLayout.ADDRESS, DengjenLayouts.SYNTHESIS_EVENT_DATA_OFFSET);
-    MemorySegment errorPtr =
-        eventSegment.get(ValueLayout.ADDRESS, DengjenLayouts.SYNTHESIS_EVENT_ERROR_PTR_OFFSET);
-
-    EventType type = EventType.fromValue(eventType);
-    byte[] data =
-        (type == EventType.SPEECH && len > 0)
-            ? dataPtr.reinterpret(len).toArray(ValueLayout.JAVA_BYTE)
-            : new byte[0];
-    DengjenException error = null;
-    if (type == EventType.ERROR && !errorPtr.equals(MemorySegment.NULL)) {
-      MemorySegment err = errorPtr.reinterpret(DengjenLayouts.EXTERN_ERROR.byteSize());
-      int code = err.get(ValueLayout.JAVA_INT, DengjenLayouts.EXTERN_ERROR_CODE_OFFSET);
-      MemorySegment messagePtr =
-          err.get(ValueLayout.ADDRESS, DengjenLayouts.EXTERN_ERROR_MESSAGE_OFFSET);
-      error = new DengjenException(ErrorCode.fromCode(code), ErrorChecks.readMessage(messagePtr));
-    }
-    return new DecodedEvent(type, data, error);
-  }
-
-  private static void freeEventOrThrow(MemorySegment eventSegment) {
+  private static MemorySegment upcallStub() {
     try {
-      DengjenLib.FREE_SYNTHESIS_EVENT.invokeExact(eventSegment);
-    } catch (Throwable t) {
-      throw new IllegalStateException("libdengjenFreeSynthesisEvent downcall failed", t);
-    }
-  }
-
-  // Best-effort: called only while invoke() is already unwinding from another failure, so a
-  // downcall failure here would only replace one unrecoverable-for-this-event problem with
-  // another.
-  private static void tryFreeEvent(MemorySegment eventSegment) {
-    try {
-      DengjenLib.FREE_SYNTHESIS_EVENT.invokeExact(eventSegment);
-    } catch (Throwable freeFailure) {
-      // Ignored on purpose; see the note above.
+      return Linker.nativeLinker()
+          .upcallStub(
+              MethodHandles.lookup()
+                  .findStatic(
+                      SpeakTrampoline.class,
+                      "invoke",
+                      MethodType.methodType(byte.class, MemorySegment.class, MemorySegment.class)),
+              FunctionDescriptor.of(
+                  ValueLayout.JAVA_BYTE, DengjenLayouts.SYNTHESIS_EVENT, ValueLayout.ADDRESS),
+              Arena.global());
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
     }
   }
 }

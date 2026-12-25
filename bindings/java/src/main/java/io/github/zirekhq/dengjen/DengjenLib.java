@@ -4,98 +4,104 @@ import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
 
 import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.util.Optional;
 
+/** Downcall handles of {@code libdengjen}, bound only after the ABI version matches. */
 final class DengjenLib {
-  private static final Linker LINKER = Linker.nativeLinker();
-  private static final SymbolLookup LOOKUP = NativeLibraryLoader.load();
-
-  private static MethodHandle handle(String symbol, FunctionDescriptor descriptor) {
-    return LINKER.downcallHandle(
-        LOOKUP
-            .find(symbol)
-            .orElseThrow(() -> new IllegalStateException("missing symbol: " + symbol)),
-        descriptor);
-  }
-
   /** Must equal {@code DENGJEN_ABI_VERSION} in {@code libdengjen.h}. */
   static final int EXPECTED_ABI_VERSION = 1;
 
-  static {
-    int actual;
-    try {
-      actual = (int) handle("libdengjenAbiVersion", FunctionDescriptor.of(JAVA_INT)).invokeExact();
-    } catch (Throwable t) {
-      throw new ExceptionInInitializerError(t);
-    }
-    if (actual != EXPECTED_ABI_VERSION) {
-      String message = "native library ABI " + actual + " != bindings ABI " + EXPECTED_ABI_VERSION;
-      throw new IllegalStateException(message);
-    }
-  }
+  static final String ABI_VERSION_SYMBOL = "libdengjenAbiVersion";
 
-  static final MethodHandle FREE_STRING =
-      handle("libdengjenFreeString", FunctionDescriptor.ofVoid(ADDRESS));
-
-  static final MethodHandle FREE_PIPER_SYNTH_CONFIG =
-      handle("libdengjenFreePiperSynthConfig", FunctionDescriptor.ofVoid(ADDRESS));
-
-  static final MethodHandle FREE_SYNTHESIS_EVENT =
-      handle(
-          "libdengjenFreeSynthesisEvent",
-          FunctionDescriptor.ofVoid(DengjenLayouts.SYNTHESIS_EVENT));
+  final MethodHandle freeString;
+  final MethodHandle freePiperSynthConfig;
+  final MethodHandle freeSynthesisEvent;
 
   /** Present only when the native library was built with the {@code ort-dylib} feature. */
-  static final Optional<MethodHandle> SET_ORT_DYLIB_PATH =
-      LOOKUP
-          .find("libdengjenSetOrtDylibPath")
-          .map(address ->
-              LINKER.downcallHandle(address, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS)));
+  final Optional<MethodHandle> setOrtDylibPath;
 
-  static final MethodHandle LOAD_VOICE_FROM_CONFIG_PATH =
-      handle("libdengjenLoadVoiceFromConfigPath", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+  final MethodHandle loadVoiceFromConfigPath;
+  final MethodHandle unloadDengjenVoice;
+  final MethodHandle getAudioInfo;
+  final MethodHandle getPiperDefaultSynthConfig;
+  final MethodHandle setPiperSynthConfig;
+  final MethodHandle setSynthesisParameter;
+  final MethodHandle getSynthesisParameter;
+  final MethodHandle speak;
+  final MethodHandle cancel;
+  final MethodHandle speakToFile;
 
-  static final MethodHandle UNLOAD_DENGJEN_VOICE =
-      handle("libdengjenUnloadDengjenVoice", FunctionDescriptor.ofVoid(ADDRESS));
+  /**
+   * Binds every handle from {@code lookup}.
+   *
+   * @throws IllegalStateException if the library's ABI version differs from {@link
+   *     #EXPECTED_ABI_VERSION}, before any handle is bound, or if a symbol is missing
+   */
+  DengjenLib(SymbolLookup lookup) {
+    Native.requireAbi(lookup, ABI_VERSION_SYMBOL, EXPECTED_ABI_VERSION);
+    freeString = Native.bind(lookup, "libdengjenFreeString", ofVoid(ADDRESS));
+    freePiperSynthConfig = Native.bind(lookup, "libdengjenFreePiperSynthConfig", ofVoid(ADDRESS));
+    freeSynthesisEvent =
+        Native.bind(lookup, "libdengjenFreeSynthesisEvent", ofVoid(DengjenLayouts.SYNTHESIS_EVENT));
+    setOrtDylibPath = Native.find(lookup, "libdengjenSetOrtDylibPath", ofVoid(ADDRESS, ADDRESS));
+    loadVoiceFromConfigPath =
+        Native.bind(
+            lookup,
+            "libdengjenLoadVoiceFromConfigPath",
+            FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+    unloadDengjenVoice = Native.bind(lookup, "libdengjenUnloadDengjenVoice", ofVoid(ADDRESS));
+    getAudioInfo = Native.bind(lookup, "libdengjenGetAudioInfo", ofVoid(ADDRESS, ADDRESS, ADDRESS));
+    getPiperDefaultSynthConfig =
+        Native.bind(
+            lookup,
+            "libdengjenGetPiperDefaultSynthConfig",
+            FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+    setPiperSynthConfig =
+        Native.bind(
+            lookup,
+            "libdengjenSetPiperSynthConfig",
+            ofVoid(ADDRESS, DengjenLayouts.PIPER_SYNTH_CONFIG, ADDRESS));
+    setSynthesisParameter =
+        Native.bind(
+            lookup,
+            "libdengjenSetSynthesisParameter",
+            ofVoid(ADDRESS, ADDRESS, JAVA_FLOAT, ADDRESS));
+    getSynthesisParameter =
+        Native.bind(
+            lookup,
+            "libdengjenGetSynthesisParameter",
+            FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    speak = Native.bind(lookup, "libdengjenSpeak", ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    cancel = Native.bind(lookup, "libdengjenCancel", ofVoid(ADDRESS, ADDRESS));
+    speakToFile =
+        Native.bind(
+            lookup,
+            "libdengjenSpeakToFile",
+            FunctionDescriptor.of(JAVA_BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  }
 
-  static final MethodHandle GET_AUDIO_INFO =
-      handle("libdengjenGetAudioInfo", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS));
+  /**
+   * Returns the handles of the loaded {@code libdengjen}; the first call loads and binds it.
+   *
+   * @throws ExceptionInInitializerError if loading or binding fails on the first call; later calls
+   *     then throw {@link NoClassDefFoundError}
+   */
+  static DengjenLib get() {
+    return Loaded.LIB;
+  }
 
-  static final MethodHandle GET_PIPER_DEFAULT_SYNTH_CONFIG =
-      handle(
-          "libdengjenGetPiperDefaultSynthConfig", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+  private static FunctionDescriptor ofVoid(MemoryLayout... arguments) {
+    return FunctionDescriptor.ofVoid(arguments);
+  }
 
-  static final MethodHandle SET_PIPER_SYNTH_CONFIG =
-      handle(
-          "libdengjenSetPiperSynthConfig",
-          FunctionDescriptor.ofVoid(ADDRESS, DengjenLayouts.PIPER_SYNTH_CONFIG, ADDRESS));
+  private static final class Loaded {
+    static final DengjenLib LIB = new DengjenLib(NativeLibraryLoader.load());
 
-  static final MethodHandle SET_SYNTHESIS_PARAMETER =
-      handle(
-          "libdengjenSetSynthesisParameter",
-          FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_FLOAT, ADDRESS));
-
-  static final MethodHandle GET_SYNTHESIS_PARAMETER =
-      handle(
-          "libdengjenGetSynthesisParameter",
-          FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-
-  static final MethodHandle SPEAK =
-      handle("libdengjenSpeak", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-
-  static final MethodHandle CANCEL =
-      handle("libdengjenCancel", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
-
-  static final MethodHandle SPEAK_TO_FILE =
-      handle(
-          "libdengjenSpeakToFile",
-          FunctionDescriptor.of(JAVA_BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-
-  private DengjenLib() {}
+    private Loaded() {}
+  }
 }

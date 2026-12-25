@@ -8,32 +8,28 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 
 /**
  * Downloads an ONNX Runtime library once and keeps it under {@code <cache>/<sha256>/<file name>}.
  *
- * <p>The digest names the directory, so a file is only ever reused for the digest it was checked
- * against; the original file name is kept because other libraries link against it by name. The
- * download goes to a temporary file, is hashed while it streams, and is renamed into place only
- * when the digest matches. A file lock on the directory keeps two processes from downloading the
- * same file at once.
+ * <p>A file is only ever reused for the digest that names its directory. The download streams into
+ * a temporary file while it is hashed and is renamed into place only when the digest matches. A
+ * file lock on the directory keeps two processes from downloading the same file at once.
  */
 final class OnnxRuntimeCache {
   static final String CACHE_DIR_PROPERTY = "dengjen.cache.dir";
 
   private static final Duration TIMEOUT = Duration.ofMinutes(5);
+  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
 
   private final Path root;
 
@@ -48,23 +44,24 @@ final class OnnxRuntimeCache {
   }
 
   static Path defaultRoot(UnaryOperator<String> properties, UnaryOperator<String> environment) {
-    String override = properties.apply(CACHE_DIR_PROPERTY);
-    if (override != null) {
-      return Path.of(override);
+    Optional<String> override = Optional.ofNullable(properties.apply(CACHE_DIR_PROPERTY));
+    if (override.isPresent()) {
+      return Path.of(override.get());
     }
     String home = properties.apply("user.home");
     String os = String.valueOf(properties.apply("os.name")).toLowerCase(Locale.ROOT);
     if (os.startsWith("windows")) {
-      String local = environment.apply("LOCALAPPDATA");
-      return local != null ? Path.of(local, "dengjen", "cache") : Path.of(home, "dengjen", "cache");
+      return Optional.ofNullable(environment.apply("LOCALAPPDATA"))
+          .map(local -> Path.of(local, "dengjen", "cache"))
+          .orElseGet(() -> Path.of(home, "dengjen", "cache"));
     }
     if (os.startsWith("mac")) {
       return Path.of(home, "Library", "Caches", "dengjen");
     }
-    String xdg = environment.apply("XDG_CACHE_HOME");
-    return xdg != null && !xdg.isEmpty()
-        ? Path.of(xdg, "dengjen")
-        : Path.of(home, ".cache", "dengjen");
+    return Optional.ofNullable(environment.apply("XDG_CACHE_HOME"))
+        .filter(xdg -> !xdg.isEmpty())
+        .map(xdg -> Path.of(xdg, "dengjen"))
+        .orElseGet(() -> Path.of(home, ".cache", "dengjen"));
   }
 
   /** Returns the verified library for {@code source}, downloading it when the cache lacks it. */
@@ -79,28 +76,32 @@ final class OnnxRuntimeCache {
                 directory.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         FileLock ignored = lockFile.lock()) {
       // Another process may have finished the download while this one waited for the lock.
-      if (matches(target, source.sha256())) {
-        return target;
-      }
-      Path partial = Files.createTempFile(directory, "partial-", ".tmp");
-      try {
-        String actual = download(source, partial);
-        if (!actual.equals(source.sha256())) {
-          throw new IOException(
-              "checksum mismatch for "
-                  + source.url()
-                  + ": expected sha256 "
-                  + source.sha256()
-                  + ", got "
-                  + actual
-                  + ". The file was not used.");
-        }
-        moveIntoPlace(partial, target);
-      } finally {
-        Files.deleteIfExists(partial);
+      if (!matches(target, source.sha256())) {
+        downloadVerified(source, directory, target);
       }
     }
     return target;
+  }
+
+  private static void downloadVerified(
+      OnnxRuntimeSource.Download source, Path directory, Path target) throws IOException {
+    Path partial = Files.createTempFile(directory, "partial-", ".tmp");
+    try {
+      String actual = download(source, partial);
+      if (!actual.equals(source.sha256())) {
+        throw new IOException(
+            "checksum mismatch for "
+                + source.url()
+                + ": expected sha256 "
+                + source.sha256()
+                + ", got "
+                + actual
+                + ". The file was not used.");
+      }
+      PrivateFiles.moveIntoPlace(partial, target);
+    } finally {
+      Files.deleteIfExists(partial);
+    }
   }
 
   private static String download(OnnxRuntimeSource.Download source, Path partial)
@@ -113,7 +114,7 @@ final class OnnxRuntimeCache {
     HttpClient client =
         HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(Duration.ofSeconds(30))
+            .connectTimeout(CONNECT_TIMEOUT)
             .build();
     HttpRequest request = HttpRequest.newBuilder(source.url()).timeout(TIMEOUT).GET().build();
     try {
@@ -133,12 +134,9 @@ final class OnnxRuntimeCache {
   }
 
   private static String copyHashing(InputStream in, Path partial) throws IOException {
-    MessageDigest digest = sha256();
-    try (DigestInputStream hashing = new DigestInputStream(in, digest);
-        OutputStream out = Files.newOutputStream(partial)) {
-      hashing.transferTo(out);
+    try (OutputStream out = Files.newOutputStream(partial)) {
+      return hashWhileCopying(in, out);
     }
-    return HexFormat.of().formatHex(digest.digest());
   }
 
   private static boolean matches(Path file, String sha256) throws IOException {
@@ -146,28 +144,15 @@ final class OnnxRuntimeCache {
       return false;
     }
     try (InputStream in = Files.newInputStream(file)) {
-      MessageDigest digest = sha256();
-      try (DigestInputStream hashing = new DigestInputStream(in, digest)) {
-        hashing.transferTo(OutputStream.nullOutputStream());
-      }
-      return HexFormat.of().formatHex(digest.digest()).equals(sha256);
+      return hashWhileCopying(in, OutputStream.nullOutputStream()).equals(sha256);
     }
   }
 
-  private static void moveIntoPlace(Path partial, Path target) throws IOException {
-    try {
-      Files.move(
-          partial, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
+  private static String hashWhileCopying(InputStream in, OutputStream out) throws IOException {
+    MessageDigest digest = PrivateFiles.sha256();
+    try (DigestInputStream hashing = new DigestInputStream(in, digest)) {
+      hashing.transferTo(out);
     }
-  }
-
-  private static MessageDigest sha256() {
-    try {
-      return MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 unavailable", e);
-    }
+    return PrivateFiles.hex(digest.digest());
   }
 }
