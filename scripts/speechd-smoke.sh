@@ -24,7 +24,7 @@ su tester -s /bin/bash -c '
   timeout 60 spd-say -o dengjen -l ku -w "Silav, tu çawa yî?"
   timeout 60 spd-say -o dengjen -c a -w
   timeout 60 spd-say -o dengjen -k enter -w
-  # A synthesis error mid-stream still ends with END, so read the module log for it.
+  # A synthesis error mid-stream ends with 703 STOP, which -w also accepts, so read the module log.
   if grep "sd_dengjen:" ~/.cache/speech-dispatcher/log/dengjen.log; then
     exit 1
   fi

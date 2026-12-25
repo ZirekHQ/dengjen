@@ -1,25 +1,25 @@
-#![forbid(unsafe_code)]
+//! `sd_dengjen`: Speech Dispatcher starts it and talks to it over stdin and stdout.
 
-mod engine;
+#![forbid(unsafe_code)]
 
 use std::io;
 use std::process::ExitCode;
 
+use dengjen_speechd::engine::{start_runtime, Engine};
+use dengjen_speechd::voices::voices_dir;
+
 fn main() -> ExitCode {
-    let voices_dir = match engine::voices_dir() {
-        Ok(dir) => dir,
-        Err(error) => {
-            eprintln!("sd_dengjen: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let stdin = io::BufReader::new(io::stdin());
-    let stdout = io::stdout().lock();
-    match dengjen_speechd::run(engine::Engine::new(voices_dir), stdin, stdout) {
+    match serve() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("sd_dengjen: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn serve() -> Result<(), String> {
+    let engine = Engine::new(voices_dir()?, start_runtime);
+    let stdin = io::BufReader::new(io::stdin());
+    dengjen_speechd::run(engine, stdin, io::stdout().lock()).map_err(|error| error.to_string())
 }
