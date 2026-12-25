@@ -209,8 +209,9 @@ normal speed and pitch. Volume 0 is full volume; negative values make it quieter
   end the speech within one sentence. `PAUSE` stops it, and the server resumes from the last sentence
   played.
 * The ONNX Runtime starts when Speech Dispatcher loads the module. If it cannot start, the module
-  reports the reason and does not load. Speech Dispatcher then cannot list the module's voices;
-  `dengjen voices list --installed` still lists them.
+  reports the reason and does not load. Speech Dispatcher then cannot list the module's voices.
+  `dengjen voices list --installed` still lists those that `dengjen voices install` put in the
+  same voices directory.
 * One message, or one block of settings, can hold 1 MiB. A longer message is reported as stopped,
   and longer settings are refused.
 * A message that fails partway is reported as stopped, and the reason goes to the module's log.
