@@ -1,8 +1,9 @@
 {
-  "zip": 168000000,
+  "reason": "Raised for #893: ureq ships aws-lc-rs for post-quantum key exchange, and Kurmanji is read with eDeng.",
+  "zip": 186000000,
   "entries": {
-    "Libdengjen.xcframework/ios-arm64/liblibdengjen_apple.a": 165000000,
-    "Libdengjen.xcframework/ios-arm64-simulator/liblibdengjen_apple.a": 165000000,
-    "Libdengjen.xcframework/macos-arm64/liblibdengjen_apple.a": 163000000
+    "Libdengjen.xcframework/ios-arm64/liblibdengjen_apple.a": 184000000,
+    "Libdengjen.xcframework/ios-arm64-simulator/liblibdengjen_apple.a": 184000000,
+    "Libdengjen.xcframework/macos-arm64/liblibdengjen_apple.a": 180000000
   }
 }
