@@ -92,8 +92,7 @@ class NativeLibraryLoaderTest {
   }
 
   @Test
-  void rule087_missingResourceExplainsHowToProvideTheLibrary(@TempDir Path res, @TempDir Path out)
-      throws IOException {
+  void rule087_missingResourceExplainsHowToProvideTheLibrary(@TempDir Path res, @TempDir Path out) {
     var loader = loaderWith(res, "x");
     assertThatThrownBy(() -> NativeLibraryLoader.extractResource("nope/lib.so", loader, out))
         .isInstanceOf(IllegalStateException.class)

@@ -80,7 +80,7 @@ final class NativePlatform {
 
   private static Arch family(String osArch) {
     return switch (osArch.toLowerCase(Locale.ROOT)) {
-      case "aarch64", "arm64" -> Arch.ARM64;
+      case AARCH64, "arm64" -> Arch.ARM64;
       case "x86_64", "amd64", "x64" -> Arch.X64;
       default -> Arch.OTHER;
     };
