@@ -5,7 +5,7 @@ dengjen-voices	enum_variant_added	variant VoiceError:OlderCatalogue	#833
 dengjen-voices	global_value_marked_deprecated	constant REQUIRE_SHA256_VAR	#833
 dengjen-voices	type_method_marked_deprecated	method dengjen_voices::VoiceManager::requiring_sha256	#833
 dengjen-voices	type_method_marked_deprecated	method dengjen_voices::manager::VoiceManager::requiring_sha256	#833
-# In the release baseline, the C header declared neither the _internal_* symbols nor DengjenFFIError, whose fields and constructors were private.
+# In the release baseline, the C header declared neither the _internal_* symbols nor DengjenFFIError, whose fields and constructors were private. The v5.1.0 library still exported the _internal_* symbols; no binding used them.
 libdengjen	function_missing	function libdengjen::_internal_libdengjenFreePiperSynthConfig	#896
 libdengjen	function_missing	function libdengjen::_internal_libdengjenFreeString	#896
 libdengjen	function_missing	function libdengjen::_internal_libdengjenUnloadDengjenVoice	#896

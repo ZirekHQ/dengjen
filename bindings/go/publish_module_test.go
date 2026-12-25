@@ -30,20 +30,32 @@ func firstSubmatch(t *testing.T, path, pattern string) string {
 
 const publishWorkflow = "../../.github/workflows/publish-go.yaml"
 
-func TestPublishedModuleCopiesEverySourceFile(t *testing.T) {
-	copied := strings.Fields(firstSubmatch(t, publishWorkflow, `for f in ([^;]*voice\.go[^;]*); do`))
-	sources, err := filepath.Glob("*.go")
+// requireCopied fails for each non-test source matching pattern that the workflow's copy
+// loop, found by loopPattern, does not list.
+func requireCopied(t *testing.T, pattern, loopPattern string) {
+	t.Helper()
+	copied := strings.Fields(firstSubmatch(t, publishWorkflow, loopPattern))
+	sources, err := filepath.Glob(pattern)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, source := range sources {
-		if source == repositoryOnlyFile || strings.HasSuffix(source, "_test.go") {
+		name := filepath.Base(source)
+		if name == repositoryOnlyFile || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		if !slices.Contains(copied, source) {
+		if !slices.Contains(copied, name) {
 			t.Errorf("publish-go.yaml does not copy %s", source)
 		}
 	}
+}
+
+func TestPublishedModuleCopiesEverySourceFile(t *testing.T) {
+	requireCopied(t, "*.go", `for f in ([^;]*voice\.go[^;]*); do`)
+}
+
+func TestPublishedSttPackageCopiesEverySourceFile(t *testing.T) {
+	requireCopied(t, "stt/*.go", `for f in ([^;]*recognizer\.go); do\s+cp "dengjen/bindings/go/stt/`)
 }
 
 func TestRepositoryOnlyFileDeclaresNothing(t *testing.T) {

@@ -753,6 +753,9 @@ jobs:
       - name: make test
         working-directory: bindings/go
         run: make test
+      - name: make test-race
+        working-directory: bindings/go
+        run: make test-race
       - name: make vet
         working-directory: bindings/go
         run: make vet
