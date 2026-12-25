@@ -72,12 +72,18 @@ the same voice are in progress:
   the whole file.
 - `Close` called from the voice's own `Speak` callback returns without
   waiting for that `Speak`. That `Speak` delivers no further `FINISHED` or
-  `ERROR` event, so do not wait for one.
+  `ERROR` event, so do not wait for one. This holds only for the `Close` that
+  unloads the voice. A callback's `Close` that follows another goroutine's
+  `Close` does nothing, and that `Speak` still ends with `FINISHED` or `ERROR`.
 - `Close` called from a callback also returns without waiting when waiting
   would close a cycle of `Close` calls (A's callback closes B while B's
   closes A, or any longer chain).
-- A second `Close` does nothing. A voice that is never closed is unloaded by
-  the garbage collector.
+- The `Close` that unloads the voice deadlocks if a running callback of the
+  voice waits for the goroutine that calls it, for example through a channel
+  that goroutine has to read.
+- A second `Close` does nothing and does not wait, even while the first is
+  still waiting. A voice that is never closed is unloaded by the garbage
+  collector.
 
 ## Callback safety
 

@@ -55,10 +55,13 @@ func LoadVoice(configPath string) (*Voice, error) {
 	return v, nil
 }
 
-// Close unloads the voice; later calls return ErrVoiceClosed and a second Close does nothing.
-// libdengjen stops the voice's Speak requests at their next chunk and waits for calls still
-// running on it; a running SpeakToFile writes its whole file first. In a callback, Close does
-// not wait for its own voice, or when waiting would close a cycle of Close calls.
+// Close unloads the voice; later calls return ErrVoiceClosed. A second Close does nothing and
+// does not wait. libdengjen stops the voice's Speak requests at their next chunk and waits for
+// calls still running on it; a running SpeakToFile writes its whole file first. In a callback,
+// Close does not wait for its own voice, or when waiting would close a cycle of Close calls.
+// The Close that unloads deadlocks if a running callback of the voice waits for its goroutine.
+// A callback's Close that follows another goroutine's Close does nothing, so its Speak still
+// ends with a FINISHED or ERROR event.
 func (v *Voice) Close() error {
 	v.mu.Lock()
 	ptr := v.ptr

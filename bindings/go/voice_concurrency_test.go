@@ -208,6 +208,53 @@ func TestRule153_CloseFromInsideNonblockingSpeakCallbackReturns(t *testing.T) {
 	}
 }
 
+func TestSecondCloseReturnsWhileTheFirstStillWaits(t *testing.T) {
+	v := loadSynthetic(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	spoken := make(chan error, 1)
+	go func() {
+		spoken <- v.Speak("a", lazyParams(), func(SynthesisEvent) bool {
+			once.Do(func() { close(entered); <-release })
+			return true
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-spoken:
+		t.Fatalf("Speak ended before its first event: %v", err)
+	case <-time.After(testTimeout):
+		t.Fatalf("no event within %s", testTimeout)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- v.Close() }()
+	within(t, "first Close to take the voice", func() {
+		for v.isOpen() {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	within(t, "second Close", func() {
+		if err := v.Close(); err != nil {
+			t.Errorf("second Close: %v", err)
+		}
+	})
+	select {
+	case err := <-closed:
+		t.Fatalf("first Close returned while its callback was running: %v", err)
+	default:
+	}
+	close(release)
+	within(t, "first Close and Speak", func() {
+		if err := <-closed; err != nil {
+			t.Errorf("first Close: %v", err)
+		}
+		if err := <-spoken; err != nil {
+			t.Errorf("Speak: %v", err)
+		}
+	})
+}
+
 // After Close every method returns exactly ErrVoiceClosed (Code -2); double Close is nil.
 func TestRule153_EveryMethodAfterCloseReturnsErrVoiceClosed(t *testing.T) {
 	v := loadSynthetic(t)
