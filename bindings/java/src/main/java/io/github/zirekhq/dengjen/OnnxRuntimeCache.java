@@ -54,6 +54,7 @@ final class OnnxRuntimeCache {
     String os = String.valueOf(properties.apply("os.name")).toLowerCase(Locale.ROOT);
     if (os.startsWith("windows")) {
       return Optional.ofNullable(environment.apply("LOCALAPPDATA"))
+          .filter(local -> !local.isEmpty())
           .map(local -> Path.of(local, APP_DIRECTORY, "cache"))
           .orElseGet(() -> Path.of(home, APP_DIRECTORY, "cache"));
     }

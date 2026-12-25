@@ -181,6 +181,15 @@ class OnnxRuntimeCacheTest {
   }
 
   @Test
+  void rule088_emptyLocalAppDataFallsBackToHome() {
+    assertThat(
+            OnnxRuntimeCache.defaultRoot(
+                Map.of("user.home", "/h", "os.name", "Windows 11")::get,
+                Map.of("LOCALAPPDATA", "")::get))
+        .isEqualTo(Path.of("/h/dengjen/cache"));
+  }
+
+  @Test
   void rule088_fromEnvironmentAppendsOnnxruntime() {
     assertThat(OnnxRuntimeCache.fromEnvironment(Map.of("dengjen.cache.dir", "/c")::get, k -> null))
         .isNotNull();
