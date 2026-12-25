@@ -3,6 +3,7 @@ package io.github.zirekhq.dengjen;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
@@ -12,7 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -182,34 +185,43 @@ class VoiceIntegrationTest {
     Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
     SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
     CountDownLatch inHandler = new CountDownLatch(1);
-    Thread speaker =
-        new Thread(() ->
-            voice.speak(
-                "Test.",
-                params,
-                event -> {
-                  inHandler.countDown();
-                  assertThatThrownBy(
-                          () -> {
+    AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
+    FutureTask<Void> speaker =
+        new FutureTask<>(
+            () ->
+                voice.speak(
+                    "Test.",
+                    params,
+                    event -> {
+                      inHandler.countDown();
+                      handlerFailure.set(
+                          catchThrowable(() -> {
                             while (true) {
                               voice.getAudioInfo();
                             }
-                          })
-                      .isInstanceOf(DengjenException.class);
-                  return false;
-                }));
-    Thread closer = new Thread(voice::close);
-    speaker.setDaemon(true);
-    closer.setDaemon(true);
+                          }));
+                      return false;
+                    }),
+            null);
+    FutureTask<Void> closer = new FutureTask<>(voice::close, null);
 
-    speaker.start();
+    startDaemon(speaker);
     assertThat(inHandler.await(10, TimeUnit.SECONDS)).isTrue();
-    closer.start();
-    closer.join(10_000);
-    speaker.join(10_000);
+    startDaemon(closer);
 
-    assertThat(closer.isAlive()).as("close() deadlocked with a running handler").isFalse();
-    assertThat(speaker.isAlive()).as("speak() deadlocked with close()").isFalse();
+    assertThatCode(() -> closer.get(10, TimeUnit.SECONDS))
+        .as("close() failed or deadlocked with a running handler")
+        .doesNotThrowAnyException();
+    assertThatCode(() -> speaker.get(10, TimeUnit.SECONDS))
+        .as("speak() failed or deadlocked with close()")
+        .doesNotThrowAnyException();
+    assertThat(handlerFailure.get()).isInstanceOf(DengjenException.class);
+  }
+
+  private static void startDaemon(Runnable task) {
+    Thread thread = new Thread(task);
+    thread.setDaemon(true);
+    thread.start();
   }
 
   @Test
