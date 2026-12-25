@@ -3,6 +3,7 @@ package io.github.zirekhq.dengjen;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
@@ -11,6 +12,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -99,6 +104,124 @@ class VoiceIntegrationTest {
           });
       assertThat(calls[0]).isEqualTo(1);
     }
+  }
+
+  @Test
+  void blockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir) {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    int[] releases = {0};
+    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
+    SpeakTrampoline.testCallReleased.set(() -> releases[0]++);
+    try {
+      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            voice.close();
+            return true;
+          });
+    } finally {
+      SpeakTrampoline.testCallReleased.set(prevHook);
+      voice.close();
+    }
+    assertThat(releases[0]).isEqualTo(1);
+  }
+
+  @Test
+  void nonblockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir)
+      throws InterruptedException {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    CountDownLatch released = new CountDownLatch(1);
+    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
+    SpeakTrampoline.testCallReleased.set(released::countDown);
+    try {
+      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0, true);
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            voice.close();
+            return true;
+          });
+      assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      SpeakTrampoline.testCallReleased.set(prevHook);
+      voice.close();
+    }
+  }
+
+  @Test
+  void closingTheVoiceFromANestedCallStillFinishesTheOuterCall(@TempDir Path tempDir) {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+    List<EventType> outer = new ArrayList<>();
+    try {
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            outer.add(event.type());
+            if (event.type() == EventType.SPEECH) {
+              voice.speak(
+                  "Test.",
+                  params,
+                  nested -> {
+                    voice.close();
+                    return true;
+                  });
+            }
+            return true;
+          });
+    } finally {
+      voice.close();
+    }
+    assertThat(outer).containsExactly(EventType.SPEECH, EventType.FINISHED);
+  }
+
+  @Test
+  void handlerCanUseTheVoiceWhileAnotherThreadClosesIt(@TempDir Path tempDir)
+      throws InterruptedException {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+    CountDownLatch inHandler = new CountDownLatch(1);
+    AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
+    FutureTask<Void> speaker =
+        new FutureTask<>(
+            () ->
+                voice.speak(
+                    "Test.",
+                    params,
+                    event -> {
+                      inHandler.countDown();
+                      handlerFailure.set(
+                          catchThrowable(() -> {
+                            while (true) {
+                              voice.getAudioInfo();
+                            }
+                          }));
+                      return false;
+                    }),
+            null);
+    FutureTask<Void> closer = new FutureTask<>(voice::close, null);
+
+    startDaemon(speaker);
+    assertThat(inHandler.await(10, TimeUnit.SECONDS)).isTrue();
+    startDaemon(closer);
+
+    assertThatCode(() -> closer.get(10, TimeUnit.SECONDS))
+        .as("close() failed or deadlocked with a running handler")
+        .doesNotThrowAnyException();
+    assertThatCode(() -> speaker.get(10, TimeUnit.SECONDS))
+        .as("speak() failed or deadlocked with close()")
+        .doesNotThrowAnyException();
+    assertThat(handlerFailure.get()).isInstanceOf(DengjenException.class);
+  }
+
+  private static void startDaemon(Runnable task) {
+    Thread thread = new Thread(task);
+    thread.setDaemon(true);
+    thread.start();
   }
 
   @Test

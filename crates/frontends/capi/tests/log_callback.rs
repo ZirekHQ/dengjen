@@ -1,3 +1,5 @@
+//! Log callback registration: once per process, argument validation, delivery, re-entry guard
+//! One test per process because registration is permanent.
 use ffi_support::{ExternError, FfiStr};
 use libdengjen::{
     error_codes, libdengjenLoadVoiceFromConfigPath, libdengjenSetLogCallback, DengjenLogCallback,
@@ -41,22 +43,21 @@ fn register(callback: DengjenLogCallback, max_level: i32) -> i32 {
 }
 
 fn load_invalid_voice() {
-    let dir = std::env::temp_dir().join(format!("dengjen_log_callback_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let config = dir.join("voice.onnx.json");
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("voice.onnx.json");
     std::fs::write(&config, "{}").unwrap();
     let path = CString::new(config.to_str().unwrap()).unwrap();
     let mut error = ExternError::success();
     // SAFETY: `path` is NUL-terminated and `error` is a live slot.
-    let voice = unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_cstr(&path), &mut error) };
-    std::fs::remove_dir_all(&dir).unwrap();
+    let voice =
+        unsafe { libdengjenLoadVoiceFromConfigPath(FfiStr::from_raw(path.as_ptr()), &mut error) };
     // SAFETY: the message is not read again.
     unsafe { error.manually_release() };
     assert!(voice.is_null());
 }
 
 #[test]
-fn registers_once_and_delivers_library_errors() {
+fn rule208_registers_once_validates_arguments_and_delivers_library_errors() {
     assert_eq!(register(None, DENGJEN_LOG_ERROR), error_codes::NULL_POINTER);
     assert_eq!(
         register(Some(record), 0),
@@ -64,6 +65,10 @@ fn registers_once_and_delivers_library_errors() {
     );
     assert_eq!(
         register(Some(record), 6),
+        error_codes::INVALID_CONFIGURATION
+    );
+    assert_eq!(
+        register(Some(record), -1),
         error_codes::INVALID_CONFIGURATION
     );
     assert_eq!(register(Some(record), DENGJEN_LOG_ERROR), 0);
@@ -76,6 +81,9 @@ fn registers_once_and_delivers_library_errors() {
     std::thread::spawn(|| tracing::error!("from another thread"))
         .join()
         .unwrap();
+    std::thread::spawn(|| tracing::warn!("below the maximum level"))
+        .join()
+        .unwrap();
 
     let records = RECORDS.lock().unwrap();
     assert!(records.iter().any(|(level, target, message)| {
@@ -83,6 +91,10 @@ fn registers_once_and_delivers_library_errors() {
             && target.starts_with("dengjen_tts_piper")
             && message.contains("in from_config_path{config_path=")
     }));
+    // Events raised on the callback's own thread while it runs are dropped.
     assert!(!records.iter().any(|r| r.2.contains("from the callback")));
-    assert!(records.iter().any(|r| r.2 == "from another thread"));
+    assert!(records
+        .iter()
+        .any(|r| !r.1.is_empty() && r.2 == "from another thread"));
+    assert!(!records.iter().any(|r| r.2 == "below the maximum level"));
 }

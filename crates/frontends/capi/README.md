@@ -11,9 +11,20 @@ Exposes `extern "C"` functions such as `libdengjenLoadVoiceFromConfigPath`, `lib
 - A `struct_size` smaller than the first layout is reported as `INVALID_CONFIGURATION` in `out_error`.
 - A string argument that is not valid UTF-8 is reported as `INVALID_UTF8_SEQUENCE` in `out_error`.
 
+## Voice handles
+
+A `DengjenVoice *` is an opaque token, not an address: never dereference it. A call with a handle that was unloaded, or that the library never returned, reports `ErrorCode_INVALID_HANDLE` (-1000) in `out_error`. The library never reuses a handle.
+
 ## Unloading a voice
 
-`libdengjenUnloadDengjenVoice` stops running nonblocking synthesis and waits for its workers. While waiting, it runs the voice's unstarted requests on a temporary thread, so a callback can unload another voice while every worker is busy. If that thread cannot be started, such an unload can still deadlock. When callbacks unload voices in a cycle (A's unloads B while B's unloads A, or any longer chain), the unload that would close it logs a warning and does not wait, so keep the `user_data` of each nonblocking synthesis on that voice alive until its last event. It does not wait for blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`): do not unload a voice while one runs on it, including from its own callback.
+`libdengjenUnloadDengjenVoice` removes the voice, stops its running synthesis and waits until no call on it runs on another thread. This includes blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`). A running `libdengjenSpeakToFile` is not stopped: the unload waits for it to write its whole file. While waiting, it finishes the voice's unstarted requests on a temporary thread: each one synthesizes nothing and sends one FINISHED, or one ERROR if its synthesis mode is invalid. So a callback can unload another voice while every delivery thread is busy. If that thread cannot be started, such an unload can still deadlock.
+
+It does not wait in two cases, and logs a warning in the second:
+
+- The unload runs inside a call on the same voice, such as from that voice's callback. The voice stops delivering chunks, and its resources are freed when that call returns. That request sends no further event, not even FINISHED or ERROR: a failure after the unload is logged as a warning instead.
+- Waiting would close a cycle of unloads between callbacks (A's unloads B while B's unloads A, or any longer chain). Keep the `user_data` of each nonblocking synthesis alive until its last event.
+
+Unloading a handle that is not loaded, including a second unload of the same handle, does not wait, even while the first unload is still waiting. It logs a warning, except inside a call on that voice, where it stops that request's further events as described above. NULL does nothing. A panic inside the unload stops it and does not reach the caller; Rust prints the panic to stderr.
 
 ## Logging
 

@@ -4,9 +4,7 @@ package stt
 #include "libdengjen_stt.h"
 */
 import "C"
-import (
-	"fmt"
-)
+import "fmt"
 
 // Error is a libdengjen-stt failure. Match one with errors.Is against the sentinels below.
 type Error struct {

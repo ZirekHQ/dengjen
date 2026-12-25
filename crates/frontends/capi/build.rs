@@ -1,38 +1,26 @@
-use cbindgen::Config;
-use std::env;
+use std::error::Error;
 use std::path::Path;
 
 const HEADER_OUTPUT: &str = "libdengjen.h";
 
-fn main() {
-    println!("cargo:rerun-if-changed=./src/lib.rs");
-    println!("cargo:rerun-if-changed=./src/logging.rs");
+fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=cbindgen.toml");
 
-    let crate_root = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is not set");
-    if !in_workspace_tree(Path::new(&crate_root)) {
-        // Outside the workspace tree (a packaged archive) cbindgen's `cargo metadata` call cannot
-        // resolve the sibling crates; skip and ship the committed header.
-        return;
+    let crate_root = std::env::var("CARGO_MANIFEST_DIR")?;
+    let crate_root = Path::new(&crate_root);
+    // A packaged archive cannot resolve its path dependencies through `cargo metadata`, so it
+    // ships the committed header instead of generating one.
+    if crate_root.join("Cargo.toml.orig").exists() {
+        return Ok(());
     }
 
-    println!("cargo:rerun-if-changed=cbindgen.toml");
-    let config = Config::from_file(Path::new(&crate_root).join("cbindgen.toml"))
-        .expect("cbindgen.toml must parse");
-
-    let header = cbindgen::Builder::new()
+    let config = cbindgen::Config::from_file(crate_root.join("cbindgen.toml"))?;
+    cbindgen::Builder::new()
         .with_crate(crate_root)
         .with_config(config)
-        .generate()
-        .expect("cbindgen failed to generate C bindings");
-
-    header.write_to_file(HEADER_OUTPUT);
-}
-
-fn in_workspace_tree(crate_dir: &Path) -> bool {
-    crate_dir
-        .ancestors()
-        .nth(2)
-        .and_then(Path::file_name)
-        .is_some_and(|name| name == "crates")
+        .generate()?
+        .write_to_file(crate_root.join(HEADER_OUTPUT));
+    Ok(())
 }

@@ -8,21 +8,24 @@ import (
 
 const zeroSum = "0000000000000000000000000000000000000000000000000000000000000000"
 
-func TestLoadUnknownModelDirIsAnUnreadableModelError(t *testing.T) {
+// An unreadable model directory is a typed error.
+func TestRule165_LoadUnknownModelDirIsAnUnreadableModelError(t *testing.T) {
 	_, err := Load("/definitely/not/here", zeroSum, 1)
 	if !errors.Is(err, ErrUnreadableModelFile) {
 		t.Fatalf("want ErrUnreadableModelFile, got %v", err)
 	}
 }
 
-func TestLoadRejectsZeroThreads(t *testing.T) {
+// Zero threads is rejected before the model is read.
+func TestRule165_LoadRejectsZeroThreads(t *testing.T) {
 	_, err := Load("/definitely/not/here", zeroSum, 0)
 	if !errors.Is(err, ErrInvalidConfiguration) {
 		t.Fatalf("want ErrInvalidConfiguration, got %v", err)
 	}
 }
 
-func TestClosedRecognizerAndDoubleClose(t *testing.T) {
+// Double Close returns nil; Recognize after Close is ErrClosed.
+func TestRule165_ClosedRecognizerAndDoubleClose(t *testing.T) {
 	r := &Recognizer{}
 	if err := r.Close(); err != nil {
 		t.Fatalf("close of an empty recognizer: %v", err)
@@ -49,7 +52,8 @@ func loadModel(t *testing.T) *Recognizer {
 	return r
 }
 
-func TestInvalidAudioIsTyped(t *testing.T) {
+// Invalid audio is a typed error.
+func TestRule165_InvalidAudioIsTyped(t *testing.T) {
 	r := loadModel(t)
 	if _, err := r.Recognize(nil, 16000); !errors.Is(err, ErrInvalidAudio) {
 		t.Fatalf("empty audio: want ErrInvalidAudio, got %v", err)
@@ -59,7 +63,8 @@ func TestInvalidAudioIsTyped(t *testing.T) {
 	}
 }
 
-func TestSilenceRecognizesWithoutError(t *testing.T) {
+// Silence recognises without error.
+func TestRule165_SilenceRecognizesWithoutError(t *testing.T) {
 	r := loadModel(t)
 	if _, err := r.Recognize(make([]float32, 16000), 16000); err != nil {
 		t.Fatalf("silence: %v", err)

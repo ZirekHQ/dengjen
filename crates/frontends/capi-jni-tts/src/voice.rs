@@ -96,8 +96,7 @@ pub extern "system" fn Java_io_github_zirekhq_dengjen_android_Voice_nativeUnload
     handle: jlong,
 ) {
     run(&mut env, |_| {
-        // SAFETY: the Java side passes a handle from nativeLoad exactly once, after all calls finished.
-        unsafe { libdengjen::libdengjenUnloadDengjenVoice(voice_ptr(handle)) };
+        libdengjen::libdengjenUnloadDengjenVoice(voice_ptr(handle));
         Ok::<(), Failure>(())
     })
 }

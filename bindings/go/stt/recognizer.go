@@ -13,15 +13,21 @@ import (
 	"unsafe"
 )
 
-// init refuses to run against a native library built for a different ABI than the header these
-// bindings were compiled with, instead of corrupting memory on the first call.
+// headerABIVersion is the ABI version of the libdengjen_stt.h these bindings were compiled with.
+const headerABIVersion uint32 = C.STT_ABI_VERSION
+
+func libraryABIVersion() uint32 { return uint32(C.libdengjenSttAbiVersion()) }
+
+// init refuses to run against a native library built for a different ABI than the header,
+// instead of corrupting memory on the first call.
 func init() {
-	if C.libdengjenSttAbiVersion() != C.STT_ABI_VERSION {
+	if libraryABIVersion() != headerABIVersion {
 		panic("stt: the native library's ABI version differs from the header these bindings were built with; build both from the same release")
 	}
 }
 
-// Recognizer transcribes audio with a loaded model. It is safe for concurrent use.
+// Recognizer transcribes audio with a loaded model. It is safe for concurrent use: calls on one
+// recognizer run one at a time, and Close waits for a running Recognize.
 type Recognizer struct {
 	mu  sync.Mutex
 	ptr *C.struct_DengjenRecognizer
@@ -68,7 +74,7 @@ func (r *Recognizer) Recognize(samples []float32, sampleRate int32) (string, err
 	return C.GoString(text), nil
 }
 
-// Close releases the model. Closing twice is a no-op.
+// Close releases the model; closing twice does nothing.
 func (r *Recognizer) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

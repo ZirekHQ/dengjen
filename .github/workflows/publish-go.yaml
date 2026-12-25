@@ -384,7 +384,7 @@ jobs:
 
           bash dengjen/scripts/stage-espeak-data.sh "$dst"
 
-          for f in callback.go error.go speak.go synthconfig.go voice.go; do
+          for f in abi.go callback.go error.go speak.go synthconfig.go voice.go; do
             cp "dengjen/bindings/go/$f" "$dst/$f"
           done
 
@@ -395,7 +395,7 @@ jobs:
           cat > "$dst/go.mod" <<EOF
           module ${STEPS_VERSION_OUTPUTS_MODULE_PATH}
 
-          go 1.22
+          go 1.27
           EOF
 
           gen_cgo() {

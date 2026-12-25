@@ -5,9 +5,11 @@ package dengjen
 */
 import "C"
 import (
+	"errors"
 	"fmt"
 )
 
+// FFIError is a failure reported by libdengjen.
 type FFIError struct {
 	Code    int32
 	Message string
@@ -20,6 +22,7 @@ func (e *FFIError) Error() string {
 	return e.Message
 }
 
+// ErrorCode is a libdengjen error code from libdengjen.h.
 type ErrorCode int32
 
 const (
@@ -51,7 +54,18 @@ func (e *FFIError) ErrorCode() ErrorCode {
 	}
 }
 
+// ErrVoiceClosed is returned by every Voice method once Close has run.
 var ErrVoiceClosed = &FFIError{Code: -2, Message: "voice is closed"}
+
+// closedIfInvalidHandle reports INVALID_HANDLE as ErrVoiceClosed. A Voice's handle always comes
+// from libdengjen, so INVALID_HANDLE means a call that raced Close.
+func closedIfInvalidHandle(err error) error {
+	var ffi *FFIError
+	if errors.As(err, &ffi) && ffi.ErrorCode() == ErrorCodeInvalidHandle {
+		return ErrVoiceClosed
+	}
+	return err
+}
 
 func checkError(cErr C.struct_ExternError) error {
 	if cErr.code == 0 {
