@@ -187,8 +187,9 @@ pub unsafe extern "C" fn libdengjenLoadVoiceFromConfigPath(
     })
 }
 
-/// Unloads a voice: stops its running requests at their next chunk, waits until no call runs on
-/// it, then frees it. Afterwards the handle is stale: every function reports `INVALID_HANDLE`
+/// Unloads a voice: stops its running speak requests at their next chunk, waits until no call
+/// runs on it, then frees it. A running `libdengjenSpeakToFile` is not stopped: the unload waits
+/// for its whole file. Afterwards the handle is stale: every function reports `INVALID_HANDLE`
 /// for it, and unloading it again does nothing. NULL does nothing.
 ///
 /// No callback of the voice fires after this returns, with two exceptions that do not wait:

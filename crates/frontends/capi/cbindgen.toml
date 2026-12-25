@@ -10,8 +10,9 @@ header = """
  * - Set SynthesisParams.struct_size to sizeof(SynthesisParams). It is the compatibility
  *   mechanism for appended fields. DENGJEN_ABI_VERSION is informational: the library never
  *   checks it against the caller.
- * - libdengjenUnloadDengjenVoice stops the voice's requests at their next chunk and waits until
- *   no call runs on it, blocking calls included. Afterwards every function reports
+ * - libdengjenUnloadDengjenVoice stops the voice's speak requests at their next chunk and waits
+ *   until no call runs on it, blocking calls included. A running libdengjenSpeakToFile is not
+ *   stopped: the unload waits for its whole file. Afterwards every function reports
  *   INVALID_HANDLE for that handle, and unloading it again does nothing.
  * - Two unloads do not wait: one from a callback of the same voice, and one that closes a cycle
  *   of unloads from callbacks (A's unloads B while B's unloads A, or any longer chain). Keep the

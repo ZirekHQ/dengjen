@@ -74,7 +74,8 @@ func (v *Voice) SpeakToFile(text string, params SynthesisParams, outFilename str
 }
 
 // Speak synthesizes text and delivers its events to onEvent; returning false from onEvent stops
-// synthesis. With params.Nonblocking set, Speak returns before the events arrive.
+// synthesis. With params.Nonblocking set, Speak does not wait for the events: onEvent runs on
+// another thread and may start before Speak returns.
 func (v *Voice) Speak(text string, params SynthesisParams, onEvent func(SynthesisEvent) bool) error {
 	return v.use(func(ptr *C.struct_DengjenVoice) error {
 		cText := C.CString(text)

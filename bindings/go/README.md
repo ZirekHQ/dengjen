@@ -64,11 +64,18 @@ err = voice.Speak("Hello, world.", params, func(e dengjen.SynthesisEvent) bool {
 A `Voice` is safe for concurrent use, and `Close` may run while other calls on
 the same voice are in progress:
 
-- `Close` stops the voice's requests at their next audio chunk, then waits for
-  calls still running on the voice, blocking `Speak` and `SpeakToFile`
-  included. A call that starts after `Close` returns `ErrVoiceClosed`.
+- `Close` stops the voice's `Speak` requests at their next audio chunk, then
+  waits for calls still running on the voice, blocking `Speak` and
+  `SpeakToFile` included. A call that starts after `Close` returns
+  `ErrVoiceClosed`.
+- A running `SpeakToFile` is not stopped: `Close` waits until it has written
+  the whole file.
 - `Close` called from the voice's own `Speak` callback returns without
-  waiting for that `Speak`; the stream then ends.
+  waiting for that `Speak`. That `Speak` delivers no further `FINISHED` or
+  `ERROR` event, so do not wait for one.
+- `Close` called from a callback also returns without waiting when waiting
+  would close a cycle of `Close` calls (A's callback closes B while B's
+  closes A, or any longer chain).
 - A second `Close` does nothing. A voice that is never closed is unloaded by
   the garbage collector.
 

@@ -17,7 +17,7 @@ A `DengjenVoice *` is an opaque token, not an address: never dereference it. A c
 
 ## Unloading a voice
 
-`libdengjenUnloadDengjenVoice` removes the voice, stops its running synthesis and waits until no call on it runs on another thread. This includes blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`). While waiting, it finishes the voice's unstarted requests on a temporary thread: each one synthesizes nothing and sends one FINISHED. So a callback can unload another voice while every delivery thread is busy. If that thread cannot be started, such an unload can still deadlock.
+`libdengjenUnloadDengjenVoice` removes the voice, stops its running synthesis and waits until no call on it runs on another thread. This includes blocking calls (`libdengjenSpeak` with `nonblocking == 0`, and `libdengjenSpeakToFile`). A running `libdengjenSpeakToFile` is not stopped: the unload waits for it to write its whole file. While waiting, it finishes the voice's unstarted requests on a temporary thread: each one synthesizes nothing and sends one FINISHED. So a callback can unload another voice while every delivery thread is busy. If that thread cannot be started, such an unload can still deadlock.
 
 It does not wait in two cases, and logs a warning in the second:
 
