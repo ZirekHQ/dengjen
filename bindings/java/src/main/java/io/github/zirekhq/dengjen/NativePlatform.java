@@ -22,6 +22,8 @@ final class NativePlatform {
     OTHER
   }
 
+  private static final String AARCH64 = "aarch64";
+
   private NativePlatform() {}
 
   static String classifier(String osName, String osArch) {
@@ -53,11 +55,11 @@ final class NativePlatform {
       case MACOS ->
           requireArch(
               family(osArch) == Arch.ARM64,
-              "aarch64",
+              AARCH64,
               "unsupported macOS architecture for a dengjen native library: " + osArch);
       case LINUX ->
           switch (family(osArch)) {
-            case ARM64 -> "aarch64";
+            case ARM64 -> AARCH64;
             case X64 -> "x86_64";
             case OTHER ->
                 throw new IllegalStateException(

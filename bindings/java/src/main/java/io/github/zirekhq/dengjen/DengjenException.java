@@ -26,7 +26,7 @@ public final class DengjenException extends RuntimeException {
   }
 
   /** A blocking {@code speak} whose handler threw {@code cause}, which stopped the request. */
-  static DengjenException handlerFailed(Exception cause) {
+  static DengjenException handlerFailed(Throwable cause) {
     DengjenException failure =
         new DengjenException(ErrorCode.OPERATION_ERROR, "speak handler failed");
     failure.initCause(cause);

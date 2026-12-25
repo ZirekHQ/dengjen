@@ -31,14 +31,16 @@ class OnnxRuntimeSourceTest {
 
   @Test
   void rule105_pathAndUrlTogetherAreRefused() {
-    assertThatThrownBy(() -> resolve(Map.of(P + ".path", "/x", P + ".url", "https://h/x.so")))
+    var settings = Map.of(P + ".path", "/x", P + ".url", "https://h/x.so");
+    assertThatThrownBy(() -> resolve(settings))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("set either -Ddengjen.onnxruntime.path or -Ddengjen.onnxruntime.url, not both");
   }
 
   @Test
   void rule105_urlWithoutChecksumIsRefused() {
-    assertThatThrownBy(() -> resolve(Map.of(P + ".url", "https://h/libonnxruntime.so")))
+    var settings = Map.of(P + ".url", "https://h/libonnxruntime.so");
+    assertThatThrownBy(() -> resolve(settings))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageStartingWith(
             "-Ddengjen.onnxruntime.url needs -Ddengjen.onnxruntime.sha256 with the SHA-256");
@@ -46,7 +48,8 @@ class OnnxRuntimeSourceTest {
 
   @Test
   void rule105_checksumWithoutUrlIsRefused() {
-    assertThatThrownBy(() -> resolve(Map.of(P + ".sha256", SHA)))
+    var settings = Map.of(P + ".sha256", SHA);
+    assertThatThrownBy(() -> resolve(settings))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("-Ddengjen.onnxruntime.sha256 is set without -Ddengjen.onnxruntime.url");
   }
@@ -83,19 +86,19 @@ class OnnxRuntimeSourceTest {
 
   @Test
   void rule105_nonHexOrShortChecksumIsRefused() {
-    assertThatThrownBy(
-            () -> new OnnxRuntimeSource.Download(URI.create("https://h/x.so"), "zz", "x.so"))
+    URI url = URI.create("https://h/x.so");
+    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(url, "zz", "x.so"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("not a SHA-256 hex digest: zz");
   }
 
   @Test
   void rule105_fileNameMustBePlain() {
-    assertThatThrownBy(
-            () -> new OnnxRuntimeSource.Download(URI.create("https://h/x"), SHA, "../x.so"))
+    URI url = URI.create("https://h/x");
+    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(url, SHA, "../x.so"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("not a plain library file name: ../x.so");
-    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(URI.create("https://h/x"), SHA, ""))
+    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(url, SHA, ""))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -110,12 +113,12 @@ class OnnxRuntimeSourceTest {
 
   @Test
   void rule105_otherSchemesAreRefused() {
-    assertThatThrownBy(
-            () -> new OnnxRuntimeSource.Download(URI.create("ftp://h/x.so"), SHA, "x.so"))
+    URI ftp = URI.create("ftp://h/x.so");
+    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(ftp, SHA, "x.so"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("ONNX Runtime URL must be https, http or file: ftp://h/x.so");
-    assertThatThrownBy(
-            () -> new OnnxRuntimeSource.Download(URI.create("/just/a/path"), SHA, "x.so"))
+    URI path = URI.create("/just/a/path");
+    assertThatThrownBy(() -> new OnnxRuntimeSource.Download(path, SHA, "x.so"))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

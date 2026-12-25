@@ -218,10 +218,27 @@ class SyntheticVoiceIntegrationTest {
 
   private static void awaitUninterrupted(CountDownLatch latch) {
     try {
-      latch.await(10, TimeUnit.SECONDS);
+      assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      throw new AssertionError("interrupted while waiting", e);
     }
+  }
+
+  @Test
+  void aHandlerThrowableThatIsNoExceptionIsWrappedToo(@TempDir Path tempDir) {
+    Throwable thrown = new Throwable("boom");
+    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
+      SynthesisEventHandler handler = event -> sneakyThrow(thrown);
+      assertThatThrownBy(() -> voice.speak("Test.", params, handler))
+          .isInstanceOf(DengjenException.class)
+          .hasCause(thrown);
+    }
+  }
+
+  private static <T extends Throwable> boolean sneakyThrow(Throwable failure) throws T {
+    throw (T) failure;
   }
 
   @Test

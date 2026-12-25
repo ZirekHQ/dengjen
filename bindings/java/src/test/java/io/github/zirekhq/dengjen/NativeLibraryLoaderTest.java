@@ -92,9 +92,10 @@ class NativeLibraryLoaderTest {
   }
 
   @Test
-  void rule087_missingResourceExplainsHowToProvideTheLibrary(@TempDir Path res, @TempDir Path out) {
-    assertThatThrownBy(
-            () -> NativeLibraryLoader.extractResource("nope/lib.so", loaderWith(res, "x"), out))
+  void rule087_missingResourceExplainsHowToProvideTheLibrary(@TempDir Path res, @TempDir Path out)
+      throws IOException {
+    var loader = loaderWith(res, "x");
+    assertThatThrownBy(() -> NativeLibraryLoader.extractResource("nope/lib.so", loader, out))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageStartingWith("no native library found on the classpath at 'nope/lib.so'")
         .hasMessageContaining("-Ddengjen.native.library.path");
@@ -156,7 +157,7 @@ class NativeLibraryLoaderTest {
         "a b/c",
         () -> {
           Path dir = NativeLibraryLoader.privateSubdirectory("s");
-          assertThat(dir.getParent().getFileName().toString()).isEqualTo("dengjen-native-a_b_c");
+          assertThat(dir.getParent().getFileName()).hasToString("dengjen-native-a_b_c");
         });
   }
 

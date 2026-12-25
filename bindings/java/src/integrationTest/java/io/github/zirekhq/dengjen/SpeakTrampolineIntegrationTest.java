@@ -122,13 +122,14 @@ class SpeakTrampolineIntegrationTest {
         Capture capture = new Capture()) {
       List<SynthesisEvent> seen = new ArrayList<>();
       SpeakTrampoline trampoline = SpeakTrampoline.create(e -> seen.add(e));
-      assertThat(SpeakTrampoline.invoke(event(arena, 7), trampoline.userData()))
-          .isEqualTo((byte) 1);
-      assertThat(seen).isEmpty();
-      trampoline.release();
-      assertThat(capture.releases.get())
-          .as("decode failure happens before the entry is looked up")
-          .isEqualTo(1);
+      try {
+        assertThat(SpeakTrampoline.invoke(event(arena, 7), trampoline.userData()))
+            .isEqualTo((byte) 1);
+        assertThat(seen).isEmpty();
+        assertThat(capture.releases.get()).as("a decode failure releases the entry").isEqualTo(1);
+      } finally {
+        trampoline.release();
+      }
     }
   }
 

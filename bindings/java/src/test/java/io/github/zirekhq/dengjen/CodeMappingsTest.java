@@ -54,7 +54,7 @@ class CodeMappingsTest {
 
   @Test
   void synthesisModesCarryTheNativeNumbers() {
-    assertThat(SynthesisMode.LAZY.value()).isEqualTo(0);
+    assertThat(SynthesisMode.LAZY.value()).isZero();
     assertThat(SynthesisMode.PARALLEL.value()).isEqualTo(1);
     assertThat(SynthesisMode.REALTIME.value()).isEqualTo(2);
     assertThat(SynthesisMode.BATCHED.value()).isEqualTo(3);

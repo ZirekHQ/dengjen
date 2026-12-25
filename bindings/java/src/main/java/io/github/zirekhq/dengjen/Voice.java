@@ -235,9 +235,7 @@ public final class Voice implements AutoCloseable {
     if (failure instanceof Error error) {
       throw error;
     }
-    throw failure instanceof Exception exception
-        ? DengjenException.handlerFailed(exception)
-        : new IllegalStateException("speak handler failed", failure);
+    throw DengjenException.handlerFailed(failure);
   }
 
   public void cancel() {
@@ -256,7 +254,7 @@ public final class Voice implements AutoCloseable {
   MemorySegment requireOpen() {
     return switch (unloader.state().get()) {
       case Open(MemorySegment handle) -> handle;
-      case Closed ignored -> throw DengjenException.voiceClosed();
+      case Closed _ -> throw DengjenException.voiceClosed();
     };
   }
 

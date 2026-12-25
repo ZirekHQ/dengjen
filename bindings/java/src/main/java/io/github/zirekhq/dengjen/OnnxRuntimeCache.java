@@ -28,6 +28,8 @@ import java.util.function.UnaryOperator;
 final class OnnxRuntimeCache {
   static final String CACHE_DIR_PROPERTY = "dengjen.cache.dir";
 
+  private static final String APP_DIRECTORY = "dengjen";
+
   private static final Duration TIMEOUT = Duration.ofMinutes(5);
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
 
@@ -52,16 +54,16 @@ final class OnnxRuntimeCache {
     String os = String.valueOf(properties.apply("os.name")).toLowerCase(Locale.ROOT);
     if (os.startsWith("windows")) {
       return Optional.ofNullable(environment.apply("LOCALAPPDATA"))
-          .map(local -> Path.of(local, "dengjen", "cache"))
-          .orElseGet(() -> Path.of(home, "dengjen", "cache"));
+          .map(local -> Path.of(local, APP_DIRECTORY, "cache"))
+          .orElseGet(() -> Path.of(home, APP_DIRECTORY, "cache"));
     }
     if (os.startsWith("mac")) {
-      return Path.of(home, "Library", "Caches", "dengjen");
+      return Path.of(home, "Library", "Caches", APP_DIRECTORY);
     }
     return Optional.ofNullable(environment.apply("XDG_CACHE_HOME"))
         .filter(xdg -> !xdg.isEmpty())
-        .map(xdg -> Path.of(xdg, "dengjen"))
-        .orElseGet(() -> Path.of(home, ".cache", "dengjen"));
+        .map(xdg -> Path.of(xdg, APP_DIRECTORY))
+        .orElseGet(() -> Path.of(home, ".cache", APP_DIRECTORY));
   }
 
   /** Returns the verified library for {@code source}, downloading it when the cache lacks it. */

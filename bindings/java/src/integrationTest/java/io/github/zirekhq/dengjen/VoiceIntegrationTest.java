@@ -184,7 +184,8 @@ class VoiceIntegrationTest {
   void speakWithNullTextThrowsAndReleasesTheRegistration() {
     try (Voice voice = TestFixtures.loadStd();
         Capture capture = new Capture()) {
-      assertThatThrownBy(() -> voice.speak(null, params(SynthesisMode.LAZY, false), capture))
+      SynthesisParams lazy = params(SynthesisMode.LAZY, false);
+      assertThatThrownBy(() -> voice.speak(null, lazy, capture))
           .isInstanceOf(NullPointerException.class);
       assertThat(capture.releases.get()).isEqualTo(1);
       assertThat(capture.events).isEmpty();
@@ -241,6 +242,7 @@ class VoiceIntegrationTest {
     Voice voice = TestFixtures.loadStd();
     voice.close();
     SynthesisParams p = params(SynthesisMode.LAZY, false);
+    String wav = dir.resolve("x.wav").toString();
     List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> calls =
         List.of(
             voice::getAudioInfo,
@@ -248,7 +250,7 @@ class VoiceIntegrationTest {
             () -> voice.setSynthConfig(new PiperSynthConfig(0, 1f, 1f, 1f)),
             () -> voice.setSynthesisParameter("noise_scale", 1f),
             () -> voice.getSynthesisParameter("noise_scale"),
-            () -> voice.speakToFile("x", p, dir.resolve("x.wav").toString()),
+            () -> voice.speakToFile("x", p, wav),
             () -> voice.speak("x", p, e -> true),
             voice::cancel);
     try (Capture capture = new Capture()) {

@@ -100,9 +100,10 @@ final class SpeakTrampoline {
 
   /** {@link #invoke(MemorySegment, MemorySegment)} with {@code free} releasing the event once. */
   static byte invoke(MemorySegment event, MemorySegment userData, Consumer<MemorySegment> free) {
-    Optional<SpeakTrampoline> trampoline = Optional.ofNullable(REGISTRY.get(userData.address()));
+    Optional<SpeakTrampoline> trampoline = Optional.empty();
     boolean freeAttempted = false;
     try {
+      trampoline = Optional.ofNullable(REGISTRY.get(userData.address()));
       SynthesisEvent decoded = decode(event);
       freeAttempted = true;
       free.accept(event);
