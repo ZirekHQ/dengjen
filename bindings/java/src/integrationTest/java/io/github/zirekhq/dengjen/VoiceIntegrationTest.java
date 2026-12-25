@@ -102,6 +102,28 @@ class VoiceIntegrationTest {
   }
 
   @Test
+  void blockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir) {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    int[] releases = {0};
+    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
+    SpeakTrampoline.testCallReleased.set(() -> releases[0]++);
+    try {
+      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+      voice.speak(
+          "Test.",
+          params,
+          event -> {
+            voice.close();
+            return true;
+          });
+    } finally {
+      SpeakTrampoline.testCallReleased.set(prevHook);
+      voice.close();
+    }
+    assertThat(releases[0]).isEqualTo(1);
+  }
+
+  @Test
   void speakHandlerReturningFalseReleasesTheCallRegistration(@TempDir Path tempDir) {
     try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
       boolean[] released = {false};

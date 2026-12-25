@@ -217,6 +217,10 @@ public final class Voice implements AutoCloseable {
       MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
       Downcalls.run("libdengjenSpeak", DengjenLib.SPEAK, voicePtr, cText, cParams, outError);
       ErrorChecks.checkAndThrow(outError);
+      // A blocking call ends without a FINISHED event when its handler closed this voice.
+      if (!params.nonblocking()) {
+        trampoline.release();
+      }
     } catch (RuntimeException | Error t) {
       trampoline.release();
       throw t;
