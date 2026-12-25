@@ -3,314 +3,273 @@ package io.github.zirekhq.dengjen;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.within;
+import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+@Timeout(120)
 class VoiceIntegrationTest {
+  private static SynthesisParams params(SynthesisMode mode, boolean nonblocking) {
+    return new SynthesisParams(mode, 50, 50, 50, 0, nonblocking);
+  }
+
+  private static void assertSuccessfulStream(Capture capture) {
+    List<EventType> types = capture.types();
+    assertThat(types).first().isEqualTo(EventType.SPEECH);
+    assertThat(types).last().isEqualTo(EventType.FINISHED);
+    assertThat(types.subList(0, types.size() - 1)).containsOnly(EventType.SPEECH);
+    assertThat(capture.events).allSatisfy(e -> assertThat(e.error()).isNull());
+    assertThat(capture.speechBytes()).isPositive().isEven();
+    assertThat(capture.events.getLast().data()).isEmpty();
+  }
+
   @Test
-  void loadReportsAnErrorForAMissingConfigPath() {
+  void loadReportsFailedToLoadResourceForAMissingConfig() {
     assertThatThrownBy(() -> Voice.load("/nonexistent-dengjen-java-binding-test.json"))
-        .isInstanceOf(DengjenException.class);
+        .isInstanceOfSatisfying(
+            DengjenException.class,
+            e -> {
+              assertThat(e.errorCode()).isEqualTo(ErrorCode.FAILED_TO_LOAD_RESOURCE);
+              assertThat(e).hasMessageContaining("/nonexistent-dengjen-java-binding-test.json");
+            });
   }
 
   @Test
-  void loadAudioInfoAndClose(@TempDir Path tempDir) {
-    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
-    AudioInfo info = voice.getAudioInfo();
-    assertThat(info.sampleRate()).isEqualTo(22050);
-    assertThat(info.numChannels()).isEqualTo(1);
-
-    voice.close();
-    assertThatCode(voice::close).as("close must be idempotent").doesNotThrowAnyException();
+  void audioInfoOfBothVoicesIs22050HzMono16Bit() {
+    for (Voice voice : new Voice[] {TestFixtures.loadStd(), TestFixtures.loadRt()}) {
+      try (voice) {
+        assertThat(voice.getAudioInfo()).isEqualTo(new AudioInfo(22050, 1, 2));
+      }
+    }
   }
 
   @Test
-  void synthConfigRoundTrip(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
+  void defaultSynthConfigMatchesTheVoiceConfigFile() {
+    try (Voice voice = TestFixtures.loadStd()) {
       PiperSynthConfig cfg = voice.getDefaultSynthConfig();
+      assertThat(cfg.speaker()).isEqualTo(-1);
+      assertThat(cfg.lengthScale()).isEqualTo(1.0f);
       assertThat(cfg.noiseScale()).isCloseTo(0.667f, within(0.0001f));
+      assertThat(cfg.noiseW()).isCloseTo(0.8f, within(0.0001f));
+    }
+  }
 
-      voice.setSynthConfig(
-          new PiperSynthConfig(cfg.speaker(), 2.0f, cfg.noiseScale(), cfg.noiseW()));
-
+  @Test
+  void synthesisParametersRoundTrip() {
+    try (Voice voice = TestFixtures.loadStd()) {
+      assertThat(voice.getSynthesisParameter("noise_scale"))
+          .hasValueSatisfying(v -> assertThat(v).isCloseTo(0.667f, within(0.0001f)));
       voice.setSynthesisParameter("noise_scale", 0.5f);
-      Optional<Float> value = voice.getSynthesisParameter("noise_scale");
-      assertThat(value).isPresent();
-      assertThat(value.get()).isCloseTo(0.5f, within(0.0001f));
+      voice.setSynthesisParameter("length_scale", 1.25f);
+      voice.setSynthesisParameter("noise_w", 0.25f);
+      assertThat(voice.getSynthesisParameter("noise_scale")).contains(0.5f);
+      assertThat(voice.getSynthesisParameter("length_scale")).contains(1.25f);
+      assertThat(voice.getSynthesisParameter("noise_w")).contains(0.25f);
+    }
+  }
 
+  @Test
+  void unknownSynthesisParameterIsAbsentAndSettingItIsIgnored() {
+    try (Voice voice = TestFixtures.loadStd()) {
+      assertThat(voice.getSynthesisParameter("no_such_key")).isEqualTo(Optional.empty());
+      assertThatCode(() -> voice.setSynthesisParameter("no_such_key", 1f))
+          .doesNotThrowAnyException();
       assertThat(voice.getSynthesisParameter("no_such_key")).isEmpty();
     }
   }
 
   @Test
-  void speakToFileWritesAWavFile(@TempDir Path tempDir) throws IOException {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      Path outPath = tempDir.resolve("output.wav");
-      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-      boolean wrote = voice.speakToFile("Test.", params, outPath.toString());
-      assertThat(wrote).isTrue();
+  void setSynthConfigIsVisibleThroughTheNamedParameters() {
+    try (Voice voice = TestFixtures.loadStd()) {
+      voice.setSynthConfig(new PiperSynthConfig(-1, 1.5f, 0.3f, 0.4f));
+      assertThat(voice.getSynthesisParameter("length_scale")).contains(1.5f);
+      assertThat(voice.getSynthesisParameter("noise_scale")).contains(0.3f);
+      assertThat(voice.getSynthesisParameter("noise_w")).contains(0.4f);
+    }
+  }
 
-      byte[] data = Files.readAllBytes(outPath);
+  @ParameterizedTest(name = "blocking {0} on std voice")
+  @CsvSource({"LAZY", "PARALLEL", "BATCHED"})
+  void blockingSpeakDeliversSpeechThenFinishedBeforeReturning(SynthesisMode mode) {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      voice.speak("Hello world.", params(mode, false), capture);
+      assertThat(capture.terminal.getCount()).isZero();
+      assertSuccessfulStream(capture);
+      assertThat(capture.releases.get()).isEqualTo(1);
+    }
+  }
 
-      assertThat(data).hasSize(44 + 8000 * 2);
+  @ParameterizedTest(name = "nonblocking {0} on std voice")
+  @CsvSource({"LAZY", "PARALLEL", "BATCHED"})
+  void nonblockingSpeakDeliversSpeechThenFinished(SynthesisMode mode) throws InterruptedException {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      voice.speak("Hello world.", params(mode, true), capture);
+      assertThat(capture.awaitTerminal(60)).isTrue();
+      assertSuccessfulStream(capture);
+      await().atMost(Duration.ofSeconds(10)).until(() -> capture.releases.get() == 1);
+    }
+  }
+
+  @ParameterizedTest(name = "REALTIME nonblocking={0} on rt voice")
+  @CsvSource({"false", "true"})
+  void realtimeVoiceStreamsSeveralSpeechEventsThenFinished(boolean nonblocking)
+      throws InterruptedException {
+    try (Voice voice = TestFixtures.loadRt();
+        Capture capture = new Capture()) {
+      voice.speak("Hello world.", params(SynthesisMode.REALTIME, nonblocking), capture);
+      assertThat(capture.awaitTerminal(60)).isTrue();
+      assertSuccessfulStream(capture);
+      assertThat(capture.events.size()).isGreaterThan(2);
     }
   }
 
   @Test
-  void speakLazyModeDeliversSpeechThenFinished(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      List<EventType> events = new ArrayList<>();
-      int[] totalBytes = {0};
-      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-      voice.speak(
-          "Test.",
-          params,
-          event -> {
-            events.add(event.type());
-            totalBytes[0] += event.data().length;
-            assertThat(event.error()).isNull();
-            return true;
-          });
-      assertThat(events).isNotEmpty();
-      assertThat(events).last().isEqualTo(EventType.FINISHED);
-      assertThat(totalBytes[0]).isEqualTo(8000 * 2);
+  void realtimeModeOnAVoiceWithoutStreamingDeliversASingleErrorEvent() throws InterruptedException {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      voice.speak("Hello world.", params(SynthesisMode.REALTIME, false), capture);
+      assertThat(capture.awaitTerminal(30)).isTrue();
+      assertThat(capture.types()).containsExactly(EventType.ERROR);
+      DengjenException error = capture.events.getFirst().error();
+      assertThat(error).hasMessage("Streaming synthesis is not supported for this model");
+      assertThat(error.errorCode()).isEqualTo(ErrorCode.UNSUPPORTED_OPERATION);
+      assertThat(capture.releases.get()).isEqualTo(1);
     }
   }
 
   @Test
-  void speakHandlerReturningFalseStopsEarly(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
+  void emptyTextProducesOnlyFinished() {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      voice.speak("", params(SynthesisMode.LAZY, false), capture);
+      assertThat(capture.types()).containsExactly(EventType.FINISHED);
+      assertThat(capture.events.getFirst().data()).isEmpty();
+    }
+  }
+
+  @Test
+  void handlerReturningFalseStopsAfterTheFirstEventAndReleasesOnce() {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
       int[] calls = {0};
-      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
       voice.speak(
-          "Test.",
-          params,
-          event -> {
+          "Hello world.",
+          params(SynthesisMode.LAZY, false),
+          e -> {
             calls[0]++;
             return false;
           });
       assertThat(calls[0]).isEqualTo(1);
+      assertThat(capture.releases.get()).isEqualTo(1);
     }
   }
 
   @Test
-  void blockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir) {
-    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
-    int[] releases = {0};
-    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
-    SpeakTrampoline.testCallReleased.set(() -> releases[0]++);
-    try {
-      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-      voice.speak(
-          "Test.",
-          params,
-          event -> {
-            voice.close();
-            return true;
-          });
-    } finally {
-      SpeakTrampoline.testCallReleased.set(prevHook);
-      voice.close();
-    }
-    assertThat(releases[0]).isEqualTo(1);
-  }
-
-  @Test
-  void nonblockingSpeakWhoseHandlerClosesTheVoiceReleasesTheCallRegistration(@TempDir Path tempDir)
-      throws InterruptedException {
-    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
-    CountDownLatch released = new CountDownLatch(1);
-    Runnable prevHook = SpeakTrampoline.testCallReleased.get();
-    SpeakTrampoline.testCallReleased.set(released::countDown);
-    try {
-      SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0, true);
-      voice.speak(
-          "Test.",
-          params,
-          event -> {
-            voice.close();
-            return true;
-          });
-      assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
-    } finally {
-      SpeakTrampoline.testCallReleased.set(prevHook);
-      voice.close();
+  void speakWithNullTextThrowsAndReleasesTheRegistration() {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      SynthesisParams lazy = params(SynthesisMode.LAZY, false);
+      assertThatThrownBy(() -> voice.speak(null, lazy, capture))
+          .isInstanceOf(NullPointerException.class);
+      assertThat(capture.releases.get()).isEqualTo(1);
+      assertThat(capture.events).isEmpty();
     }
   }
 
   @Test
-  void closingTheVoiceFromANestedCallStillFinishesTheOuterCall(@TempDir Path tempDir) {
-    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
-    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-    List<EventType> outer = new ArrayList<>();
-    try {
-      voice.speak(
-          "Test.",
-          params,
-          event -> {
-            outer.add(event.type());
-            if (event.type() == EventType.SPEECH) {
-              voice.speak(
-                  "Test.",
-                  params,
-                  nested -> {
-                    voice.close();
-                    return true;
-                  });
-            }
-            return true;
-          });
-    } finally {
-      voice.close();
-    }
-    assertThat(outer).containsExactly(EventType.SPEECH, EventType.FINISHED);
-  }
-
-  @Test
-  void handlerCanUseTheVoiceWhileAnotherThreadClosesIt(@TempDir Path tempDir)
-      throws InterruptedException {
-    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
-    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-    CountDownLatch inHandler = new CountDownLatch(1);
-    AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
-    FutureTask<Void> speaker =
-        new FutureTask<>(
-            () ->
-                voice.speak(
-                    "Test.",
-                    params,
-                    event -> {
-                      inHandler.countDown();
-                      handlerFailure.set(
-                          catchThrowable(() -> {
-                            while (true) {
-                              voice.getAudioInfo();
-                            }
-                          }));
-                      return false;
-                    }),
-            null);
-    FutureTask<Void> closer = new FutureTask<>(voice::close, null);
-
-    startDaemon(speaker);
-    assertThat(inHandler.await(10, TimeUnit.SECONDS)).isTrue();
-    startDaemon(closer);
-
-    assertThatCode(() -> closer.get(10, TimeUnit.SECONDS))
-        .as("close() failed or deadlocked with a running handler")
-        .doesNotThrowAnyException();
-    assertThatCode(() -> speaker.get(10, TimeUnit.SECONDS))
-        .as("speak() failed or deadlocked with close()")
-        .doesNotThrowAnyException();
-    assertThat(handlerFailure.get()).isInstanceOf(DengjenException.class);
-  }
-
-  private static void startDaemon(Runnable task) {
-    Thread thread = new Thread(task);
-    thread.setDaemon(true);
-    thread.start();
-  }
-
-  @Test
-  void speakHandlerReturningFalseReleasesTheCallRegistration(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      boolean[] released = {false};
-      Runnable prevHook = SpeakTrampoline.testCallReleased.get();
-      SpeakTrampoline.testCallReleased.set(() -> released[0] = true);
-      try {
-        SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-        voice.speak("Test.", params, event -> false);
-      } finally {
-        SpeakTrampoline.testCallReleased.set(prevHook);
-      }
-      assertThat(released[0])
-          .as(
-              "the registry entry for an early-stopped speak() call was never released, leaking the handler")
+  void speakToFileWritesAMonoPcmWavAt22050Hz(@TempDir Path dir) throws IOException {
+    try (Voice voice = TestFixtures.loadStd()) {
+      Path out = dir.resolve("out.wav");
+      assertThat(
+              voice.speakToFile("Hello world.", params(SynthesisMode.LAZY, false), out.toString()))
           .isTrue();
+      byte[] wav = Files.readAllBytes(out);
+      ByteBuffer b = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+      assertThat(new String(wav, 0, 4, StandardCharsets.US_ASCII)).isEqualTo("RIFF");
+      assertThat(new String(wav, 8, 4, StandardCharsets.US_ASCII)).isEqualTo("WAVE");
+      assertThat(b.getShort(20)).isEqualTo((short) 1);
+      assertThat(b.getShort(22)).isEqualTo((short) 1);
+      assertThat(b.getInt(24)).isEqualTo(22050);
+      assertThat(b.getShort(34)).isEqualTo((short) 16);
+      assertThat(b.getInt(40)).isEqualTo(wav.length - 44).isPositive();
     }
   }
 
   @Test
-  void speakHandlerThrowingAnErrorDoesNotCrossTheNativeBoundaryAndReleasesTheRegistration(
-      @TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      boolean[] released = {false};
-      Runnable prevHook = SpeakTrampoline.testCallReleased.get();
-      SpeakTrampoline.testCallReleased.set(() -> released[0] = true);
-      try {
-        SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-
-        assertThatCode(() ->
-                voice.speak(
-                    "Test.",
-                    params,
-                    event -> {
-                      throw new AssertionError("boom");
-                    }))
-            .doesNotThrowAnyException();
-      } finally {
-        SpeakTrampoline.testCallReleased.set(prevHook);
-      }
-      assertThat(released[0])
-          .as("the registry entry for a call whose handler threw an Error was never released")
-          .isTrue();
+  void cancelOnAnIdleVoiceLeavesItUsable() {
+    try (Voice voice = TestFixtures.loadStd();
+        Capture capture = new Capture()) {
+      voice.cancel();
+      voice.speak("Hello world.", params(SynthesisMode.LAZY, false), capture);
+      assertSuccessfulStream(capture);
     }
   }
 
   @Test
-  void speakReleasesTheCallRegistrationWhenMarshallingThrows(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      int[] releases = {0};
-      Runnable prevHook = SpeakTrampoline.testCallReleased.get();
-      SpeakTrampoline.testCallReleased.set(() -> releases[0]++);
-      try {
-        SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
-
-        assertThatThrownBy(() -> voice.speak(null, params, event -> true))
-            .isInstanceOf(NullPointerException.class);
-      } finally {
-        SpeakTrampoline.testCallReleased.set(prevHook);
-      }
-      assertThat(releases[0])
-          .as(
-              "a speak() call that threw before reaching the downcall left its handler pinned in the registry")
-          .isEqualTo(1);
-    }
-  }
-
-  @Test
-  void cancelOnAnIdleVoiceIsANoop(@TempDir Path tempDir) {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      assertThatCode(voice::cancel).doesNotThrowAnyException();
-    }
-  }
-
-  @Test
-  void speakRealtimeModeThenCancelDoesNotDeadlock(@TempDir Path tempDir)
-      throws InterruptedException {
-    try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
-      SynthesisParams params = new SynthesisParams(SynthesisMode.REALTIME, 10, 100, 50, 0, true);
-      voice.speak("Test.", params, event -> true);
-
+  @Timeout(30)
+  void cancelAfterANonblockingRealtimeSpeakReturns() throws Exception {
+    try (Voice voice = TestFixtures.loadRt();
+        Capture capture = new Capture()) {
+      voice.speak(
+          "Hello world. This is a longer sentence to keep the stream busy.",
+          params(SynthesisMode.REALTIME, true),
+          capture);
       Thread canceller = new Thread(voice::cancel);
       canceller.start();
       canceller.join(5000);
-      assertThat(canceller.isAlive())
-          .as("cancel() did not return within 5s -- possible deadlock")
-          .isFalse();
+      assertThat(canceller.isAlive()).isFalse();
     }
+  }
+
+  @Test
+  void everyOperationOnAClosedVoiceThrowsInvalidHandleVoiceIsClosed(@TempDir Path dir) {
+    Voice voice = TestFixtures.loadStd();
+    voice.close();
+    SynthesisParams p = params(SynthesisMode.LAZY, false);
+    String wav = dir.resolve("x.wav").toString();
+    List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> calls =
+        List.of(
+            voice::getAudioInfo,
+            voice::getDefaultSynthConfig,
+            () -> voice.setSynthConfig(new PiperSynthConfig(0, 1f, 1f, 1f)),
+            () -> voice.setSynthesisParameter("noise_scale", 1f),
+            () -> voice.getSynthesisParameter("noise_scale"),
+            () -> voice.speakToFile("x", p, wav),
+            () -> voice.speak("x", p, e -> true),
+            voice::cancel);
+    try (Capture capture = new Capture()) {
+      for (var call : calls) {
+        assertThatThrownBy(call)
+            .isInstanceOfSatisfying(
+                DengjenException.class,
+                e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.INVALID_HANDLE))
+            .hasMessage("voice is closed");
+      }
+      assertThat(capture.releases.get()).isZero();
+    }
+  }
+
+  @Test
+  void closeIsIdempotent() {
+    Voice voice = TestFixtures.loadStd();
+    voice.close();
+    assertThatCode(voice::close).doesNotThrowAnyException();
+    assertThatCode(voice::close).doesNotThrowAnyException();
   }
 }

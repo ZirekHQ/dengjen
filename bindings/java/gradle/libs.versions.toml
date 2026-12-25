@@ -1,10 +1,10 @@
 [versions]
 junit-jupiter = "6.1.3"
 assertj = "3.27.7"
-awaitility = "4.4.0"
+awaitility = "4.4.1"
 spotless = "8.12.0"
 foojay-resolver = "1.0.0"
-git-version = "6.4.4"
+git-version = "7.0.0"
 jreleaser = "1.27.0"
 
 [libraries]

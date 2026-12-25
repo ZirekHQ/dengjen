@@ -911,13 +911,14 @@ dependencies = [
 name = "dengjen-speechd"
 version = "5.1.0"
 dependencies = [
+ "dengjen-core",
  "dengjen-tts",
- "dengjen-tts-core",
  "dengjen-tts-piper",
  "dengjen-voice-loader",
  "dengjen-voices",
  "dirs",
  "ort",
+ "tempfile",
  "workspace-hack",
 ]
 

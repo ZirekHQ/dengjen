@@ -10,8 +10,7 @@ import java.util.function.UnaryOperator;
 
 /**
  * Points a dynamically linked native library at the onnxruntime the {@code dengjen.onnxruntime.*}
- * system properties name (see {@link OnnxRuntimeSource}), downloading it first when they give a
- * URL.
+ * system properties name, downloading it first when they give a URL; applied once per process.
  */
 final class OnnxRuntime {
   static final String PREFIX = "dengjen.onnxruntime";
@@ -22,21 +21,17 @@ final class OnnxRuntime {
   private OnnxRuntime() {}
 
   /**
-   * Applies the configured onnxruntime once per process; without any setting (and no default pinned
-   * in the jar) the native side falls back to {@code ORT_DYLIB_PATH} and the platform loader search
+   * Applies the configured onnxruntime once per process. Without any setting, and no default pinned
+   * in the jar, the native side falls back to {@code ORT_DYLIB_PATH} and the platform loader search
    * path.
    */
   static synchronized void configure() {
     if (!configured) {
-      configure(resolvePath(), DengjenLib.SET_ORT_DYLIB_PATH);
+      configure(resolvePath(), DengjenLib.get().setOrtDylibPath);
     }
   }
 
-  private static boolean isExplicit(UnaryOperator<String> properties) {
-    return properties.apply(PREFIX + ".path") != null || properties.apply(PREFIX + ".url") != null;
-  }
-
-  private static String resolvePath() {
+  private static Optional<String> resolvePath() {
     String classifier =
         NativePlatform.classifier(System.getProperty("os.name"), System.getProperty("os.arch"));
     return resolveSource(
@@ -44,14 +39,13 @@ final class OnnxRuntime {
             System::getenv,
             OnnxRuntime.class.getClassLoader(),
             classifier,
-            DengjenLib.SET_ORT_DYLIB_PATH.isPresent())
-        .map(OnnxRuntime::localFile)
-        .orElse(null);
+            DengjenLib.get().setOrtDylibPath.isPresent())
+        .map(OnnxRuntime::localFile);
   }
 
   /**
    * The source to apply. A jar's pinned default never overrides an {@code ORT_DYLIB_PATH} the user
-   * already exported, and nor does it apply to a native library that embeds onnxruntime ({@code
+   * already exported, and never applies to a native library that embeds onnxruntime ({@code
    * canSetPath} false); an explicit {@code -D} setting still does.
    */
   static Optional<OnnxRuntimeSource> resolveSource(
@@ -60,11 +54,14 @@ final class OnnxRuntime {
       ClassLoader loader,
       String classifier,
       boolean canSetPath) {
-    if (!isExplicit(properties)) {
-      String envPath = environment.apply("ORT_DYLIB_PATH");
-      if (!canSetPath || (envPath != null && !envPath.isBlank())) {
-        return Optional.empty();
-      }
+    boolean explicit =
+        properties.apply(PREFIX + ".path") != null || properties.apply(PREFIX + ".url") != null;
+    boolean exported =
+        Optional.ofNullable(environment.apply("ORT_DYLIB_PATH"))
+            .filter(p -> !p.isBlank())
+            .isPresent();
+    if (!explicit && (!canSetPath || exported)) {
+      return Optional.empty();
     }
     return OnnxRuntimeSource.resolve(PREFIX, properties, loader, classifier);
   }
@@ -85,12 +82,11 @@ final class OnnxRuntime {
     };
   }
 
-  static synchronized void configure(String path, Optional<MethodHandle> setter) {
-    if (configured || path == null) {
-      return;
+  static synchronized void configure(Optional<String> path, Optional<MethodHandle> setter) {
+    if (!configured && path.isPresent()) {
+      apply(path.get(), setter);
+      configured = true;
     }
-    apply(path, setter);
-    configured = true;
   }
 
   static void apply(String path, Optional<MethodHandle> setter) {
@@ -99,13 +95,14 @@ final class OnnxRuntime {
             new IllegalStateException(
                 "-D" + PATH_PROPERTY + " is set but this native library embeds onnxruntime"));
     try (Arena arena = Arena.ofConfined()) {
+      MemorySegment cPath = arena.allocateFrom(path);
       MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      try {
-        setPath.invokeExact(arena.allocateFrom(path), outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSetOrtDylibPath downcall failed", t);
-      }
-      ErrorChecks.checkAndThrow(outError);
+      Native.run(
+          "libdengjenSetOrtDylibPath",
+          () -> {
+            setPath.invokeExact(cPath, outError);
+          });
+      DengjenException.throwIfSet(outError);
     }
   }
 }

@@ -8,7 +8,7 @@ native:
 	cargo build --release --manifest-path $(CARGO_MANIFEST) -p libdengjen $(if $(CARGO_FEATURES),--features $(CARGO_FEATURES))
 
 test: native
-	./gradlew test integrationTest e2e
+	./gradlew test integrationTest e2e testJava22 integrationTestJava22
 
 # Proves the classifier-jar native-loading path (see NativeLibraryLoader) against the current
 # platform's real native library, without any Maven Central publishing infrastructure.

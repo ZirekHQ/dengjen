@@ -19,7 +19,11 @@ class DowncallsTest {
             .findVirtual(
                 AtomicBoolean.class, "set", MethodType.methodType(void.class, boolean.class))
             .bindTo(ran);
-    Downcalls.run("libdengjenFoo", set, true);
+    Native.run(
+        "libdengjenFoo",
+        () -> {
+          set.invokeExact(true);
+        });
     assertThat(ran).isTrue();
   }
 
@@ -27,7 +31,12 @@ class DowncallsTest {
   void wrapsAFailureWithTheFunctionNameAndKeepsTheCause() {
     Exception cause = new Exception("boom");
     MethodHandle fails = MethodHandles.throwException(void.class, Exception.class);
-    assertThatThrownBy(() -> Downcalls.run("libdengjenFoo", fails, cause))
+    assertThatThrownBy(() ->
+            Native.run(
+                "libdengjenFoo",
+                () -> {
+                  fails.invokeExact(cause);
+                }))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("libdengjenFoo downcall failed")
         .hasCause(cause);

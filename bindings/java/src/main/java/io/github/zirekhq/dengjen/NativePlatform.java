@@ -2,57 +2,87 @@ package io.github.zirekhq.dengjen;
 
 import java.util.Locale;
 
+/** Maps the JVM's OS and architecture to a native classifier; others are refused. */
 final class NativePlatform {
-  private static final String WINDOWS = "windows";
+  private enum Os {
+    LINUX("linux"),
+    MACOS("macos"),
+    WINDOWS("windows");
+
+    private final String classifier;
+
+    Os(String classifier) {
+      this.classifier = classifier;
+    }
+  }
+
+  private enum Arch {
+    ARM64,
+    X64,
+    OTHER
+  }
+
   private static final String AARCH64 = "aarch64";
 
   private NativePlatform() {}
 
   static String classifier(String osName, String osArch) {
-    String os = os(osName);
-    String arch = arch(os, osName, osArch);
-    return os + "-" + arch;
+    Os os = os(osName);
+    return os.classifier + "-" + arch(os, osName, osArch);
   }
 
-  private static String os(String osName) {
+  private static Os os(String osName) {
     String lower = osName.toLowerCase(Locale.ROOT);
     if (lower.contains("linux")) {
-      return "linux";
+      return Os.LINUX;
     }
     if (lower.contains("mac") || lower.contains("darwin")) {
-      return "macos";
+      return Os.MACOS;
     }
-    if (lower.contains(WINDOWS)) {
-      return WINDOWS;
+    if (lower.contains("windows")) {
+      return Os.WINDOWS;
     }
     throw new IllegalStateException("unsupported OS for a dengjen native library: " + osName);
   }
 
-  private static String arch(String os, String osName, String osArch) {
-    String lower = osArch.toLowerCase(Locale.ROOT);
-    boolean isArm64 = lower.equals(AARCH64) || lower.equals("arm64");
-    boolean isX64 = lower.equals("x86_64") || lower.equals("amd64") || lower.equals("x64");
-    if (os.equals(WINDOWS)) {
-      if (isX64) {
-        return "x64";
-      }
-      throw new IllegalStateException(
-          "unsupported Windows architecture for a dengjen native library: " + osArch);
+  private static String arch(Os os, String osName, String osArch) {
+    return switch (os) {
+      case WINDOWS ->
+          requireArch(
+              family(osArch) == Arch.X64,
+              "x64",
+              "unsupported Windows architecture for a dengjen native library: " + osArch);
+      case MACOS ->
+          requireArch(
+              family(osArch) == Arch.ARM64,
+              AARCH64,
+              "unsupported macOS architecture for a dengjen native library: " + osArch);
+      case LINUX ->
+          switch (family(osArch)) {
+            case ARM64 -> AARCH64;
+            case X64 -> "x86_64";
+            case OTHER ->
+                throw new IllegalStateException(
+                    "unsupported "
+                        + osName
+                        + " architecture for a dengjen native library: "
+                        + osArch);
+          };
+    };
+  }
+
+  private static String requireArch(boolean supported, String arch, String refusal) {
+    if (!supported) {
+      throw new IllegalStateException(refusal);
     }
-    if (os.equals("macos")) {
-      if (isArm64) {
-        return AARCH64;
-      }
-      throw new IllegalStateException(
-          "unsupported macOS architecture for a dengjen native library: " + osArch);
-    }
-    if (isArm64) {
-      return AARCH64;
-    }
-    if (isX64) {
-      return "x86_64";
-    }
-    throw new IllegalStateException(
-        "unsupported " + osName + " architecture for a dengjen native library: " + osArch);
+    return arch;
+  }
+
+  private static Arch family(String osArch) {
+    return switch (osArch.toLowerCase(Locale.ROOT)) {
+      case AARCH64, "arm64" -> Arch.ARM64;
+      case "x86_64", "amd64", "x64" -> Arch.X64;
+      default -> Arch.OTHER;
+    };
   }
 }

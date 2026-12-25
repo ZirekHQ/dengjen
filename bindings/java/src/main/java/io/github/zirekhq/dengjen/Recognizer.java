@@ -3,41 +3,45 @@ package io.github.zirekhq.dengjen;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** Offline speech recognizer backed by libdengjen-stt. */
+/**
+ * Offline speech recognizer backed by libdengjen-stt. One lock covers each recognition and the
+ * close, so {@link #close()} waits for a running decode.
+ */
 public final class Recognizer implements AutoCloseable {
-  private static final long NUM_THREADS_OFFSET = 4;
-
   private final ReentrantLock lock = new ReentrantLock();
-  private MemorySegment ptr;
+  private Optional<MemorySegment> handle;
 
-  private Recognizer(MemorySegment ptr) {
-    this.ptr = ptr;
+  private Recognizer(MemorySegment handle) {
+    this.handle = Optional.of(handle);
   }
 
+  /** Test seam: a recognizer holding a NULL handle; close it before any other use. */
   static Recognizer closedForTest() {
     return new Recognizer(MemorySegment.NULL);
   }
 
   /** Loads the model in {@code modelDir} after checking it hashes to {@code sha256}. */
   public static Recognizer load(String modelDir, String sha256, int numThreads) {
+    SttLib stt = SttLib.get();
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment config = arena.allocate(SttLib.STT_CONFIG);
-      config.set(ValueLayout.JAVA_INT, 0, (int) SttLib.STT_CONFIG.byteSize());
-      config.set(ValueLayout.JAVA_INT, NUM_THREADS_OFFSET, numThreads);
+      config.set(
+          ValueLayout.JAVA_INT,
+          SttLib.STT_CONFIG_STRUCT_SIZE_OFFSET,
+          (int) SttLib.STT_CONFIG.byteSize());
+      config.set(ValueLayout.JAVA_INT, SttLib.STT_CONFIG_NUM_THREADS_OFFSET, numThreads);
+      MemorySegment cModelDir = arena.allocateFrom(modelDir);
+      MemorySegment cSha256 = arena.allocateFrom(sha256);
       MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      MemorySegment ptr;
-      try {
-        ptr =
-            (MemorySegment)
-                SttLib.LOAD.invokeExact(
-                    arena.allocateFrom(modelDir), config, arena.allocateFrom(sha256), outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSttLoad downcall failed", t);
-      }
-      checkAndThrow(outError);
-      return new Recognizer(ptr);
+      MemorySegment loaded =
+          Native.call(
+              "libdengjenSttLoad",
+              () -> (MemorySegment) stt.load.invokeExact(cModelDir, config, cSha256, outError));
+      SttException.throwIfSet(outError);
+      return new Recognizer(loaded);
     }
   }
 
@@ -48,31 +52,9 @@ public final class Recognizer implements AutoCloseable {
   public String recognize(float[] samples, int sampleRate) {
     lock.lock();
     try {
-      if (ptr == null) {
-        throw new SttException(SttErrorCode.INVALID_HANDLE, "recognizer is closed");
-      }
-      return recognizeLocked(ptr, samples, sampleRate);
+      return recognizeWith(handle.orElseThrow(SttException::recognizerClosed), samples, sampleRate);
     } finally {
       lock.unlock();
-    }
-  }
-
-  private static String recognizeLocked(
-      MemorySegment recognizerPtr, float[] samples, int sampleRate) {
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment buffer = arena.allocateFrom(ValueLayout.JAVA_FLOAT, samples);
-      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
-      MemorySegment text;
-      try {
-        text =
-            (MemorySegment)
-                SttLib.RECOGNIZE.invokeExact(
-                    recognizerPtr, buffer, (long) samples.length, sampleRate, outError);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSttRecognize downcall failed", t);
-      }
-      checkAndThrow(outError);
-      return readAndFree(text);
     }
   }
 
@@ -80,44 +62,37 @@ public final class Recognizer implements AutoCloseable {
   public void close() {
     lock.lock();
     try {
-      if (ptr == null) {
-        return;
-      }
-      MemorySegment closing = ptr;
-      ptr = null;
-      if (closing.equals(MemorySegment.NULL)) {
-        return;
-      }
-      try {
-        SttLib.UNLOAD.invokeExact(closing);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenSttUnload downcall failed", t);
-      }
+      Optional<MemorySegment> closing = handle;
+      handle = Optional.empty();
+      closing
+          .filter(pointer -> !Native.isNull(pointer))
+          .ifPresent(pointer ->
+              Native.run(
+                  "libdengjenSttUnload",
+                  () -> {
+                    SttLib.get().unload.invokeExact(pointer);
+                  }));
     } finally {
       lock.unlock();
     }
   }
 
-  private static void checkAndThrow(MemorySegment externError) {
-    int code = externError.get(ValueLayout.JAVA_INT, DengjenLayouts.EXTERN_ERROR_CODE_OFFSET);
-    if (code == 0) {
-      return;
+  private static String recognizeWith(MemorySegment recognizer, float[] samples, int sampleRate) {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment buffer = arena.allocateFrom(ValueLayout.JAVA_FLOAT, samples);
+      MemorySegment outError = arena.allocate(DengjenLayouts.EXTERN_ERROR);
+      MemorySegment text =
+          Native.call(
+              "libdengjenSttRecognize",
+              () ->
+                  (MemorySegment)
+                      SttLib.get()
+                          .recognize
+                          .invokeExact(
+                              recognizer, buffer, (long) samples.length, sampleRate, outError));
+      SttException.throwIfSet(outError);
+      return Native.takeString(text, SttLib.get().freeString, "libdengjenSttFreeString")
+          .orElse(null);
     }
-    MemorySegment messagePtr =
-        externError.get(ValueLayout.ADDRESS, DengjenLayouts.EXTERN_ERROR_MESSAGE_OFFSET);
-    throw new SttException(SttErrorCode.fromCode(code), readAndFree(messagePtr));
-  }
-
-  private static String readAndFree(MemorySegment stringPtr) {
-    if (stringPtr.equals(MemorySegment.NULL)) {
-      return null;
-    }
-    String value = stringPtr.reinterpret(Long.MAX_VALUE).getString(0);
-    try {
-      SttLib.FREE_STRING.invokeExact(stringPtr);
-    } catch (Throwable t) {
-      throw new IllegalStateException("libdengjenSttFreeString downcall failed", t);
-    }
-    return value;
   }
 }

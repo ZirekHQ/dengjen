@@ -1,5 +1,6 @@
 package io.github.zirekhq.dengjen;
 
+/** How a voice turns text into speech. */
 public enum SynthesisMode {
   LAZY(0),
   PARALLEL(1),

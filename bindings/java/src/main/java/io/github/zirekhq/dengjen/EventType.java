@@ -1,5 +1,8 @@
 package io.github.zirekhq.dengjen;
 
+import java.util.Arrays;
+
+/** The kind of a synthesis event; FINISHED and ERROR end a request. */
 public enum EventType {
   SPEECH(0),
   FINISHED(1),
@@ -11,12 +14,15 @@ public enum EventType {
     this.value = value;
   }
 
+  boolean isTerminal() {
+    return this != SPEECH;
+  }
+
   static EventType fromValue(int value) {
-    for (EventType type : values()) {
-      if (type.value == value) {
-        return type;
-      }
-    }
-    throw new IllegalArgumentException("unknown SynthesisEvent event_type: " + value);
+    return Arrays.stream(values())
+        .filter(type -> type.value == value)
+        .findFirst()
+        .orElseThrow(
+            () -> new IllegalArgumentException("unknown SynthesisEvent event_type: " + value));
   }
 }

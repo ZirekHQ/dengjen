@@ -1,22 +1,29 @@
 package io.github.zirekhq.dengjen;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
+/**
+ * Loads the speech recognition libraries (onnxruntime, sherpa-onnx, dengjen_stt) dependencies
+ * first, from {@code dengjen.stt.native.dir} or from the jar's natives extracted into a private
+ * directory keyed by their content.
+ */
 final class SttNativeLoader {
   static final String DIR_PROPERTY = "dengjen.stt.native.dir";
 
   /**
-   * ONNX Runtime settings for speech recognition ({@code .path}, or {@code .url} with {@code
-   * .sha256}; see {@link OnnxRuntimeSource}). Separate from the text-to-speech ones because
+   * ONNX Runtime settings for speech recognition, separate from the text-to-speech ones because
    * sherpa-onnx needs the ONNX Runtime build it was compiled against.
    */
   static final String ONNXRUNTIME_PREFIX = "dengjen.stt.onnxruntime";
@@ -29,19 +36,18 @@ final class SttNativeLoader {
 
   /** Loads the libraries dependencies-first and returns the lookup of the STT library. */
   static SymbolLookup load() {
-    String override = System.getProperty(DIR_PROPERTY);
-    Path directory = override != null ? Path.of(override) : extractFromClasspath();
-    SymbolLookup stt = null;
-    for (String name : loadOrder(listLibraries(directory))) {
+    Path directory =
+        Optional.ofNullable(System.getProperty(DIR_PROPERTY))
+            .map(Path::of)
+            .orElseGet(SttNativeLoader::extractFromClasspath);
+    List<String> order = loadOrder(listLibraries(directory));
+    Optional<SymbolLookup> stt = Optional.empty();
+    for (String name : order) {
       SymbolLookup lookup = SymbolLookup.libraryLookup(directory.resolve(name), Arena.global());
-      if (name.contains(STT)) {
-        stt = lookup;
-      }
+      stt = name.contains(STT) ? Optional.of(lookup) : stt;
     }
-    if (stt == null) {
-      throw new IllegalStateException("no " + STT + " library in " + directory);
-    }
-    return stt;
+    return stt.orElseThrow(
+        () -> new IllegalStateException("no " + STT + " library in " + directory));
   }
 
   /** Orders library file names so each loads after the libraries it links against. */
@@ -68,7 +74,7 @@ final class SttNativeLoader {
   }
 
   private static List<String> listLibraries(Path directory) {
-    try (var files = Files.list(directory)) {
+    try (Stream<Path> files = Files.list(directory)) {
       return files.map(p -> p.getFileName().toString()).filter(SttNativeLoader::isKnown).toList();
     } catch (IOException e) {
       throw new UncheckedIOException("cannot list " + directory, e);
@@ -98,7 +104,22 @@ final class SttNativeLoader {
    */
   static Path extractManifest(ClassLoader loader, String classifier, Optional<Path> runtime) {
     String base = "natives/" + classifier + "/";
-    try (var manifest = loader.getResourceAsStream(base + "MANIFEST")) {
+    try {
+      List<String> names = manifest(loader, base, classifier);
+      Optional<String> linked = linkedRuntimeName(loader, base);
+      if (runtime.isPresent()) {
+        return extractWithRuntime(loader, base, names, linked, runtime.get());
+      }
+      linked.ifPresent(SttNativeLoader::rejectMissingRuntime);
+      return extractBundled(loader, base, names);
+    } catch (IOException e) {
+      throw new UncheckedIOException("failed to extract the STT natives", e);
+    }
+  }
+
+  private static List<String> manifest(ClassLoader loader, String base, String classifier)
+      throws IOException {
+    try (InputStream manifest = loader.getResourceAsStream(base + "MANIFEST")) {
       if (manifest == null) {
         throw new IllegalStateException(
             "no STT natives on the classpath at '"
@@ -109,20 +130,11 @@ final class SttNativeLoader {
                 + DIR_PROPERTY
                 + " to a directory you built yourself");
       }
-      List<String> names =
-          new String(manifest.readAllBytes(), StandardCharsets.UTF_8)
-              .lines()
-              .map(String::strip)
-              .filter(name -> !name.isEmpty())
-              .toList();
-      Optional<String> linked = linkedRuntimeName(loader, base);
-      if (runtime.isPresent()) {
-        return extractWithRuntime(loader, base, names, linked, runtime.get());
-      }
-      linked.ifPresent(SttNativeLoader::rejectMissingRuntime);
-      return extractBundled(loader, base, names);
-    } catch (IOException e) {
-      throw new UncheckedIOException("failed to extract the STT natives", e);
+      return new String(manifest.readAllBytes(), StandardCharsets.UTF_8)
+          .lines()
+          .map(String::strip)
+          .filter(name -> !name.isEmpty())
+          .toList();
     }
   }
 
@@ -138,7 +150,7 @@ final class SttNativeLoader {
 
   private static Optional<String> linkedRuntimeName(ClassLoader loader, String base)
       throws IOException {
-    try (var in = loader.getResourceAsStream(base + "RUNTIME_NAME")) {
+    try (InputStream in = loader.getResourceAsStream(base + "RUNTIME_NAME")) {
       return in == null
           ? Optional.empty()
           : Optional.of(new String(in.readAllBytes(), StandardCharsets.UTF_8).strip());
@@ -191,20 +203,20 @@ final class SttNativeLoader {
    */
   private static String contentKey(String base, List<String> names, ClassLoader loader)
       throws IOException {
-    StringBuilder entries = new StringBuilder();
+    List<String> entries = new ArrayList<>(names.size());
     for (String name : names) {
-      try (var in = loader.getResourceAsStream(base + name)) {
-        if (in == null) {
-          throw new IllegalStateException(
-              "STT natives manifest lists a missing file: " + base + name);
-        }
-        entries
-            .append(name)
-            .append(':')
-            .append(NativeLibraryLoader.sha256Hex(in.readAllBytes()))
-            .append('\n');
-      }
+      entries.add(name + ':' + NativeLibraryLoader.sha256Hex(readEntry(loader, base, name)) + '\n');
     }
-    return NativeLibraryLoader.sha256Hex(entries.toString().getBytes(StandardCharsets.UTF_8));
+    return NativeLibraryLoader.sha256Hex(String.join("", entries).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static byte[] readEntry(ClassLoader loader, String base, String name) throws IOException {
+    try (InputStream in = loader.getResourceAsStream(base + name)) {
+      if (in == null) {
+        throw new IllegalStateException(
+            "STT natives manifest lists a missing file: " + base + name);
+      }
+      return in.readAllBytes();
+    }
   }
 }

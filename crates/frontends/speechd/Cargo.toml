@@ -23,11 +23,11 @@ path = "src/main.rs"
 default = ["espeak", "kurmanji"]
 espeak = ["dengjen-tts-piper/espeak"]
 kurmanji = ["dengjen-tts-piper/kurmanji"]
-ort-dylib = ["ort/load-dynamic"]
+ort-dylib = ["dengjen-core/ort-dylib", "ort/load-dynamic"]
 
 [dependencies]
+dengjen-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts.workspace = true
-dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 dengjen-tts-piper.workspace = true
 dengjen-voice-loader = { workspace = true, features = ["piper"] }
 dengjen-voices.workspace = true
@@ -48,6 +48,9 @@ assets = [
     ["debian/dengjen.conf", "etc/speech-dispatcher/modules/dengjen.conf", "644"],
     ["README.md", "usr/share/doc/dengjen-speechd/README.md", "644"],
 ]
+
+[dev-dependencies]
+tempfile = "3"
 
 [dependencies.ort]
 version = "=2.0.0-rc.15"

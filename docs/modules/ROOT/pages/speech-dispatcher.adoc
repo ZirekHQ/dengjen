@@ -177,8 +177,11 @@ The module reads voices from `~/.local/share/dengjen/voices`, the same directory
 installs into. Speech Dispatcher starts the module, so `DENGJEN_VOICES_DIR` only takes effect when it
 is set in the server's environment.
 
-A request picks the voice by name (`synthesis_voice`), then by language (`ku` matches
-`ku_TR-berfin_renas-medium`), then falls back to the first installed voice in sorted key order.
+A request picks the voice by name (`synthesis_voice`), then by language, then falls back to the
+first installed voice in sorted key order. A voice's language tag comes from its key: `ku-TR` for
+`ku_TR-berfin_renas-medium`. A requested language matches the whole tag or its first part, so `ku`
+and `ku-TR` both match. The comparison ignores case and reads `_` as `-`. The voice list for a
+language uses the same test.
 
 The module starts even when no voice is installed. Every request looks at the voices directory
 again, so a voice installed later works at once, without restarting Speech Dispatcher. Until then
@@ -205,6 +208,13 @@ normal speed and pitch. Volume 0 is full volume; negative values make it quieter
 * The module reads sentences one at a time and reports an index mark after each. `STOP` and `QUIT`
   end the speech within one sentence. `PAUSE` stops it, and the server resumes from the last sentence
   played.
+* The ONNX Runtime starts when Speech Dispatcher loads the module. If it cannot start, the module
+  reports the reason and does not load. Speech Dispatcher then cannot list the module's voices.
+  `dengjen voices list --installed` still lists those that `dengjen voices install` put in the
+  same voices directory.
+* One message, or one block of settings, can hold 1 MiB. A longer message is reported as stopped,
+  and longer settings are refused.
+* A message that fails partway is reported as stopped, and the reason goes to the module's log.
 * Sound icons are spoken by name; the module plays no icon audio.
 * When synthesis cannot start, the module reports the speech as begun and then stopped. Speech
   Dispatcher drops a message the module refuses without telling the client, so a client that waits

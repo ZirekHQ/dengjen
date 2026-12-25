@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -17,16 +18,16 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code <prefix>.path}: a library file already on disk, used as is.
  *   <li>{@code <prefix>.url} with {@code <prefix>.sha256}: downloaded once into the cache and
- *       checked against the digest. A URL without a digest is refused, so a user who swaps in
- *       another build (a GPU one, a newer patch) has to say exactly which file they trust.
+ *       checked against the digest. A URL without a digest is refused.
  *   <li>Neither: the default this jar pins in {@code onnxruntime/<prefix>/<classifier>.properties}
  *       (keys {@code url}, {@code sha256}, optional {@code file}), or nothing when the jar pins
- *       none, which leaves the native side to find ONNX Runtime the way it did before.
+ *       none.
  * </ul>
  */
 sealed interface OnnxRuntimeSource {
   Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
   Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");
+  Set<String> SCHEMES = Set.of("https", "http", "file");
 
   /** A library file on disk. */
   record Local(Path file) implements OnnxRuntimeSource {}
@@ -41,10 +42,21 @@ sealed interface OnnxRuntimeSource {
       if (!FILE_NAME.matcher(fileName).matches()) {
         throw new IllegalArgumentException("not a plain library file name: " + fileName);
       }
-      String scheme = url.getScheme() == null ? "" : url.getScheme().toLowerCase(Locale.ROOT);
-      if (!scheme.equals("https") && !scheme.equals("http") && !scheme.equals("file")) {
+      String scheme =
+          Optional.ofNullable(url.getScheme()).map(s -> s.toLowerCase(Locale.ROOT)).orElse("");
+      if (!SCHEMES.contains(scheme)) {
         throw new IllegalArgumentException("ONNX Runtime URL must be https, http or file: " + url);
       }
+    }
+
+    /** A download kept under the last segment of the URL's path. */
+    static Download named(URI url, String sha256, Optional<String> fileName) {
+      return new Download(url, sha256, fileName.orElseGet(() -> lastSegment(url)));
+    }
+
+    private static String lastSegment(URI url) {
+      String path = Optional.ofNullable(url.getPath()).orElse("");
+      return path.substring(path.lastIndexOf('/') + 1);
     }
   }
 
@@ -54,35 +66,39 @@ sealed interface OnnxRuntimeSource {
    */
   static Optional<OnnxRuntimeSource> resolve(
       String prefix, UnaryOperator<String> properties, ClassLoader loader, String classifier) {
-    String path = properties.apply(prefix + ".path");
-    String url = properties.apply(prefix + ".url");
-    String sha256 = properties.apply(prefix + ".sha256");
-    if (path != null && url != null) {
+    Optional<String> path = Optional.ofNullable(properties.apply(prefix + ".path"));
+    Optional<String> url = Optional.ofNullable(properties.apply(prefix + ".url"));
+    Optional<String> sha256 = Optional.ofNullable(properties.apply(prefix + ".sha256"));
+    if (path.isPresent() && url.isPresent()) {
       throw new IllegalStateException(
           "set either -D" + prefix + ".path or -D" + prefix + ".url, not both");
     }
-    if (path != null) {
-      return Optional.of(new Local(Path.of(path)));
+    if (path.isPresent()) {
+      return path.map(p -> new Local(Path.of(p)));
     }
-    if (url != null) {
-      if (sha256 == null) {
-        throw new IllegalStateException(
-            "-D"
-                + prefix
-                + ".url needs -D"
-                + prefix
-                + ".sha256 with the SHA-256 of that file, so a changed or corrupted download is"
-                + " never loaded");
-      }
-      URI uri = URI.create(url);
-      String file = properties.apply(prefix + ".file");
-      return Optional.of(new Download(uri, sha256, file != null ? file : lastSegment(uri)));
+    if (url.isPresent()) {
+      String digest = sha256.orElseThrow(() -> missingDigest(prefix));
+      return Optional.of(
+          Download.named(
+              URI.create(url.get()),
+              digest,
+              Optional.ofNullable(properties.apply(prefix + ".file"))));
     }
-    if (sha256 != null) {
+    if (sha256.isPresent()) {
       throw new IllegalStateException(
           "-D" + prefix + ".sha256 is set without -D" + prefix + ".url");
     }
     return pinnedDefault(prefix, loader, classifier);
+  }
+
+  private static IllegalStateException missingDigest(String prefix) {
+    return new IllegalStateException(
+        "-D"
+            + prefix
+            + ".url needs -D"
+            + prefix
+            + ".sha256 with the SHA-256 of that file, so a changed or corrupted download is"
+            + " never loaded");
   }
 
   private static Optional<OnnxRuntimeSource> pinnedDefault(
@@ -99,15 +115,10 @@ sealed interface OnnxRuntimeSource {
       if (url == null || sha256 == null) {
         throw new IllegalStateException(resource + " needs both url and sha256");
       }
-      URI uri = URI.create(url);
-      return Optional.of(new Download(uri, sha256, pinned.getProperty("file", lastSegment(uri))));
+      return Optional.of(
+          Download.named(URI.create(url), sha256, Optional.ofNullable(pinned.getProperty("file"))));
     } catch (IOException e) {
       throw new UncheckedIOException("cannot read " + resource, e);
     }
-  }
-
-  private static String lastSegment(URI url) {
-    String path = url.getPath() == null ? "" : url.getPath();
-    return path.substring(path.lastIndexOf('/') + 1);
   }
 }

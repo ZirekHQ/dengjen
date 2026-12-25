@@ -134,13 +134,13 @@ class OnnxRuntimeTest {
 
   @Test
   void configureWithoutAPathLeavesTheNativeSideAlone() {
-    OnnxRuntime.configure(null, Optional.empty());
+    OnnxRuntime.configure(Optional.empty(), Optional.empty());
   }
 
   @Test
   void configureAppliesThePathOnceAndIgnoresLaterCalls() throws Exception {
-    OnnxRuntime.configure("/first", setter("recordingSetter"));
-    OnnxRuntime.configure("/second", setter("rejectingSetter"));
+    OnnxRuntime.configure(Optional.of("/first"), setter("recordingSetter"));
+    OnnxRuntime.configure(Optional.of("/second"), setter("rejectingSetter"));
 
     assertEquals("/first", lastPath);
   }
