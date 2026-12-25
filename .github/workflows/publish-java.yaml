@@ -267,6 +267,7 @@ jobs:
     if: ${{ !cancelled() && needs.check.result == 'success' && needs.check.outputs.skip != 'true' && needs.build-natives.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: publish
     permissions:
       contents: write
     outputs:
