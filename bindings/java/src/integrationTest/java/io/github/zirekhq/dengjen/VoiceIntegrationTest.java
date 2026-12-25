@@ -177,6 +177,42 @@ class VoiceIntegrationTest {
   }
 
   @Test
+  void handlerCanUseTheVoiceWhileAnotherThreadClosesIt(@TempDir Path tempDir)
+      throws InterruptedException {
+    Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString());
+    SynthesisParams params = new SynthesisParams(SynthesisMode.LAZY, 10, 100, 50, 0);
+    CountDownLatch inHandler = new CountDownLatch(1);
+    Thread speaker =
+        new Thread(() ->
+            voice.speak(
+                "Test.",
+                params,
+                event -> {
+                  inHandler.countDown();
+                  assertThatThrownBy(
+                          () -> {
+                            while (true) {
+                              voice.getAudioInfo();
+                            }
+                          })
+                      .isInstanceOf(DengjenException.class);
+                  return false;
+                }));
+    Thread closer = new Thread(voice::close);
+    speaker.setDaemon(true);
+    closer.setDaemon(true);
+
+    speaker.start();
+    assertThat(inHandler.await(10, TimeUnit.SECONDS)).isTrue();
+    closer.start();
+    closer.join(10_000);
+    speaker.join(10_000);
+
+    assertThat(closer.isAlive()).as("close() deadlocked with a running handler").isFalse();
+    assertThat(speaker.isAlive()).as("speak() deadlocked with close()").isFalse();
+  }
+
+  @Test
   void speakHandlerReturningFalseReleasesTheCallRegistration(@TempDir Path tempDir) {
     try (Voice voice = Voice.load(TestFixtures.syntheticPiperConfigPath(tempDir).toString())) {
       boolean[] released = {false};

@@ -33,22 +33,24 @@ public final class Voice implements AutoCloseable {
 
   @Override
   public void close() {
+    MemorySegment closingPtr;
     lock.lock();
     try {
-      if (ptr == null) {
-        return;
-      }
-      MemorySegment closingPtr = ptr;
+      closingPtr = ptr;
       ptr = null;
-      try {
-        DengjenLib.UNLOAD_DENGJEN_VOICE.invokeExact(closingPtr);
-      } catch (Throwable t) {
-        throw new IllegalStateException("libdengjenUnloadDengjenVoice downcall failed", t);
-      }
-      SpeakTrampoline.voiceClosed(this);
     } finally {
       lock.unlock();
     }
+    if (closingPtr == null) {
+      return;
+    }
+    // Keep `lock` released: the unload waits for running handlers, which take it to use this voice.
+    try {
+      DengjenLib.UNLOAD_DENGJEN_VOICE.invokeExact(closingPtr);
+    } catch (Throwable t) {
+      throw new IllegalStateException("libdengjenUnloadDengjenVoice downcall failed", t);
+    }
+    SpeakTrampoline.voiceClosed(this);
   }
 
   private MemorySegment requireOpenPtr() {
