@@ -21,6 +21,7 @@ fn rule091_header_declares_the_abi_version_and_every_exported_function() {
         "libdengjenSpeakToFile",
         "libdengjenSetLogCallback",
     ] {
-        assert!(header.contains(function), "{function} is not declared");
+        let declaration = format!("{function}(");
+        assert!(header.contains(&declaration), "{function} is not declared");
     }
 }

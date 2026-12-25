@@ -158,7 +158,9 @@ func goDengjenSpeechCallback(event C.struct_SynthesisEvent, userData unsafe.Poin
 	entry, thread := lookupCallback(token), currentThread()
 	wasOpen := entry.voiceIsOpen()
 	wantsMore := deliver(entry, ev)
-	if isTerminal(ev.Type) || !wantsMore || entry.closedByOwnCallback(wasOpen, thread) {
+	// Evaluated on every delivery: a Close left untaken would pass to an enclosing request.
+	closed := entry.closedByOwnCallback(wasOpen, thread)
+	if isTerminal(ev.Type) || !wantsMore || closed {
 		releaseCallback(token)
 	}
 	if wantsMore {

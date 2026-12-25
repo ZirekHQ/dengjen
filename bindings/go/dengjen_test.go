@@ -195,7 +195,7 @@ func TestRule164_SpeakLazyModeDeliversSpeechThenFinished(t *testing.T) {
 	v := loadSynthetic(t)
 	defer v.Close()
 
-	baseline := len(callbackRegistry)
+	baseline := registrySize()
 	var events []EventType
 	var totalBytes int
 	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
@@ -215,7 +215,7 @@ func TestRule164_SpeakLazyModeDeliversSpeechThenFinished(t *testing.T) {
 	if totalBytes != 8000*2 {
 		t.Errorf("expected 16000 total PCM bytes (8000 i16 samples), got %d", totalBytes)
 	}
-	if got := len(callbackRegistry); got != baseline {
+	if got := registrySize(); got != baseline {
 		t.Errorf("registry holds %d entries after FINISHED, want %d", got, baseline)
 	}
 }
@@ -225,7 +225,7 @@ func TestRule164_SpeakOnEventReturningFalseStopsEarly(t *testing.T) {
 	v := loadSynthetic(t)
 	defer v.Close()
 
-	baseline := len(callbackRegistry)
+	baseline := registrySize()
 	calls := 0
 	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
 		calls++
@@ -237,7 +237,7 @@ func TestRule164_SpeakOnEventReturningFalseStopsEarly(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("expected exactly 1 callback invocation after returning false, got %d", calls)
 	}
-	if got := len(callbackRegistry); got != baseline {
+	if got := registrySize(); got != baseline {
 		t.Errorf("registry holds %d entries after stop, want %d", got, baseline)
 	}
 }
@@ -247,7 +247,7 @@ func TestRule164_SpeakWithPanickingHandlerStopsAndReleases(t *testing.T) {
 	v := loadSynthetic(t)
 	defer v.Close()
 
-	baseline := len(callbackRegistry)
+	baseline := registrySize()
 	calls := 0
 	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
 		calls++
@@ -259,7 +259,7 @@ func TestRule164_SpeakWithPanickingHandlerStopsAndReleases(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("expected exactly 1 invocation before the panic stopped synthesis, got %d", calls)
 	}
-	if got := len(callbackRegistry); got != baseline {
+	if got := registrySize(); got != baseline {
 		t.Errorf("registry holds %d entries after panic, want %d", got, baseline)
 	}
 }
@@ -321,6 +321,7 @@ func TestSpeakRealtimeModeThenCancelDoesNotPanicOrDeadlock(t *testing.T) {
 		select {
 		case e := <-events:
 			if e.Type == EventFinished || e.Type == EventError {
+				waitForEmptyRegistry(t)
 				return
 			}
 		case <-deadline:

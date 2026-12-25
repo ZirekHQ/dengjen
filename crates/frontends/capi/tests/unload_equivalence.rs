@@ -1,7 +1,7 @@
 //! Unload behaviour: nonblocking syntheses are stopped and drained, cross-voice unloads from
 //! callbacks, cycles and self-unload. `approved_changes.rs` covers unload during a speech call.
 mod support;
-use std::sync::atomic::AtomicPtr;
+use std::sync::atomic::{AtomicI32, AtomicPtr};
 use support::*;
 
 const SPEECH: i32 = synth_event::SYNTH_EVENT_SPEECH;
@@ -187,6 +187,7 @@ fn rule157_182_a_callback_that_unloads_its_own_voice_gets_no_finished() {
 static BYSTANDER: AtomicPtr<DengjenVoice> = AtomicPtr::new(std::ptr::null_mut());
 static UNLOADING: AtomicPtr<DengjenVoice> = AtomicPtr::new(std::ptr::null_mut());
 static BYSTANDER_LOG: AtomicPtr<EventLog> = AtomicPtr::new(std::ptr::null_mut());
+static BYSTANDER_CODE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn unload_self_then_speak_with_another(
     event: SynthesisEvent,
@@ -198,7 +199,8 @@ extern "C" fn unload_self_then_speak_with_another(
         // SAFETY: the test stores a leaked, never freed log.
         let log: &'static EventLog = unsafe { &*BYSTANDER_LOG.load(Ordering::SeqCst) };
         let blocking = params(synth_mode::SYNTH_MODE_LAZY, 0, log);
-        assert_eq!(speak(BYSTANDER.load(Ordering::SeqCst), &blocking).0, 0);
+        let code = speak(BYSTANDER.load(Ordering::SeqCst), &blocking).0;
+        BYSTANDER_CODE.store(code, Ordering::SeqCst);
     }
     record_event(event, user_data)
 }
@@ -221,5 +223,9 @@ fn rule182_a_self_unload_does_not_suppress_finished_for_another_live_voice() {
     assert_eq!(speak(own, &p).0, 0);
     assert!(bystander_log.wait_for(FINISHED, 1));
     assert_eq!(bystander_log.types(), vec![SPEECH, FINISHED]);
+    wait_until("the bystander speak to return", || {
+        BYSTANDER_CODE.load(Ordering::SeqCst) != -1
+    });
+    assert_eq!(BYSTANDER_CODE.load(Ordering::SeqCst), 0);
     unload(bystander);
 }

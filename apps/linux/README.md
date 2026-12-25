@@ -49,7 +49,8 @@ editing text still work.
 
 Reading starts at the sentence under the caret. A new voice is used from the next time
 reading starts or moves to another sentence with the buttons. A speed or pitch change applies
-to the reading in progress, from its next sentence on. Saving runs on its own thread with its own copy of the voice, so reading goes on during a save, and saving works
+to the reading in progress, from the next sentence synthesized; the sentence already queued
+behind the current one keeps the old setting. Saving runs on its own thread with its own copy of the voice, so reading goes on during a save, and saving works
 on a machine with no audio device. A failed save shows the error and leaves reading alone.
 
 ## Tests

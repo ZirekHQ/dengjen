@@ -48,6 +48,29 @@ func TestCloseFromANestedCallbackLeavesTheOuterRequestItsFinished(t *testing.T) 
 	waitForEmptyRegistry(t)
 }
 
+// A nested callback that closes the voice and stops must not cost the enclosing request its FINISHED.
+func TestCloseFromANestedCallbackThatStopsLeavesTheOuterRequestItsFinished(t *testing.T) {
+	v := loadSynthetic(t)
+	var once sync.Once
+	var last EventType
+	err := v.Speak("Test.", lazyParams(), func(e SynthesisEvent) bool {
+		last = e.Type
+		once.Do(func() {
+			inner := v.Speak("Test.", lazyParams(), func(SynthesisEvent) bool {
+				_ = v.Close()
+				return false
+			})
+			requireNilOrClosed(t, "nested Speak", inner)
+		})
+		return true
+	})
+	requireNilOrClosed(t, "Speak", err)
+	if last != EventFinished {
+		t.Errorf("last event of the outer request = %d, want FINISHED", last)
+	}
+	waitForEmptyRegistry(t)
+}
+
 // libdengjen sends no terminal event to a request whose own callback closed
 // the voice, so the binding releases that registration itself.
 func TestRule164_CloseFromOwnCallbackReleasesTheRegistration(t *testing.T) {

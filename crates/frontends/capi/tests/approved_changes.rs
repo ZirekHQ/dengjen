@@ -269,7 +269,7 @@ fn rule157_unload_from_its_own_blocking_callback_returns_and_the_call_ends_safel
         let handle = handle;
         let mut p = params(synth_mode::SYNTH_MODE_LAZY, 0, log);
         p.callback = Some(unload_own_voice_in_blocking_callback);
-        let _ = speak(handle.0, &p);
+        assert_eq!(speak(handle.0, &p).0, 0);
     });
     assert!(log.count(synth_event::SYNTH_EVENT_SPEECH) >= 1);
     assert_every_call_reports_invalid_handle(voice);
