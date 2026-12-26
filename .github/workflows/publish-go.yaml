@@ -34,6 +34,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: publish
     permissions:
       contents: read
     outputs:
@@ -284,6 +285,7 @@ jobs:
     if: needs.check.outputs.skip != 'true' || inputs.dry_run == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: publish
     permissions:
       contents: read
     outputs:
@@ -691,8 +693,8 @@ jobs:
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Deliberately not on the `release` environment: it only ever deletes a tag this same
-    # already-gated run just pushed, and gating cleanup too would leave a failed tag stranded.
+    # `publish` holds the deploy App key and needs no reviewer, so cleanup never waits for approval.
+    environment: publish
     permissions:
       contents: read
     steps:

@@ -249,6 +249,7 @@ jobs:
     if: "!cancelled() && inputs.dry_run != true && needs.go.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: publish
     permissions:
       contents: read
     steps:
@@ -368,6 +369,7 @@ jobs:
     if: "!cancelled() && github.event_name == 'push' && needs.go-ahead.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: publish
     permissions:
       contents: read
       id-token: write
@@ -421,6 +423,7 @@ jobs:
         (needs.pypi.result != 'success' && !(inputs.new_tag != '' && needs.pypi.result == 'skipped')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: publish
     permissions:
       contents: read
     steps:

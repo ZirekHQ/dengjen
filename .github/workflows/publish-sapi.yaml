@@ -63,6 +63,7 @@ jobs:
     # hour for its approval.
     runs-on: windows-2022
     timeout-minutes: 180
+    environment: publish
     permissions:
       contents: read
     env:

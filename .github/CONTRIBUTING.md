@@ -158,6 +158,12 @@ back to `GITHUB_TOKEN` when it is unset. A PR created with `GITHUB_TOKEN` trigge
 `pull_request` workflows, so without `RELEASE_PR_TOKEN` the release PR gets no CI and required
 checks never report; a maintainer must then close and reopen it, or push to it, to start them.
 
+Jobs that read the secrets below or use Trusted Publishing run in the `publish` environment. Its deployment
+branch policy allows `main` only, so keep these secrets in that environment and not at organization
+or repository level: `JRELEASER_MAVENCENTRAL_USERNAME`, `JRELEASER_MAVENCENTRAL_PASSWORD`,
+`JRELEASER_GPG_*`, `DEPLOY_APP_*` and `SIGNPATH_API_TOKEN`. Use these exact names: the publishing jobs
+read them, so a Maven Central credential stored as `SONATYPE_*` does not reach them.
+
 Maintainers only. `Cargo.toml`'s `[workspace.package].version` is the single source of truth every
 published artifact tracks in lockstep — the Rust crates, Java bindings, the `dengjen-tts-go`
 mirror, the gRPC server release, and the Python wheels all track it.
@@ -223,7 +229,9 @@ step is idempotent (skips an artifact already published):
   `main` to still be at that version. Only works for tags
   cut *after* this override path shipped — dispatching against an older tag runs *that tag's* copy
   of these workflow files, which won't have the `new_tag` input or the `workflow_call` trigger this
-  retry path depends on.
+  retry path depends on. The `publish` environment allows `main` only, so an administrator adds
+  the tag `v<old-version>` to its deployment policy for this run and removes it afterwards. A tag
+  whose workflow files do not use the `publish` environment cannot read the publishing secrets.
 
 ### A tagged commit that needs a fix
 
