@@ -28,7 +28,7 @@ env:
 jobs:
   # Normal path: compute the next version and open the PR. Merging it is the release gate --
   # nothing here needs approval of its own. Skipped when new_tag selects the override path below.
-  # `prepare` compiles third-party code, so it holds no write token; `open-pr` compiles nothing.
+  # `prepare` holds no write token; `open-pr` applies only the version-bump files. Neither compiles code.
   prepare:
     if: inputs.new_tag == ''
     runs-on: ubuntu-latest
@@ -48,10 +48,6 @@ jobs:
       - name: Record the base commit
         id: base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
-        timeout-minutes: 15
-        with:
-          apt-packages: clang libclang-dev llvm-dev cmake protobuf-compiler
       - name: Install Rust toolchain
         shell: bash
         run: |
@@ -130,8 +126,8 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
           BASE: ${{ needs.prepare.outputs.base }}
-        # The patch, version and base come from a job that ran third-party code: accept only a
-        # commit on main, and apply only the files a version bump changes.
+        # The patch, version and base come from the job without write access: accept only a commit
+        # on main, and apply only the files a version bump changes.
         run: |
           set -euo pipefail
           if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$BASE" origin/main; then

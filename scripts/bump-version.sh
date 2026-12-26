@@ -67,9 +67,8 @@ rm -f crates/dengjen/loader/Cargo.toml.bak
 sed -i.bak '/^#/!d' .github/semver-approved-breaks.tsv
 rm -f .github/semver-approved-breaks.tsv.bak
 
-cargo check --workspace --quiet
-# apps/linux and the fuzz crates are their own workspaces on path dependencies, so their lock files
-# name the workspace version too.
+# Updates every lock file without compiling, so no dependency code runs in the release job.
+# apps/linux and the fuzz crates are their own workspaces and name the workspace version too.
 bash scripts/sync-lockfiles.sh
 
 echo "Bumped ${old_version} -> ${new_version}:"
