@@ -63,7 +63,11 @@ impl FromStr for ModelType {
 /// - [`DengjenError::FailedToLoadResource`] when the file cannot be read or is not JSON.
 /// - [`DengjenError::InvalidConfiguration`] when `model_type` is present but is not a string.
 pub fn detect_model_type(config_path: &Path) -> DengjenResult<String> {
-    match read_config(config_path)?.get("model_type") {
+    model_type_of(&read_config(config_path)?)
+}
+
+fn model_type_of(config: &Value) -> DengjenResult<String> {
+    match config.get("model_type") {
         None => Ok(ModelType::Piper.as_str().to_owned()),
         Some(Value::String(model_type)) => Ok(model_type.clone()),
         Some(other) => Err(DengjenError::InvalidConfiguration(format!(
@@ -79,7 +83,11 @@ fn read_config(path: &Path) -> DengjenResult<Value> {
             path.display()
         ))
     })?;
-    serde_json::from_str(&raw).map_err(|why| {
+    parse_config(path, raw.as_bytes())
+}
+
+fn parse_config(path: &Path, config: &[u8]) -> DengjenResult<Value> {
+    serde_json::from_slice(config).map_err(|why| {
         DengjenError::FailedToLoadResource(format!(
             "Failed to parse model config from file: `{}`. Caused by: `{why}`",
             path.display()
@@ -111,4 +119,22 @@ where
     F: FnOnce(ModelType, &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>>,
 {
     load(read_model_type(config_path)?, config_path)
+}
+
+/// [`load_voice_with`] for a config already read into `config`. `config_path` names it in errors
+/// and is not opened here.
+///
+/// # Errors
+///
+/// Returns the same errors as [`load_voice_with`].
+pub fn load_voice_from_config_with<F>(
+    config_path: &Path,
+    config: &[u8],
+    load: F,
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>>
+where
+    F: FnOnce(ModelType, &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>>,
+{
+    let model_type = model_type_of(&parse_config(config_path, config)?)?.parse()?;
+    load(model_type, config_path)
 }

@@ -5,7 +5,7 @@ use crate::catalogue::VoiceFile;
 use crate::digest::sha256_hex;
 use crate::error::{io_at, not_cancelled, not_found, VoiceError, VoiceResult};
 use crate::progress::Reporter;
-use crate::transport::{Response, Transport};
+use crate::transport::{redacted, Response, Transport};
 use crate::validate::{file_name, MAX_NAME_LEN};
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -181,7 +181,10 @@ impl<T: Transport> Downloader<'_, T> {
             206 => self.save(body, part, file, Some(have)),
             200 => self.save(body, part, file, None),
             416 if have > 0 => discard(part).and_then(|()| self.download(part, file)),
-            _ => Err(VoiceError::Network(format!("HTTP {status} for {url}"))),
+            _ => Err(VoiceError::Network(format!(
+                "HTTP {status} for {}",
+                redacted(&url)
+            ))),
         }
     }
 
@@ -228,6 +231,36 @@ impl<T: Transport> Downloader<'_, T> {
 mod tests {
     use super::*;
     use crate::digest::Digest;
+
+    struct Missing;
+
+    impl Transport for Missing {
+        fn get(&self, _: &str, _: Option<u64>) -> VoiceResult<Response> {
+            Ok(Response {
+                status: 404,
+                content_range_total: None,
+                body: Box::new(std::io::empty()),
+            })
+        }
+    }
+
+    #[test]
+    fn an_http_error_is_reported_without_the_url_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sink = |_: crate::manager::Progress| {};
+        let mut downloader = Downloader {
+            transport: &Missing,
+            files_base_url: "https://u:secret@host/voices",
+            reporter: Reporter::new(1, &mut sink),
+            cancelled: &|| false,
+        };
+        assert_eq!(
+            downloader.fetch(dir.path(), &file()),
+            Err(VoiceError::Network(
+                "HTTP 404 for https://host/voices/a".into()
+            ))
+        );
+    }
 
     fn file() -> VoiceFile {
         VoiceFile {

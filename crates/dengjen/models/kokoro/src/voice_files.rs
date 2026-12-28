@@ -1,7 +1,9 @@
 //! Reading of the files of a voice, each confined to a folder.
 
 use dengjen_core::ConfinedReadError;
-use dengjen_tts_core::{load_network, DengjenError, DengjenResult, NetworkLoadError};
+use dengjen_tts_core::{
+    load_network_in, ConfinedFolder, DengjenError, DengjenResult, NetworkLoadError,
+};
 use ort::session::Session;
 use std::error::Error;
 use std::fmt::Display;
@@ -12,7 +14,7 @@ const NETWORK_FAILURE: &str = "Failed to load Kokoro ONNX model at";
 /// The folder that a voice file must not leave.
 #[derive(Clone, Copy)]
 pub(crate) enum Confinement<'a> {
-    VoiceFolder(&'a Path),
+    VoiceFolder(&'a ConfinedFolder),
     /// The folder that holds the file itself.
     OwnFolder,
 }
@@ -39,15 +41,17 @@ impl VoiceFile<'_> {
     /// Reads the whole file. `failure` starts the message of a read error, before the path.
     pub(crate) fn read(&self, failure: &str) -> DengjenResult<Vec<u8>> {
         let (folder, relative) = self.location(failure)?;
-        dengjen_core::read_within(folder, relative).map_err(|cause| self.read_error(failure, cause))
+        folder
+            .read(relative)
+            .map_err(|cause| self.read_error(failure, cause))
     }
 
     pub(crate) fn load_network(&self) -> DengjenResult<Session> {
         let (folder, relative) = self.location(NETWORK_FAILURE)?;
-        load_network(folder, relative).map_err(|cause| self.network_error(cause))
+        load_network_in(&folder, relative).map_err(|cause| self.network_error(cause))
     }
 
-    fn location(&self, failure: &str) -> DengjenResult<(&Path, &str)> {
+    fn location(&self, failure: &str) -> DengjenResult<(ConfinedFolder, &str)> {
         let (folder, relative) = self.split()?;
         if relative.file_name().is_none() {
             return Err(self.failed(failure, "the path does not name a file"));
@@ -57,15 +61,16 @@ impl VoiceFile<'_> {
     }
 
     /// The folder, and the rest of the path below it.
-    fn split(&self) -> DengjenResult<(&Path, &Path)> {
+    fn split(&self) -> DengjenResult<(ConfinedFolder, &Path)> {
         match self.confinement {
             Confinement::VoiceFolder(folder) => {
-                let relative = self.path.strip_prefix(folder);
-                Ok((folder, relative.map_err(|_| self.escape())?))
+                let relative = self.path.strip_prefix(folder.path());
+                Ok((folder.clone(), relative.map_err(|_| self.escape())?))
             }
             Confinement::OwnFolder => {
-                let folder = self.path.parent().unwrap_or(Path::new(""));
-                Ok((folder, self.path.strip_prefix(folder).unwrap_or(&self.path)))
+                let folder = ConfinedFolder::containing(&self.path);
+                let relative = self.path.strip_prefix(folder.path());
+                Ok((folder, relative.unwrap_or(&self.path)))
             }
         }
     }
@@ -148,7 +153,7 @@ mod tests {
     fn the_voice_folder_itself_is_a_load_error() {
         let voice = tempfile::tempdir().unwrap();
         let error = read_error(
-            Confinement::VoiceFolder(voice.path()),
+            Confinement::VoiceFolder(&ConfinedFolder::new(voice.path())),
             &voice.path().join("."),
         );
         assert!(
@@ -162,7 +167,8 @@ mod tests {
         let (voice, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let path = outside.path().join("tokenizer.json");
         std::fs::write(&path, "{}").unwrap();
-        let error = read_error(Confinement::VoiceFolder(voice.path()), &path);
+        let folder = ConfinedFolder::new(voice.path());
+        let error = read_error(Confinement::VoiceFolder(&folder), &path);
         assert!(
             matches!(error.kind(), DengjenError::InvalidConfiguration(_)),
             "{error:?}"
@@ -178,7 +184,7 @@ mod tests {
         let voice = tempfile::tempdir().unwrap();
         let path = voice.path().join("model.onnx");
         std::fs::write(&path, "damaged").unwrap();
-        let error = Confinement::VoiceFolder(voice.path())
+        let error = Confinement::VoiceFolder(&ConfinedFolder::new(voice.path()))
             .file(path)
             .load_network()
             .unwrap_err();
@@ -213,7 +219,7 @@ mod tests {
     fn an_escape_names_the_folder_that_confines_the_file() {
         for (confinement, folder) in [
             (
-                Confinement::VoiceFolder(Path::new("voice")),
+                Confinement::VoiceFolder(&ConfinedFolder::new("voice")),
                 "the voice directory",
             ),
             (Confinement::OwnFolder, "its own directory"),

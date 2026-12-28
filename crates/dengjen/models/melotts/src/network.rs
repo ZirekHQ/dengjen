@@ -4,7 +4,8 @@ use crate::phone_sequence::PhoneSequence;
 use crate::synth_config::MeloSynthesisConfig;
 use dengjen_core::ConfinedReadError;
 use dengjen_tts_core::{
-    load_network, lock_ignoring_poison, DengjenError, DengjenResult, NetworkLoadError,
+    load_network_in, lock_ignoring_poison, ConfinedFolder, DengjenError, DengjenResult,
+    NetworkLoadError,
 };
 use ort::session::{Session, SessionOutputs};
 use ort::value::{PrimitiveTensorElementType, Tensor};
@@ -21,12 +22,12 @@ pub(crate) struct MeloNetwork {
 
 impl MeloNetwork {
     /// Loads the network at `path`, which must be inside `folder`.
-    pub(crate) fn load(folder: &Path, path: &Path) -> DengjenResult<Self> {
-        let relative = path.strip_prefix(folder).unwrap_or(path);
+    pub(crate) fn load(folder: &ConfinedFolder, path: &Path) -> DengjenResult<Self> {
+        let relative = path.strip_prefix(folder.path()).unwrap_or(path);
         if relative.as_os_str().is_empty() {
             return Err(load_failure(path, "the path does not name a file"));
         }
-        let session = load_network(folder, &relative.to_string_lossy())
+        let session = load_network_in(folder, &relative.to_string_lossy())
             .map_err(|cause| load_error(path, cause))?;
         Ok(Self {
             session: Mutex::new(session),

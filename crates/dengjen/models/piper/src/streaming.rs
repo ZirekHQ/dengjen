@@ -5,19 +5,18 @@ use crate::encoding::TokenIds;
 use crate::inputs::{
     detect_input_slots, ensure_language_id_resolvable, first_output, inference_error, VitsInputSlot,
 };
-use crate::model_files::load_session;
+use crate::model_files::load_session_in;
 use crate::synth_config::PiperSynthesisConfig;
 use crate::voice::Voice;
 use dengjen_tts_core::{
     lock_ignoring_poison, Audio, AudioInfo, AudioSamples, AudioStreamIterator, CancellationToken,
-    DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
-    UnknownSymbol,
+    ConfinedFolder, DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes,
+    SynthesisConfig, UnknownSymbol,
 };
 use ndarray::{Array1, ArrayD, ArrayView, ArrayViewD, Axis};
 use ort::session::{Session, SessionInputValue, SessionOutputs};
 use ort::value::{Tensor, TensorRef};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -46,19 +45,15 @@ pub struct VitsStreamingModel {
 }
 
 impl VitsStreamingModel {
-    pub(crate) fn from_config(
-        config: ModelConfig,
-        config_path: &Path,
-        encoder_path: &Path,
-        decoder_path: &Path,
-    ) -> DengjenResult<Self> {
-        let encoder_model = load_session(encoder_path)?;
+    pub(crate) fn from_config(config: ModelConfig, folder: &ConfinedFolder) -> DengjenResult<Self> {
+        let load = |name| load_session_in(folder, &folder.path().join(name));
+        let encoder_model = load("encoder.onnx")?;
         let encoder_input_slots = detect_input_slots(&encoder_model, config.num_speakers)?;
         ensure_language_id_resolvable(&config, &encoder_input_slots)?;
-        let decoder_model = load_session(decoder_path)?;
+        let decoder_model = load("decoder.onnx")?;
         let records_prosody = encoder_input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         Ok(Self {
-            voice: Voice::load(config, config_path, records_prosody)?,
+            voice: Voice::load(config, folder, records_prosody)?,
             encoder_input_slots,
             encoder_model: Mutex::new(encoder_model),
             decoder_model: Arc::new(Mutex::new(decoder_model)),

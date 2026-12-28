@@ -183,6 +183,7 @@ fn enable_logging() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_env_filter(filter)
+        .fmt_fields(crate::terminal::PrintableFields)
         .try_init()
         .map_err(anyhow::Error::from_boxed)?;
     Ok(())

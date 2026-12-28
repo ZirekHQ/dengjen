@@ -1,9 +1,11 @@
 //! Loading of a voice's network files.
 //!
-//! [`load_network`] reads and checks each file. It states which links and weights it refuses.
+//! [`load_network_in`] reads and checks each file. It states which links and weights it refuses.
 
 use dengjen_core::ConfinedReadError;
-use dengjen_tts_core::{load_network, DengjenError, DengjenResult, NetworkLoadError};
+use dengjen_tts_core::{
+    load_network_in, ConfinedFolder, DengjenError, DengjenResult, NetworkLoadError,
+};
 use ort::session::Session;
 use std::fmt::Display;
 use std::path::Path;
@@ -18,7 +20,11 @@ use std::path::Path;
 /// - [`DengjenError::InferenceError`] if the file cannot be read, is not a network in the ONNX
 ///   format, or keeps its weights in a separate file.
 pub(crate) fn load_session(path: &Path) -> DengjenResult<Session> {
-    let folder = path.parent().unwrap_or(Path::new(""));
+    load_session_in(&ConfinedFolder::containing(path), path)
+}
+
+/// [`load_session`] for the file that `path` names in `folder`, read through that folder.
+pub(crate) fn load_session_in(folder: &ConfinedFolder, path: &Path) -> DengjenResult<Session> {
     let Some(name) = path.file_name() else {
         let cause = format!("`{}` does not name a file", path.display());
         return Err(init_error(&cause));
@@ -29,7 +35,7 @@ pub(crate) fn load_session(path: &Path) -> DengjenResult<Session> {
             path.display()
         )));
     };
-    load_network(folder, name).map_err(|cause| load_error(path, cause))
+    load_network_in(folder, name).map_err(|cause| load_error(path, cause))
 }
 
 fn load_error(path: &Path, cause: NetworkLoadError) -> DengjenError {

@@ -2,7 +2,8 @@
 
 Usage: python client.py [VOICE_MANIFEST_JSON] [--address HOST:PORT] [--out output.wav] [--text TEXT]
 The manifest and address default to DENGJEN_EXAMPLE_VOICE and DENGJEN_GRPC_ADDRESS (127.0.0.1:49314).
-When DENGJEN_GRPC_AUTH_TOKEN is set, every call sends it as a bearer token.
+When DENGJEN_GRPC_TLS_CERT names the server's certificate, the client uses TLS and trusts only that file.
+When DENGJEN_GRPC_AUTH_TOKEN is set, every call sends it as a bearer token; a token needs TLS.
 
 The server streams raw 16-bit PCM (no WAV header); write_pcm wraps it using the voice's AudioFormat.
 
@@ -26,12 +27,17 @@ import dengjen_grpc_pb2_grpc as rpc
 # tag::channel[]
 def open_channel(address):
     token = os.environ.get("DENGJEN_GRPC_AUTH_TOKEN", "").strip()
-    if not token:
+    certificate = os.environ.get("DENGJEN_GRPC_TLS_CERT", "").strip()
+    if not certificate:
+        if token:
+            sys.exit("error: set DENGJEN_GRPC_TLS_CERT; the token is not sent without TLS")
         return grpc.insecure_channel(address)
-    # Local credentials keep the plaintext loopback connection and let gRPC attach the token to every call.
-    credentials = grpc.composite_channel_credentials(
-        grpc.local_channel_credentials(), grpc.access_token_call_credentials(token)
-    )
+    with open(certificate, "rb") as pem:
+        credentials = grpc.ssl_channel_credentials(root_certificates=pem.read())
+    if token:
+        credentials = grpc.composite_channel_credentials(
+            credentials, grpc.access_token_call_credentials(token)
+        )
     return grpc.secure_channel(address, credentials)
 # end::channel[]
 

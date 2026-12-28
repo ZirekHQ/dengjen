@@ -1,4 +1,4 @@
-use dengjen_tts_core::{DengjenError, DengjenResult};
+use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenResult};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -69,10 +69,11 @@ fn load_error(path: &Path, cause: impl std::fmt::Display) -> DengjenError {
 }
 
 impl Syllables {
-    pub(crate) fn load(model_dir: &Path) -> DengjenResult<Self> {
-        let path = model_dir.join("bopomofo_to_pinyin_wo_tune_dict.json");
-        let raw = std::fs::read_to_string(&path).map_err(|e| load_error(&path, e))?;
-        serde_json::from_str(&raw)
+    pub(crate) fn load(model_dir: &ConfinedFolder) -> DengjenResult<Self> {
+        let name = "bopomofo_to_pinyin_wo_tune_dict.json";
+        let path = model_dir.path().join(name);
+        let raw = model_dir.read(name).map_err(|e| load_error(&path, e))?;
+        serde_json::from_slice(&raw)
             .map(Self)
             .map_err(|e| load_error(&path, e))
     }

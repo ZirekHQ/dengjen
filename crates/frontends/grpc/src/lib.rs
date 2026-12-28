@@ -1,5 +1,5 @@
 //! The Dengjen gRPC server: speech synthesis, recognition and voice management on a local,
-//! authenticated port.
+//! authenticated port that serves TLS when it holds a token.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -18,6 +18,7 @@ pub mod config;
 pub mod error;
 pub mod limits;
 mod log_text;
+mod network_path;
 mod options;
 pub mod recognition;
 mod rpc;
@@ -26,6 +27,9 @@ pub mod service;
 #[cfg(test)]
 mod service_tests;
 pub mod startup;
+#[cfg(all(test, any(unix, windows)))]
+mod test_links;
+pub mod tls;
 pub mod voice_roots;
 pub mod voices;
 

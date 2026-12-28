@@ -9,7 +9,7 @@ pub use output::num_classes;
 pub(crate) use restore::restore;
 
 use crate::script::is_point;
-use dengjen_tts_core::{DengjenError, DengjenResult};
+use dengjen_tts_core::{load_network_in, ConfinedFolder, DengjenError, DengjenResult};
 use merge::Predictions;
 use ndarray::Array2;
 use ort::session::{Session, SessionOutputs};
@@ -24,13 +24,30 @@ pub struct NakdimonEngine(Mutex<Session>);
 ///
 /// # Errors
 ///
-/// [`DengjenError::InferenceError`] when the session cannot be created.
+/// [`DengjenError::InferenceError`] when the session cannot be created, or when
+/// [`dengjen_tts_core::load_network`] refuses the file within its own folder.
 pub fn create_nakdimon_engine(model_path: &Path) -> DengjenResult<NakdimonEngine> {
-    let session = dengjen_tts_core::session_builder()
-        .map_err(session_error)?
-        .commit_from_file(model_path)
-        .map_err(session_error)?;
+    let (folder, name) = folder_and_name(model_path)
+        .ok_or_else(|| session_error("the model path does not end in a UTF-8 file name"))?;
+    create_nakdimon_engine_in(&ConfinedFolder::new(folder), name)
+}
+
+/// [`create_nakdimon_engine`] for a folder that someone else can replace: the model `name` is
+/// read through `folder`, which refuses links out of its folders.
+///
+/// # Errors
+///
+/// Returns the same errors as [`create_nakdimon_engine`].
+pub fn create_nakdimon_engine_in(
+    folder: &ConfinedFolder,
+    name: &str,
+) -> DengjenResult<NakdimonEngine> {
+    let session = load_network_in(folder, name).map_err(session_error)?;
     Ok(NakdimonEngine(Mutex::new(session)))
+}
+
+fn folder_and_name(path: &Path) -> Option<(&Path, &str)> {
+    Some((path.parent()?, path.file_name()?.to_str()?))
 }
 
 fn session_error(cause: impl std::fmt::Display) -> DengjenError {

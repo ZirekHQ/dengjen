@@ -32,17 +32,12 @@ mod disabled {
     use crate::config::ModelConfig;
     use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
     use std::collections::HashMap;
-    use std::path::Path;
 
     #[derive(Default)]
     pub(crate) struct Openjtalk;
 
     impl Openjtalk {
-        pub(crate) fn load(
-            _config: &ModelConfig,
-            _config_path: &Path,
-            _records_prosody: bool,
-        ) -> DengjenResult<Self> {
+        pub(crate) fn load(_config: &ModelConfig, _records_prosody: bool) -> DengjenResult<Self> {
             Ok(Self)
         }
 

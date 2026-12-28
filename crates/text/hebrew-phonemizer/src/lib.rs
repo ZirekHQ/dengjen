@@ -10,7 +10,9 @@ mod diacritize;
 mod ipa;
 mod script;
 
-pub use diacritize::{create_nakdimon_engine, num_classes, NakdimonEngine};
+pub use diacritize::{
+    create_nakdimon_engine, create_nakdimon_engine_in, num_classes, NakdimonEngine,
+};
 
 use dengjen_tts_core::{DengjenResult, Phonemes};
 use unicode_normalization::UnicodeNormalization;

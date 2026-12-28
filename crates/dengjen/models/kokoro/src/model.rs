@@ -11,8 +11,8 @@ use crate::voice_files::Confinement;
 use crate::voice_style::{VoiceStyles, STYLE_ROWS};
 use dengjen_tts_core::{
     lock_ignoring_poison, read_ignoring_poison, write_ignoring_poison, Audio, AudioInfo,
-    AudioStreamIterator, CancellationToken, DengjenAudioResult, DengjenError, DengjenModel,
-    DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
+    AudioStreamIterator, CancellationToken, ConfinedFolder, DengjenAudioResult, DengjenError,
+    DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use ndarray::{Array, Array1, Array2, Dimension};
 use ort::session::{Session, SessionOutputs};
@@ -20,7 +20,6 @@ use ort::value::{PrimitiveTensorElementType, Tensor};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
-use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
 const SAMPLES_PER_CHUNK_UNIT: NonZeroUsize = NonZeroUsize::new(256).unwrap();
@@ -58,7 +57,7 @@ impl KokoroModel {
 
     pub(crate) fn from_voice_folder(
         config: KokoroVoiceConfig,
-        folder: &Path,
+        folder: &ConfinedFolder,
     ) -> DengjenResult<Self> {
         Self::load(config, Confinement::VoiceFolder(folder))
     }
@@ -281,6 +280,7 @@ impl DengjenModel for KokoroModel {
 mod tests {
     use super::*;
     use std::panic::{RefUnwindSafe, UnwindSafe};
+    use std::path::Path;
 
     #[test]
     fn the_model_is_unwind_safe() {

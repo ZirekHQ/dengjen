@@ -34,3 +34,4 @@ pub use manager::{Config, Progress, VoiceManager};
 pub use speech::{STT_FILES_BASE_URL, STT_MODEL_TYPE};
 pub use store::{InstalledVoice, Inventory};
 pub use transport::{Response, Transport, UreqTransport};
+pub use validate::is_valid_key;

@@ -119,6 +119,21 @@ fn sec005_a_directory_link_with_a_trailing_slash_is_followed() {
 }
 
 #[test]
+fn sec005_a_chain_of_forty_links_is_read_and_a_longer_one_is_an_io_error() {
+    let (_tmp, base) = base_dir();
+    fs::write(base.join("0"), b"chain").unwrap();
+    for hop in 1..=41 {
+        symlink((hop - 1).to_string(), base.join(hop.to_string())).unwrap();
+    }
+    assert_eq!(read_within(&base, "40").unwrap(), b"chain");
+    let outcome = read_within(&base, "41");
+    assert!(
+        matches!(outcome, Err(ConfinedReadError::Io { .. })),
+        "{outcome:?}"
+    );
+}
+
+#[test]
 fn sec005_link_loop_is_an_io_error() {
     let (_tmp, base) = base_dir();
     symlink("b", base.join("a")).unwrap();

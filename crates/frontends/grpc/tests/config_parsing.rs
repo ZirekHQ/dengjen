@@ -182,14 +182,14 @@ fn rule210_configuration_outcomes_and_messages() {
     );
     assert_eq!(
         auth(&[
-            (AUTH_TOKEN_VAR, "fake-test-token-0000"),
+            (AUTH_TOKEN_VAR, "fake-test-token-0000-padding-0000"),
             (ALLOW_UNAUTHENTICATED_VAR, "yes")
         ])
         .unwrap_err(),
         AuthConfigError::InvalidOptOut
     );
     assert!(auth(&[
-        (AUTH_TOKEN_VAR, "fake-test-token-0000"),
+        (AUTH_TOKEN_VAR, "fake-test-token-0000-padding-0000"),
         (ALLOW_UNAUTHENTICATED_VAR, "1")
     ])
     .unwrap()
@@ -215,20 +215,34 @@ fn rule210_configuration_outcomes_and_messages() {
 }
 
 #[test]
+fn a_token_shorter_than_32_characters_stops_startup() {
+    let short = "a".repeat(31);
+    let error = auth(&[(AUTH_TOKEN_VAR, short.as_str())]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "DENGJEN_GRPC_AUTH_TOKEN must be at least 32 characters"
+    );
+    let long_enough = "a".repeat(32);
+    assert!(auth(&[(AUTH_TOKEN_VAR, long_enough.as_str())])
+        .unwrap()
+        .is_enforcing());
+}
+
+#[test]
 fn rule210_interceptor_accepts_only_the_exact_bearer_token() {
-    let enforcing = auth(&[(AUTH_TOKEN_VAR, "fake-test-token-0000")]).unwrap();
+    let enforcing = auth(&[(AUTH_TOKEN_VAR, "fake-test-token-0000-padding-0000")]).unwrap();
     for ok in [
-        "Bearer fake-test-token-0000",
-        "bearer fake-test-token-0000",
-        "BEARER  fake-test-token-0000",
+        "Bearer fake-test-token-0000-padding-0000",
+        "bearer fake-test-token-0000-padding-0000",
+        "BEARER  fake-test-token-0000-padding-0000",
     ] {
         assert!(enforcing.intercept(with_header(Some(ok))).is_ok(), "{ok}");
     }
     for bad in [
         None,
         Some("Bearer wrong"),
-        Some("Basic fake-test-token-0000"),
-        Some("fake-test-token-0000"),
+        Some("Basic fake-test-token-0000-padding-0000"),
+        Some("fake-test-token-0000-padding-0000"),
         Some("Bearer "),
     ] {
         let status = enforcing.intercept(with_header(bad)).unwrap_err();
@@ -259,10 +273,9 @@ fn rule093_roots_vetting() {
         .into_string()
         .unwrap();
     let roots = VoiceRoots::from_lookup(lookup(&[(VOICE_ROOTS_VAR, &joined)])).unwrap();
-    assert_eq!(
-        vetted_config(&inside, &roots).unwrap(),
-        inside.canonicalize().unwrap()
-    );
+    let vetted = vetted_config(&inside, &roots).unwrap();
+    assert_eq!(vetted.path, inside.canonicalize().unwrap());
+    assert_eq!(vetted.contents, b"{}");
     let refused = vetted_config(&sibling, &roots).unwrap_err();
     assert_eq!(
         refused,
@@ -304,6 +317,44 @@ fn dot_dot_segments_cannot_leave_a_root() {
         vetted_config(&sneaky, &roots_at(&voices)).unwrap_err(),
         "outside the directories in DENGJEN_GRPC_VOICE_ROOTS"
     );
+}
+
+/// Any other error text means that the path was resolved, which contacts the server it names.
+#[cfg(windows)]
+#[test]
+fn a_network_or_device_path_outside_the_roots_is_refused_before_it_is_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let managed = VoiceRoots::default().or_managed(Some(dir.path().to_path_buf()));
+    let paths = [
+        r"\\127.0.0.1\dengjen-no-such-share\v.json",
+        "//127.0.0.1/dengjen-no-such-share/v.json",
+        r"\\?\UNC\127.0.0.1\dengjen-no-such-share\v.json",
+        r"\??\UNC\127.0.0.1\dengjen-no-such-share\v.json",
+        r"\\.\UNC\127.0.0.1\dengjen-no-such-share\v.json",
+        r"\\.\pipe\dengjen-no-such-pipe",
+        r"\\127.0.0.1",
+    ];
+    for path in paths.map(std::path::Path::new) {
+        assert_eq!(
+            vetted_config(path, &roots_at(dir.path())).unwrap_err(),
+            "outside the directories in DENGJEN_GRPC_VOICE_ROOTS",
+            "{path:?}"
+        );
+        assert_eq!(
+            vetted_config(path, &managed).unwrap_err(),
+            "outside the voices directory; set DENGJEN_GRPC_VOICE_ROOTS to allow other paths",
+            "{path:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn open_loading_still_resolves_a_network_path() {
+    let path = std::path::Path::new(r"\\127.0.0.1\dengjen-no-such-share\v.json");
+    assert!(vetted_config(path, &VoiceRoots::default())
+        .unwrap_err()
+        .starts_with("cannot resolve the path: "));
 }
 
 #[cfg(unix)]
@@ -515,13 +566,16 @@ fn rule245_voice_store_errors_map_to_client_categories() {
 #[test]
 fn authenticator_debug_output_never_contains_the_token() {
     let authenticator = Authenticator::from_lookup(|name| {
-        Ok((name == AUTH_TOKEN_VAR).then(|| "fake-test-token-0000".to_owned()))
+        Ok((name == AUTH_TOKEN_VAR).then(|| "fake-test-token-0000-padding-0000".to_owned()))
     })
     .unwrap();
 
     let shown = format!("{authenticator:?}");
 
-    assert!(!shown.contains("fake-test-token-0000"), "{shown}");
+    assert!(
+        !shown.contains("fake-test-token-0000-padding-0000"),
+        "{shown}"
+    );
     assert!(shown.contains("enforcing: true"), "{shown}");
 }
 

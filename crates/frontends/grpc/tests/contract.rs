@@ -45,9 +45,9 @@ async fn rule210_wrong_and_malformed_credentials_get_the_same_status() {
     for value in [
         "Bearer fake-test-token-0001",
         "Bearer ",
-        "Basic fake-test-token-0000",
-        "fake-test-token-0000",
-        "Bearer fake-test-token-00000",
+        "Basic fake-test-token-0000-padding-0000",
+        "fake-test-token-0000-padding-0000",
+        "Bearer fake-test-token-0000-padding-00000",
     ] {
         let request = req_with_authorization(grpc::Empty {}, Some(value));
         let status = status_of(client.rpc.get_dengjen_version(request).await);
@@ -60,9 +60,9 @@ async fn rule210_bearer_scheme_is_case_insensitive_and_token_is_trimmed() {
     let server = Server::start(&[]);
     let mut client = server.connect().await;
     for value in [
-        "bEaReR fake-test-token-0000",
-        "BEARER fake-test-token-0000",
-        "Bearer  fake-test-token-0000",
+        "bEaReR fake-test-token-0000-padding-0000",
+        "BEARER fake-test-token-0000-padding-0000",
+        "Bearer  fake-test-token-0000-padding-0000",
     ] {
         let request = req_with_authorization(grpc::Empty {}, Some(value));
         let reply = client.rpc.get_dengjen_version(request).await.unwrap();
@@ -689,6 +689,18 @@ fn rule093_a_roots_list_with_no_directory_refuses_to_start() {
 
 const COULD_NOT_LOAD: &str = "The voice could not be loaded";
 
+fn start_allowing(dirs: &[&std::path::Path], vars: &[(&str, &str)]) -> Server {
+    let roots = std::env::join_paths(dirs).unwrap().into_string().unwrap();
+    let mut all = vec![("DENGJEN_GRPC_VOICE_ROOTS", roots.as_str())];
+    all.extend_from_slice(vars);
+    Server::start(&all)
+}
+
+fn folder_of(config: &std::path::Path) -> std::path::PathBuf {
+    let canonical = config.canonicalize().unwrap();
+    canonical.parent().unwrap().to_path_buf()
+}
+
 #[tokio::test]
 async fn rule093_rule226_every_load_refusal_answers_identically() {
     let dir = tempfile::tempdir().unwrap();
@@ -719,6 +731,33 @@ async fn rule093_rule226_every_load_refusal_answers_identically() {
         let status = status_of(client.rpc.load_voice(client.req(request)).await);
         assert_status(&status, Code::NotFound, COULD_NOT_LOAD);
     }
+}
+
+#[tokio::test]
+async fn config_text_is_escaped_in_every_log_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("voice.json");
+    std::fs::write(
+        &config,
+        r#"{"model_type": "kokoro", "model_path": "../a\u001b[2J\nforged\u202e\udb40\udc41c",
+            "voices_dir": "v", "vocab_path": "v.json", "sample_rate": 24000, "voices": ["af"]}"#,
+    )
+    .unwrap();
+    let server = start_allowing(&[dir.path()], &[]);
+    let mut client = server.connect().await;
+    let request = client.req(grpc::VoiceConfigLocation {
+        path: config.display().to_string(),
+    });
+
+    let status = status_of(client.rpc.load_voice(request).await);
+
+    assert_status(&status, Code::NotFound, COULD_NOT_LOAD);
+    let log = std::fs::read_to_string(server.dir.path().join("stderr.log")).unwrap();
+    let escaped = r"`../a\u{1b}[2J\nforged\u{202e}\u{e0041}c`";
+    let lines = log.lines().filter(|line| line.contains(escaped)).count();
+    assert_eq!(lines, 2, "{log:?}");
+    let raw = |c: char| (c.is_control() && c != '\n') || "\u{202e}\u{e0041}".contains(c);
+    assert!(!log.contains(raw), "{log:?}");
 }
 
 #[cfg(unix)]
@@ -778,7 +817,7 @@ async fn a_kokoro_network_that_links_out_of_its_folder_is_refused_without_the_ca
     std::fs::copy(echo, inside.path().join("network.onnx")).unwrap();
     let kept = kokoro_voice_linking_to(inside.path(), &inside.path().join("network.onnx"));
     let escaping = kokoro_voice_linking_to(outside.path(), std::path::Path::new(echo));
-    let server = Server::start(&[]);
+    let server = start_allowing(&[inside.path(), outside.path()], &[]);
     let mut client = server.connect().await;
 
     let request = client.req(grpc::VoiceConfigLocation { path: kept });
@@ -794,6 +833,31 @@ async fn a_kokoro_network_that_links_out_of_its_folder_is_refused_without_the_ca
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn without_voice_roots_only_the_voices_directory_loads() {
+    let echo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dengjen/models/kokoro/tests/fixtures/echo.onnx"
+    );
+    let (managed, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let voice = |dir: &std::path::Path| {
+        std::fs::copy(echo, dir.join("network.onnx")).unwrap();
+        kokoro_voice_linking_to(dir, &dir.join("network.onnx"))
+    };
+    let (inside, outside) = (voice(managed.path()), voice(other.path()));
+    let voices_dir = managed.path().display().to_string();
+    let server = Server::start(&[("DENGJEN_VOICES_DIR", &voices_dir)]);
+    let mut client = server.connect().await;
+
+    let request = client.req(grpc::VoiceConfigLocation { path: inside });
+    client.rpc.load_voice(request).await.unwrap();
+    let request = client.req(grpc::VoiceConfigLocation { path: outside });
+    let status = status_of(client.rpc.load_voice(request).await);
+
+    assert_status(&status, Code::NotFound, COULD_NOT_LOAD);
+}
+
 #[cfg(all(unix, feature = "cuda"))]
 #[tokio::test]
 async fn a_cuda_build_offers_its_voices_to_the_cuda_provider() {
@@ -804,7 +868,7 @@ async fn a_cuda_build_offers_its_voices_to_the_cuda_provider() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(echo, dir.path().join("network.onnx")).unwrap();
     let path = kokoro_voice_linking_to(dir.path(), &dir.path().join("network.onnx"));
-    let server = Server::start(&[]);
+    let server = start_allowing(&[dir.path()], &[]);
     let mut client = server.connect().await;
 
     let request = client.req(grpc::VoiceConfigLocation { path });
@@ -863,7 +927,7 @@ fn expected_key(config: &std::path::Path) -> String {
 #[tokio::test]
 async fn rule040_rule186_rule244_real_voice_descriptor_key_and_reuse() {
     let Some(config) = piper_voice() else { return };
-    let server = Server::start(&[]);
+    let server = start_allowing(&[&folder_of(&config)], &[]);
     let mut client = server.connect().await;
     let request = grpc::VoiceConfigLocation {
         path: config.display().to_string(),
@@ -922,7 +986,7 @@ async fn rule040_rule186_rule244_real_voice_descriptor_key_and_reuse() {
 #[tokio::test]
 async fn rule041_rule187_options_set_over_grpc_are_visible_afterwards() {
     let Some(config) = piper_voice() else { return };
-    let server = Server::start(&[]);
+    let server = start_allowing(&[&folder_of(&config)], &[]);
     let mut client = server.connect().await;
     let loaded = client
         .rpc
@@ -982,7 +1046,7 @@ fn assert_wav(bytes: &[u8], rate: u32) {
 async fn rule039_rule042_rule227_real_voice_synthesis_in_every_mode_and_realtime() {
     let Some(config) = piper_voice() else { return };
     let rate = config_sample_rate(&config);
-    let server = Server::start(&[]);
+    let server = start_allowing(&[&folder_of(&config)], &[]);
     let mut client = server.connect().await;
     let loaded = client
         .rpc
@@ -1070,7 +1134,10 @@ async fn rule131_rule186_the_voice_cap_refuses_a_second_distinct_voice() {
     std::os::unix::fs::symlink(&model, &linked).unwrap();
     #[cfg(not(unix))]
     std::fs::copy(&model, &linked).unwrap();
-    let server = Server::start(&[("DENGJEN_GRPC_MAX_VOICES", "1")]);
+    let server = start_allowing(
+        &[&folder_of(&config), dir.path()],
+        &[("DENGJEN_GRPC_MAX_VOICES", "1")],
+    );
     let mut client = server.connect().await;
     let first = client
         .rpc

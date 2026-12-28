@@ -15,7 +15,9 @@ mod shaping;
 mod synthesizer;
 
 pub use dengjen_tts_core::*;
-pub use model_type::{detect_model_type, load_voice_with, read_model_type, ModelType};
+pub use model_type::{
+    detect_model_type, load_voice_from_config_with, load_voice_with, read_model_type, ModelType,
+};
 pub use output_config::{AudioOutputConfig, MAX_APPENDED_SILENCE_MS};
 pub use pool::{default_batch_size, synthesis_thread_pool};
 pub use realtime::RealtimeSpeechStream;

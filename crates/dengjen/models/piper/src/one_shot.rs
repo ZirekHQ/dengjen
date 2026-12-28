@@ -10,8 +10,8 @@ use crate::synth_config::PiperSynthesisConfig;
 use crate::voice::Voice;
 use dengjen_tts_core::UnknownSymbol;
 use dengjen_tts_core::{
-    lock_ignoring_poison, Audio, AudioInfo, DengjenAudioResult, DengjenModel, DengjenResult,
-    Phonemes, SynthesisConfig,
+    lock_ignoring_poison, Audio, AudioInfo, ConfinedFolder, DengjenAudioResult, DengjenModel,
+    DengjenResult, Phonemes, SynthesisConfig,
 };
 use ort::session::{RunOptions, Session};
 use std::collections::HashMap;
@@ -43,20 +43,21 @@ impl VitsModel {
     /// Returns an error if either file cannot be loaded, if the network's inputs are not a
     /// supported VITS signature, or if a phonemizer the voice needs is not available.
     pub fn new(config_path: PathBuf, onnx_path: &Path) -> DengjenResult<Self> {
-        Self::from_config(ModelConfig::load(&config_path)?, &config_path, onnx_path)
+        let config = ModelConfig::load(&config_path)?;
+        let folder = ConfinedFolder::containing(&config_path);
+        Self::from_config(config, &folder, load_session(onnx_path)?)
     }
 
     pub(crate) fn from_config(
         config: ModelConfig,
-        config_path: &Path,
-        onnx_path: &Path,
+        folder: &ConfinedFolder,
+        session: Session,
     ) -> DengjenResult<Self> {
-        let session = load_session(onnx_path)?;
         let input_slots = detect_input_slots(&session, config.num_speakers)?;
         ensure_language_id_resolvable(&config, &input_slots)?;
         let records_prosody = input_slots.contains(&VitsInputSlot::ProsodyFeatures);
         Ok(Self {
-            voice: Voice::load(config, config_path, records_prosody)?,
+            voice: Voice::load(config, folder, records_prosody)?,
             input_slots,
             session: Mutex::new(session),
             running: Mutex::new(None),

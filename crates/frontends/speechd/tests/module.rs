@@ -180,6 +180,25 @@ fn rule197_an_unloadable_voice_refuses_speech_and_the_session_goes_on() {
     }
 }
 
+#[test]
+fn config_text_that_can_forge_log_lines_is_escaped() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = r#"{"model_type": "a\u001b[2J\nsd_dengjen: forged\u202ec"}"#;
+    install(dir.path(), "ku_TR-broken", config);
+    let mut module = Module::start(dir.path());
+    module.send("INIT\nSPEAK\nSilav\n.\nQUIT\n");
+
+    let (status, _, stderr) = module.finish();
+
+    assert!(status.success());
+    assert!(
+        stderr.contains(r"`a\u{1b}[2J\nsd_dengjen: forged\u{202e}c`"),
+        "{stderr:?}"
+    );
+    let raw = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+    assert!(!stderr.contains(raw), "{stderr:?}");
+}
+
 /// The log of a session that speaks one line of more than 1 MiB and then quits.
 fn log_of_an_oversized_message(voices_dir: &Path) -> String {
     let mut module = Module::start(voices_dir);

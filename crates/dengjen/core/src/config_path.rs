@@ -1,5 +1,5 @@
 use crate::{DengjenError, DengjenResult};
-use dengjen_core::ResolveWithinError;
+use dengjen_core::{ConfinedFolder, ResolveWithinError};
 use std::path::{Path, PathBuf};
 
 /// Joins `relative` onto `base_dir`, rejecting values that would leave it.
@@ -10,6 +10,20 @@ use std::path::{Path, PathBuf};
 pub fn resolve_within(base_dir: &Path, field: &str, relative: &str) -> DengjenResult<PathBuf> {
     dengjen_core::resolve_within(base_dir, relative)
         .map_err(|error| rejection(field, relative, error))
+}
+
+/// The folder that `relative` names inside `folder`, refused as [`resolve_within`] refuses it.
+///
+/// Reads through the returned folder repeat the check, also when a folder on the way was replaced.
+pub fn subfolder_within(
+    folder: &ConfinedFolder,
+    field: &str,
+    relative: &str,
+) -> DengjenResult<ConfinedFolder> {
+    resolve_within(&folder.path(), field, relative)?;
+    folder
+        .subfolder(relative)
+        .map_err(|error| rejection(field, relative, ResolveWithinError::Escapes(error)))
 }
 
 fn rejection(field: &str, relative: &str, error: ResolveWithinError) -> DengjenError {
@@ -74,6 +88,18 @@ mod tests {
             matches!(error, DengjenError::InvalidConfiguration(message) if message
             == "`model_path` must be a relative path inside the voice directory, also after following symlinks, got `../m.onnx`")
         );
+    }
+
+    #[test]
+    fn a_subfolder_is_refused_like_a_path() {
+        let voice = ConfinedFolder::new("/v");
+        for value in ["../g2pw", "/g2pw", ""] {
+            let expected = resolve_within(Path::new("/v"), "model_dir", value).unwrap_err();
+            let error = subfolder_within(&voice, "model_dir", value).unwrap_err();
+            assert_eq!(error.message(), expected.message(), "{value}");
+        }
+        let folder = subfolder_within(&voice, "model_dir", "g2pw").unwrap();
+        assert_eq!(folder.path(), Path::new("/v").join("g2pw"));
     }
 
     #[cfg(unix)]

@@ -1,7 +1,7 @@
 //! Loading of a voice's network file.
 
 use crate::external_data::has_external_data;
-use dengjen_core::{ConfinedReadError, RuntimeSetupError};
+use dengjen_core::{ConfinedFolder, ConfinedReadError, RuntimeSetupError};
 use ort::session::{builder::SessionBuilder, Session};
 use std::error::Error;
 use std::fmt;
@@ -68,8 +68,21 @@ impl Error for NetworkLoadError {
 ///
 /// See [`NetworkLoadError`].
 pub fn load_network(folder: &Path, relative: &str) -> Result<Session, NetworkLoadError> {
+    load_network_in(&ConfinedFolder::new(folder), relative)
+}
+
+/// [`load_network`] for a folder that someone else can replace: [`ConfinedFolder::read`] reads
+/// the file.
+///
+/// # Errors
+///
+/// See [`NetworkLoadError`].
+pub fn load_network_in(
+    folder: &ConfinedFolder,
+    relative: &str,
+) -> Result<Session, NetworkLoadError> {
     let mut builder = network_builder()?;
-    let network = dengjen_core::read_within(folder, relative).map_err(NetworkLoadError::Read)?;
+    let network = folder.read(relative).map_err(NetworkLoadError::Read)?;
     if is_ort_format(&network) {
         return Err(NetworkLoadError::OrtFormat);
     }

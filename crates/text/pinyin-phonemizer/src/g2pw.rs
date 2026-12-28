@@ -1,13 +1,12 @@
 //! The g2pW model, which picks the reading of a character that has several.
 
 use crate::tokenize::{tokenize, Tokenized};
-use dengjen_tts_core::{DengjenError, DengjenResult};
+use dengjen_tts_core::{load_network_in, ConfinedFolder, DengjenError, DengjenResult};
 use ndarray::{Array1, Array2};
 use ort::session::Session;
 use ort::value::{DynValue, Tensor};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::Path;
 use std::sync::Mutex;
 use tokenizers::Tokenizer;
 
@@ -152,13 +151,13 @@ pub(crate) struct G2pw {
 
 impl G2pw {
     // RULE-202
-    pub(crate) fn load(model_dir: &Path, pairs: &[(char, String)]) -> DengjenResult<Self> {
-        let session = dengjen_tts_core::session_builder()
-            .map_err(load_error)?
-            .commit_from_file(model_dir.join("g2pw.onnx"))
-            .map_err(load_error)?;
-        let tokenizer =
-            tokenizers::from_file(model_dir.join("tokenizer.json")).map_err(load_error)?;
+    pub(crate) fn load(
+        model_dir: &ConfinedFolder,
+        pairs: &[(char, String)],
+    ) -> DengjenResult<Self> {
+        let session = load_network_in(model_dir, "g2pw.onnx").map_err(load_error)?;
+        let tokenizer_bytes = model_dir.read("tokenizer.json").map_err(load_error)?;
+        let tokenizer = tokenizers::from_bytes(tokenizer_bytes).map_err(load_error)?;
         Ok(Self {
             session: Mutex::new(session),
             tokenizer,

@@ -12,10 +12,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
-use tonic::transport::Channel;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig};
 use tonic::{Request, Status};
 
-pub const FAKE_TOKEN: &str = "fake-test-token-0000";
+pub const FAKE_TOKEN: &str = "fake-test-token-0000-padding-0000";
 const SERVER_BIN: &str = env!("CARGO_BIN_EXE_dengjen-tts-grpc");
 pub const PIPER_VOICE_VAR: &str = "DENGJEN_TEST_PIPER_VOICE";
 pub const UNLOADED_KEY: &str = "0123456789abcdef";
@@ -36,10 +36,62 @@ pub fn piper_voice() -> Option<PathBuf> {
     Some(std::path::absolute(path).unwrap())
 }
 
+pub const TLS_CERT_VAR: &str = "DENGJEN_GRPC_TLS_CERT";
+pub const TLS_KEY_VAR: &str = "DENGJEN_GRPC_TLS_KEY";
+pub const TLS_EPHEMERAL_VAR: &str = "DENGJEN_GRPC_TLS_EPHEMERAL";
+
+fn pem_of(der_base64: &str) -> String {
+    format!("-----BEGIN CERTIFICATE-----\n{der_base64}\n-----END CERTIFICATE-----\n")
+}
+
+/// A self-signed pair for `localhost` and `127.0.0.1`, written under `dir`.
+pub struct TlsFiles {
+    pub cert_pem: String,
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+pub fn tls_files(dir: &std::path::Path) -> TlsFiles {
+    let names = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
+    let pair = rcgen::generate_simple_self_signed(names).expect("self-signed pair");
+    let cert_pem = pair.cert.pem();
+    let cert = dir.join("server.crt");
+    let key = dir.join("server.key");
+    std::fs::write(&cert, &cert_pem).expect("certificate file");
+    std::fs::write(&key, pair.signing_key.serialize_pem()).expect("key file");
+    set_mode(&key, 0o600);
+    TlsFiles {
+        cert_pem,
+        cert,
+        key,
+    }
+}
+
+#[cfg(unix)]
+pub fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("set mode");
+}
+
+#[cfg(not(unix))]
+pub fn set_mode(_path: &std::path::Path, _mode: u32) {}
+
+/// A channel to `port` that trusts only `cert_pem`.
+pub async fn tls_channel(port: u16, cert_pem: &str) -> Result<Channel, tonic::transport::Error> {
+    dengjen_tts_grpc::tls::install_crypto_provider();
+    let tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(cert_pem));
+    Channel::from_shared(format!("https://127.0.0.1:{port}"))
+        .expect("endpoint")
+        .tls_config(tls)?
+        .connect()
+        .await
+}
+
 pub struct Server {
     child: Child,
     pub port: u16,
     pub token: Option<String>,
+    pub tls_cert: Option<String>,
     pub dir: tempfile::TempDir,
 }
 
@@ -55,6 +107,7 @@ impl Drop for Server {
     }
 }
 
+/// Starts the server, adding a generated TLS pair when a token is in use.
 pub fn launch(vars: &[(&str, &str)], default_token: bool) -> Started {
     let vars: Vec<_> = vars.iter().map(|(k, v)| (*k, OsStr::new(v))).collect();
     launch_os(&vars, default_token)
@@ -62,6 +115,17 @@ pub fn launch(vars: &[(&str, &str)], default_token: bool) -> Started {
 
 /// [`launch`] with values that may not be valid Unicode.
 pub fn launch_os(vars: &[(&str, &OsStr)], default_token: bool) -> Started {
+    let wants_tls = default_token || vars.iter().any(|(k, _)| *k == "DENGJEN_GRPC_AUTH_TOKEN");
+    spawn(vars, default_token, wants_tls)
+}
+
+/// Starts with exactly the TLS variables in `vars`, even when a token is set.
+pub fn launch_with_own_tls(vars: &[(&str, &str)], default_token: bool) -> Started {
+    let vars: Vec<_> = vars.iter().map(|(k, v)| (*k, OsStr::new(v))).collect();
+    spawn(&vars, default_token, false)
+}
+
+fn spawn(vars: &[(&str, &OsStr)], default_token: bool, with_tls: bool) -> Started {
     let dir = tempfile::tempdir().expect("temp dir");
     let stderr_path = dir.path().join("stderr.log");
     let stderr = std::fs::File::create(&stderr_path).expect("stderr file");
@@ -76,6 +140,13 @@ pub fn launch_os(vars: &[(&str, &OsStr)], default_token: bool) -> Started {
     if default_token {
         cmd.env("DENGJEN_GRPC_AUTH_TOKEN", FAKE_TOKEN);
         token = Some(FAKE_TOKEN.to_owned());
+    }
+    let mut tls_cert = None;
+    if with_tls {
+        let files = tls_files(dir.path());
+        cmd.env(TLS_CERT_VAR, &files.cert);
+        cmd.env(TLS_KEY_VAR, &files.key);
+        tls_cert = Some(files.cert_pem);
     }
     for (name, value) in vars {
         cmd.env(name, value);
@@ -96,7 +167,22 @@ pub fn launch_os(vars: &[(&str, &OsStr)], default_token: bool) -> Started {
             let _ = tx.send(line);
         }
     });
-    match rx.recv_timeout(Duration::from_secs(90)) {
+    let next_line = || rx.recv_timeout(Duration::from_secs(90));
+    let mut first = next_line();
+    let printed = first
+        .as_ref()
+        .ok()
+        .and_then(|line| line.strip_prefix("DENGJEN_GRPC_TLS_CERT_DER="))
+        .map(pem_of);
+    if printed.is_some() {
+        assert!(
+            vars.iter().any(|(k, _)| *k == TLS_EPHEMERAL_VAR),
+            "a certificate line without {TLS_EPHEMERAL_VAR}"
+        );
+        tls_cert = printed;
+        first = next_line();
+    }
+    match first {
         Ok(line) => {
             let port = line
                 .strip_prefix("DENGJEN_GRPC_LISTENING port=")
@@ -107,6 +193,7 @@ pub fn launch_os(vars: &[(&str, &OsStr)], default_token: bool) -> Started {
                 child,
                 port,
                 token,
+                tls_cert,
                 dir,
             })
         }
@@ -144,11 +231,16 @@ impl Server {
     }
 
     pub async fn connect(&self) -> Client {
-        let channel = Channel::from_shared(format!("http://127.0.0.1:{}", self.port))
-            .expect("endpoint")
-            .connect()
-            .await
-            .expect("connect to the server");
+        let channel = match &self.tls_cert {
+            Some(cert_pem) => tls_channel(self.port, cert_pem).await,
+            None => {
+                Channel::from_shared(format!("http://127.0.0.1:{}", self.port))
+                    .expect("endpoint")
+                    .connect()
+                    .await
+            }
+        }
+        .expect("connect to the server");
         Client {
             rpc: DengjenGrpcClient::new(channel),
             token: self.token.clone(),

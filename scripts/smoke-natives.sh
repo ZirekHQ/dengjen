@@ -36,10 +36,11 @@ PY
 
 server="$dir/dengjen-tts-grpc"
 if [ -e "$server.exe" ]; then server="$server.exe"; fi
-log="$(mktemp)"; pid=""; port=""; token=smoke-token
-server_env=(PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=0 DENGJEN_GRPC_AUTH_TOKEN="$token")
+log="$(mktemp)"; pid=""; port=""
+server_env=(PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=0 DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1)
 if [ "$speak" = true ]; then
-  : "${DENGJEN_SMOKE_VOICE:?}"
+  voice_dir="$(cd "$(dirname "${DENGJEN_SMOKE_VOICE:?}")" && pwd)"
+  server_env+=(DENGJEN_GRPC_VOICE_ROOTS="$voice_dir")
   server_env+=(DENGJEN_ESPEAKNG_DATA_DIRECTORY="${DENGJEN_ESPEAKNG_DATA_DIRECTORY:?}")
 fi
 stop_server() {
@@ -69,7 +70,7 @@ start_server() {
 check_server() {
   start_server "$@"
   if [ "$speak" = true ]; then
-    "$python" -I "$here/smoke_speak.py" "$port" "$token" "$DENGJEN_SMOKE_VOICE" || fail "packaged server did not speak"
+    "$python" -I "$here/smoke_speak.py" "$port" "$DENGJEN_SMOKE_VOICE" || fail "packaged server did not speak"
   fi
   sleep 2
   kill -0 "$pid" 2>/dev/null || fail "packaged server exited after it announced its port"

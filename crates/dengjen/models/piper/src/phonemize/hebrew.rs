@@ -9,14 +9,19 @@ pub(super) use enabled::Hebrew;
 mod enabled {
     use crate::config::{ModelConfig, PhonemeType};
     use dengjen_hebrew_phonemizer::NakdimonEngine;
-    use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
-    use std::path::{Path, PathBuf};
+    use dengjen_tts_core::{
+        resolve_within, subfolder_within, ConfinedFolder, DengjenError, DengjenResult, Phonemes,
+    };
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    const FIELD: &str = "hebrew_model_path";
 
     #[derive(Default)]
     pub(crate) struct Hebrew(Option<NakdimonEngine>);
 
     impl Hebrew {
-        pub(crate) fn load(config: &ModelConfig, config_path: &Path) -> DengjenResult<Self> {
+        pub(crate) fn load(config: &ModelConfig, folder: &ConfinedFolder) -> DengjenResult<Self> {
             if config.phoneme_type != Some(PhonemeType::Hebrew) {
                 return Ok(Self(None));
             }
@@ -27,8 +32,8 @@ mod enabled {
                 ));
             };
 
-            let resolved_model_path = resolve_hebrew_model_path(config_path, model_path)?;
-            dengjen_hebrew_phonemizer::create_nakdimon_engine(&resolved_model_path)
+            let (model_folder, name) = locate_hebrew_model(folder, model_path)?;
+            dengjen_hebrew_phonemizer::create_nakdimon_engine_in(&model_folder, name)
                 .map(|engine| Self(Some(engine)))
         }
 
@@ -43,12 +48,27 @@ mod enabled {
         }
     }
 
-    fn resolve_hebrew_model_path(config_path: &Path, model_path: &Path) -> DengjenResult<PathBuf> {
-        let relative = model_path.to_str().ok_or_else(|| {
-            DengjenError::InvalidConfiguration("`hebrew_model_path` is not valid UTF-8".to_string())
-        })?;
-        let voice_directory = config_path.parent().unwrap_or_else(|| Path::new(""));
-        dengjen_tts_core::resolve_within(voice_directory, "hebrew_model_path", relative)
+    /// The folder that holds the model, which the model must not leave, and the model's file name.
+    fn locate_hebrew_model<'a>(
+        folder: &ConfinedFolder,
+        model_path: &'a Path,
+    ) -> DengjenResult<(ConfinedFolder, &'a str)> {
+        let relative = model_path
+            .to_str()
+            .ok_or_else(|| refused("is not valid UTF-8"))?;
+        resolve_within(&folder.path(), FIELD, relative)?;
+        let name = model_path.file_name().and_then(OsStr::to_str);
+        let name = name.ok_or_else(|| refused("does not name a file"))?;
+        let parent = model_path.parent().and_then(Path::to_str);
+        let model_folder = match parent.filter(|parent| !parent.is_empty()) {
+            Some(parent) => subfolder_within(folder, FIELD, parent)?,
+            None => folder.clone(),
+        };
+        Ok((model_folder, name))
+    }
+
+    fn refused(reason: &str) -> DengjenError {
+        DengjenError::InvalidConfiguration(format!("`{FIELD}` {reason}"))
     }
 
     #[cfg(test)]
@@ -57,26 +77,27 @@ mod enabled {
 
         #[test]
         fn hebrew_model_path_is_resolved_relative_to_the_config_file() {
-            let config_path = Path::new("voices/he-IL/voice.onnx.json");
-            let model_path = Path::new("nakdimon.onnx");
+            let voice = ConfinedFolder::new("voices/he-IL");
 
-            assert_eq!(
-                resolve_hebrew_model_path(config_path, model_path).unwrap(),
-                Path::new("voices/he-IL/nakdimon.onnx")
-            );
+            for model_path in ["nakdimon.onnx", "hebrew/nakdimon.onnx"] {
+                let (folder, name) = locate_hebrew_model(&voice, Path::new(model_path)).unwrap();
+                assert_eq!(
+                    folder.path().join(name),
+                    Path::new("voices/he-IL").join(model_path)
+                );
+            }
         }
 
         #[test]
         fn hebrew_model_path_cannot_leave_the_voice_directory() {
-            let config_path = Path::new("voices/he-IL/voice.onnx.json");
+            let voice = ConfinedFolder::new("voices/he-IL");
 
             for escaping in [
                 "/etc/nakdimon.onnx",
                 "../other/nakdimon.onnx",
                 "a/../../x.onnx",
             ] {
-                let error =
-                    resolve_hebrew_model_path(config_path, Path::new(escaping)).unwrap_err();
+                let error = locate_hebrew_model(&voice, Path::new(escaping)).unwrap_err();
                 assert!(
                     matches!(&error, DengjenError::InvalidConfiguration(msg) if msg.contains("hebrew_model_path")),
                     "{escaping}: {error:?}"
@@ -89,14 +110,13 @@ mod enabled {
 #[cfg(not(feature = "hebrew"))]
 mod disabled {
     use crate::config::ModelConfig;
-    use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
-    use std::path::Path;
+    use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenResult, Phonemes};
 
     #[derive(Default)]
     pub(crate) struct Hebrew;
 
     impl Hebrew {
-        pub(crate) fn load(_config: &ModelConfig, _config_path: &Path) -> DengjenResult<Self> {
+        pub(crate) fn load(_config: &ModelConfig, _folder: &ConfinedFolder) -> DengjenResult<Self> {
             Ok(Self)
         }
 

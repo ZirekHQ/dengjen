@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dengjen_tts::ModelType;
-use dengjen_tts_core::{DengjenError, DengjenModel, DengjenResult};
+use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
 
 /// Loads the voice described by the config at `config_path`.
 ///
@@ -31,6 +31,32 @@ pub fn load_voice(config_path: &Path) -> DengjenResult<Arc<dyn DengjenModel + Se
         #[cfg(feature = "melotts")]
         ModelType::MeloTts => dengjen_tts_melotts::from_config_path(path),
         other => Err(unsupported(other)),
+    })
+}
+
+/// [`load_voice`] for the config file `config_name` in `folder`, which the caller already read into
+/// `config`. The config is not opened again, and the voice's other files are read through `folder`.
+///
+/// # Errors
+///
+/// Returns the same errors as [`load_voice`].
+pub fn load_voice_from_config(
+    folder: &ConfinedFolder,
+    config_name: &str,
+    config: &[u8],
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
+    let config_path = folder.path().join(config_name);
+    dengjen_tts::load_voice_from_config_with(&config_path, config, |model_type, _| {
+        let load = match model_type {
+            #[cfg(feature = "piper")]
+            ModelType::Piper => dengjen_tts_piper::from_config_bytes,
+            #[cfg(feature = "kokoro")]
+            ModelType::Kokoro => dengjen_tts_kokoro::from_config_bytes,
+            #[cfg(feature = "melotts")]
+            ModelType::MeloTts => dengjen_tts_melotts::from_config_bytes,
+            other => return Err(unsupported(other)),
+        };
+        load(folder, config_name, config)
     })
 }
 
