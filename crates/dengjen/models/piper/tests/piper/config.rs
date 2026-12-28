@@ -138,12 +138,12 @@ fn rule216_a_text_voice_named_ku_is_not_rerouted_to_kurmanji() {
 
 #[cfg(feature = "kurmanji")]
 #[test]
-fn rule216_a_ku_voice_without_a_phoneme_type_uses_the_kurmanji_phonemizer() {
-    let sentences = |phoneme_type: serde_json::Value| {
+fn rule216_an_espeak_ku_voice_uses_the_kurmanji_phonemizer() {
+    let sentences = |phoneme_type: &str| {
         let voice = Voice::one_shot("echo_basic")
             .set("espeak", json!({"voice": "ku"}))
-            .set("phoneme_type", phoneme_type);
+            .set("phoneme_type", json!(phoneme_type));
         voice.load().phonemize_text("Silav").unwrap().to_vec()
     };
-    assert_eq!(sentences(json!(null)), sentences(json!("kurmanji")));
+    assert_eq!(sentences("espeak"), sentences("kurmanji"));
 }

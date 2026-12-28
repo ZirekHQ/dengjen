@@ -17,24 +17,18 @@ A Piper voice's own config says which phonemes the voice was trained on:
   back to eSpeak-ng, so a language whose eDeng pack is not in the build is an error. Today only
   Kurmanji (`ku` or `kmr`) has a pack, behind the `kurmanji` Cargo feature.
 * `"phoneme_type": "kurmanji"`: the same, for Kurmanji whatever `espeak.voice` says.
-* `"phoneme_type": "espeak"`: eSpeak-ng reads the language. It never falls back to eDeng, so a build
-  without the `espeak` Cargo feature reports an error.
-* No `phoneme_type`: eSpeak-ng reads the language, unless `EDENG_LANGUAGES` in
-  `crates/text/phonemizer/src/lib.rs` lists it. Today the list holds only Kurmanji (`ku`), and only
-  when the `kurmanji` feature is on. `"kurmanji_use_espeak": true` keeps such a `ku` voice on
-  eSpeak-ng.
-
-The published Kurmanji voice `ku_TR-berfin_renas-medium` says `"phoneme_type": "espeak"`, so
-eSpeak-ng reads it. To use it in a build without the `espeak` feature, set its `phoneme_type` to
-`"edeng"`.
+* `"phoneme_type": "espeak"`, or no `phoneme_type`: eSpeak-ng reads the language, unless
+  `EDENG_LANGUAGES` in `crates/text/phonemizer/src/lib.rs` lists it. Today the list holds only
+  Kurmanji (`ku`), and only when the `kurmanji` feature is on. `"kurmanji_use_espeak": true` keeps
+  such a `ku` voice on eSpeak-ng.
 
 These settings and the list apply to Piper only: Kokoro and MeloTTS always use eSpeak-ng, because
 their voices are trained on its phonemes.
 
 To serve a new language from eDeng, load its language pack in `dengjen-phonemizer` and set
 `"phoneme_type": "edeng"` in the voices trained on eDeng's phonemes. Voices trained on eSpeak-ng's
-phonemes stay as they are. Listing the language in `EDENG_LANGUAGES` also moves its voices without a
-`phoneme_type`, so list it only when none of them still needs eSpeak-ng's phonemes.
+phonemes stay as they are. Listing the language in `EDENG_LANGUAGES` also moves its `espeak` voices,
+so list it only when none of them still needs eSpeak-ng's phonemes.
 
 == What's actually wired up today
 
@@ -43,7 +37,7 @@ phonemes stay as they are. Listing the language in `EDENG_LANGUAGES` also moves 
 |Backend |Phonemizer |Language coverage
 
 |Piper
-|`phoneme_type: "espeak"`, or no `phoneme_type` (except `ku`, below)
+|`phoneme_type: "espeak"` (default)
 |Whatever espeak-ng voice the manifest's `espeak.voice` field names — see the full list below.
 
 |Piper
@@ -51,7 +45,7 @@ phonemes stay as they are. Listing the language in `EDENG_LANGUAGES` also moves 
 |The language the manifest's `espeak.voice` field names, when its eDeng pack is in the build: Kurmanji (`ku` or `kmr`, needs the `kurmanji` Cargo feature).
 
 |Piper
-|`phoneme_type: "kurmanji"`, or no `phoneme_type` with `espeak.voice: "ku"` and no `kurmanji_use_espeak`
+|`phoneme_type: "kurmanji"`, or `phoneme_type: "espeak"` with `espeak.voice: "ku"` and no `kurmanji_use_espeak`
 |Kurmanji through eDeng's Kurmanji pack (needs the `kurmanji` Cargo feature).
 
 |Piper

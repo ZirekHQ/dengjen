@@ -12,7 +12,7 @@
 | `real_voices.rs` | 2 | 032, 171 |
 | `approved_changes.rs` (Unix) | 4 | 089 |
 | `tracing_targets.rs` | 3 | none: log targets that filters name |
-| `phonemize_*.rs` | 50 | 026, 028, 029, 030, 089, 113, 114, 172, 216; see `PHONEMIZE.md` |
+| `phonemize_*.rs` | 48 | 026, 028, 029, 030, 089, 113, 114, 172, 216; see `PHONEMIZE.md` |
 
 These files are modules of one test binary, `tests/piper/main.rs`. Two files stay separate:
 

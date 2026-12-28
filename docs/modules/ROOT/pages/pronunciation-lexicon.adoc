@@ -37,4 +37,4 @@ Prefer a respelling over phonemes, and a word-list entry over a rule only for on
 
 == Where it applies
 
-The word list is built into eDeng's Kurmanji pack. In builds with the `kurmanji` feature, Dengjen uses it for every Piper voice whose `phoneme_type` is `kurmanji`, for every `edeng` voice whose `espeak.voice` is `ku` or `kmr`, and for every voice without a `phoneme_type` whose `espeak.voice` is `ku` unless that voice sets `"kurmanji_use_espeak": true`. It matches whole words before the letter rules, so an entry for `silav` doesn't change `silavên`.
+The word list is built into eDeng's Kurmanji pack. In builds with the `kurmanji` feature, Dengjen uses it for every Piper voice whose `phoneme_type` is `kurmanji`, for every `edeng` voice whose `espeak.voice` is `ku` or `kmr`, and for every `espeak` voice whose `espeak.voice` is `ku` unless that voice sets `"kurmanji_use_espeak": true`. It matches whole words before the letter rules, so an entry for `silav` doesn't change `silavên`.
