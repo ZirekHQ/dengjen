@@ -15,7 +15,7 @@ dengjen-tts-core = { workspace = true, features = ["ort-providers"] }
 ndarray = "0.17"
 serde = { version = "1.0.160", features = ["derive"] }
 serde_json = "1.0.89"
-tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
+tokenizers = { version = "1.0.1", default-features = false, features = ["convert", "normalizers", "wordpiece"] }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dependencies.ort]
