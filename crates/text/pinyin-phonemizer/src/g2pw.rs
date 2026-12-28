@@ -158,7 +158,7 @@ impl G2pw {
             .commit_from_file(model_dir.join("g2pw.onnx"))
             .map_err(load_error)?;
         let tokenizer =
-            Tokenizer::from_file(model_dir.join("tokenizer.json")).map_err(load_error)?;
+            tokenizers::from_file(model_dir.join("tokenizer.json")).map_err(load_error)?;
         Ok(Self {
             session: Mutex::new(session),
             tokenizer,

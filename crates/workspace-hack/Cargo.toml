@@ -24,12 +24,11 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "std", "suggestions", "usage", "wrap_help"] }
 crc32fast = { version = "1" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
-either = { version = "1", features = ["use_std"] }
+either = { version = "1", default-features = false, features = ["use_std"] }
 fastrand = { version = "2" }
 flate2 = { version = "1", features = ["zlib-rs"] }
 futures-core = { version = "0.3" }
 futures-sink = { version = "0.3" }
-getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
 http = { version = "1" }
 httparse = { version = "1" }
@@ -47,12 +46,13 @@ prettyplease = { version = "0.3", default-features = false, features = ["verbati
 proc-macro2 = { version = "1" }
 prost = { version = "0.14" }
 quote = { version = "1" }
+rand = { version = "0.10" }
 regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
-serde = { version = "1", features = ["alloc", "derive"] }
+serde = { version = "1", features = ["derive"] }
 serde_core = { version = "1", features = ["alloc"] }
 serde_spanned = { version = "1", default-features = false, features = ["serde", "std"] }
 simd-adler32 = { version = "0.3", default-features = false, features = ["std"] }
@@ -65,6 +65,7 @@ tracing = { version = "0.1" }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = { version = "3", features = ["socks-proxy"] }
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3", "xxh64"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [build-dependencies]
@@ -76,7 +77,7 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "std", "suggestions", "usage", "wrap_help"] }
 crc32fast = { version = "1" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
-either = { version = "1", features = ["use_std"] }
+either = { version = "1", default-features = false, features = ["use_std"] }
 fastrand = { version = "2" }
 flate2 = { version = "1", features = ["zlib-rs"] }
 hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
@@ -99,7 +100,7 @@ regex-automata = { version = "0.4", default-features = false, features = ["dfa-b
 regex-syntax = { version = "0.8" }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs", "logging", "ring", "std", "tls12"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
-serde = { version = "1", features = ["alloc", "derive"] }
+serde = { version = "1", features = ["derive"] }
 serde_core = { version = "1", features = ["alloc"] }
 serde_spanned = { version = "1", default-features = false, features = ["serde", "std"] }
 simd-adler32 = { version = "0.3", default-features = false, features = ["std"] }
@@ -113,6 +114,7 @@ ureq = { version = "3", features = ["socks-proxy"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
+getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 libc = { version = "0.2", default-features = false, features = ["extra_traits"] }
 rustix = { version = "1", features = ["fs", "termios"] }
 simdutf8 = { version = "0.1", default-features = false, features = ["aarch64_neon", "public_imp"] }
