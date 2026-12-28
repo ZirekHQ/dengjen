@@ -2,7 +2,7 @@
 
 | File | Tests | Rules |
 | --- | --- | --- |
-| `id_encoding.rs` | 14 | 002, 026, 112, 215 |
+| `id_encoding.rs` | 15 | 002, 026, 112, 215 |
 | `model_inputs.rs` | 18 | 002, 025, 027, 033, 111 |
 | `config.rs` | 10 (11 with `kurmanji`) | 025, 033, 171, 216 |
 | `loading.rs` | 22 | 089, 110, 111, 171 |
@@ -12,7 +12,7 @@
 | `real_voices.rs` | 2 | 032, 171 |
 | `approved_changes.rs` (Unix) | 4 | 089 |
 | `tracing_targets.rs` | 3 | none: log targets that filters name |
-| `phonemize_*.rs` | 46 | 026, 028, 029, 030, 089, 113, 114, 172, 216; see `PHONEMIZE.md` |
+| `phonemize_*.rs` | 50 | 026, 028, 029, 030, 089, 113, 114, 172, 216; see `PHONEMIZE.md` |
 
 These files are modules of one test binary, `tests/piper/main.rs`. Two files stay separate:
 

@@ -15,12 +15,12 @@ Handles model loading and inference using `onnxruntime` via `ort`, including sta
 
 Supported `phoneme_type` modes:
 
-- `espeak` (default, requires the `espeak` feature; Arabic diacritization via `tashkeel`). Text goes through `dengjen-phonemizer`, so a language it routes to eDeng is read by eDeng.
+- `espeak` (default, requires the `espeak` feature; Arabic diacritization via `tashkeel`). An explicit `espeak` always uses eSpeak-ng. Without a `phoneme_type`, a language that `dengjen-phonemizer` routes to eDeng is read by eDeng.
 - `text` (NFD codepoint lookup)
 - `hebrew` (requires the `hebrew` feature)
 - `pinyin` (requires the `pinyin` feature)
 - `edeng` (for a voice trained on eDeng's phonemes: eDeng reads the language that `espeak.voice` names, and a language without an eDeng pack in the build is an error. Only Kurmanji, `ku` or `kmr`, has a pack today; it requires the `kurmanji` feature)
-- `kurmanji` (eDeng's Kurmanji pack through `dengjen-phonemizer`; requires the `kurmanji` feature). An `espeak` voice whose `espeak.voice` is `ku` uses it too, unless the config sets `"kurmanji_use_espeak": true`.
+- `kurmanji` (eDeng's Kurmanji pack through `dengjen-phonemizer`; requires the `kurmanji` feature). A voice without a `phoneme_type` whose `espeak.voice` is `ku` uses it too, unless the config sets `"kurmanji_use_espeak": true`.
 - `openjtalk` (Japanese OpenJTalk fullcontext + Kurihara prosody via `jpreprocess`; requires the `japanese` feature and `DENGJEN_JA_DICT_DIR`. When the loaded ONNX graph declares `prosody_features`, `DengjenModel::phonemize_text` appends a tab-separated `a1,a2,a3;...` prosody trailer to each sentence string, while synthesis methods also accept plain untagged phoneme strings.)
 
 ## Support

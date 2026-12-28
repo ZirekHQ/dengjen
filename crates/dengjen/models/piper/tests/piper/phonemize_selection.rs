@@ -40,7 +40,6 @@ fn rule216_espeak_voices_load_but_fail_without_the_espeak_feature() {
 fn rule216_ku_voices_and_kurmanji_type_use_the_kurmanji_phonemizer() {
     for extra in [
         json!({"espeak": {"voice": "ku"}}),
-        json!({"espeak": {"voice": "ku"}, "phoneme_type": "espeak"}),
         json!({"phoneme_type": "kurmanji"}),
     ] {
         assert_phonemes(
@@ -83,9 +82,23 @@ fn an_edeng_voice_never_falls_back_to_espeak() {
     assert_phonemization_error(&error, "eDeng has no language pack for `en-us`");
 }
 
+#[cfg(not(feature = "espeak"))]
+#[test]
+fn an_espeak_ku_voice_never_falls_back_to_edeng() {
+    let model = load(json!({"espeak": {"voice": "ku"}, "phoneme_type": "espeak"}));
+    let error = phonemize_error(&model, "Silav!");
+    assert_phonemization_error(&error, "requires espeak-based phonemization");
+}
+
 #[cfg(feature = "espeak")]
-fn assert_ku_on_espeak(use_espeak: bool) {
-    let model = load(json!({"espeak": {"voice": "ku"}, "kurmanji_use_espeak": use_espeak}));
+#[test]
+fn an_explicit_espeak_type_keeps_a_ku_voice_on_espeak() {
+    assert_ku_on_espeak(json!({"espeak": {"voice": "ku"}, "phoneme_type": "espeak"}));
+}
+
+#[cfg(feature = "espeak")]
+fn assert_ku_on_espeak(config: serde_json::Value) {
+    let model = load(config);
     // Only eSpeak reads the Arabic-script text: the Kurmanji phonemizer returns nothing for it.
     let texts = ["Silav! Tu çawa yî?", "Ez diçim 25 pirtûkan.", "مرحبا"];
     assert_matches_espeak(&model, "ku", &texts);
@@ -94,13 +107,13 @@ fn assert_ku_on_espeak(use_espeak: bool) {
 #[cfg(feature = "espeak")]
 #[test]
 fn rule216_kurmanji_use_espeak_keeps_a_ku_voice_on_espeak() {
-    assert_ku_on_espeak(true);
+    assert_ku_on_espeak(json!({"espeak": {"voice": "ku"}, "kurmanji_use_espeak": true}));
 }
 
 #[cfg(all(feature = "espeak", not(feature = "kurmanji")))]
 #[test]
 fn rule216_ku_voices_stay_on_espeak_without_the_kurmanji_feature() {
-    assert_ku_on_espeak(false);
+    assert_ku_on_espeak(json!({"espeak": {"voice": "ku"}, "kurmanji_use_espeak": false}));
 }
 
 #[cfg(not(feature = "espeak"))]

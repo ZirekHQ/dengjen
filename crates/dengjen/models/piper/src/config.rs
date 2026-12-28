@@ -84,8 +84,8 @@ pub struct ModelConfig {
 }
 
 impl ModelConfig {
-    /// Phoneme type to dispatch on. `ku` espeak voices resolve to `Kurmanji` when
-    /// [`Self::language_backend`] picks eDeng for them.
+    /// Phoneme type to dispatch on. `ku` voices without a phoneme type resolve to `Kurmanji`
+    /// when [`Self::language_backend`] picks eDeng for them.
     pub(crate) fn effective_phoneme_type(&self) -> PhonemeType {
         match self.phoneme_type.unwrap_or_default() {
             PhonemeType::Espeak if self.routes_to_kurmanji() => PhonemeType::Kurmanji,
@@ -100,16 +100,15 @@ impl ModelConfig {
             .unwrap_or_else(|| backend_for(&self.espeak.voice))
     }
 
-    /// An `edeng` voice pins eDeng. An `espeak` voice for `ku` pins eSpeak NG when it sets
-    /// `kurmanji_use_espeak` or when this crate's own `kurmanji` feature is off, even if feature
-    /// unification turned on eDeng's Kurmanji pack.
+    /// An explicit `edeng` or `espeak` phoneme type pins that engine. A `ku` voice without a
+    /// phoneme type pins eSpeak NG when it sets `kurmanji_use_espeak` or when this crate's own
+    /// `kurmanji` feature is off, even if feature unification turned on eDeng's Kurmanji pack.
     fn pinned_backend(&self) -> Option<Backend> {
         let ku_on_espeak = self.kurmanji_use_espeak || !cfg!(feature = "kurmanji");
-        match self.phoneme_type.unwrap_or_default() {
-            PhonemeType::Edeng => Some(Backend::Edeng),
-            PhonemeType::Espeak if self.espeak.voice == "ku" && ku_on_espeak => {
-                Some(Backend::Espeak)
-            }
+        match self.phoneme_type {
+            Some(PhonemeType::Edeng) => Some(Backend::Edeng),
+            Some(PhonemeType::Espeak) => Some(Backend::Espeak),
+            None if self.espeak.voice == "ku" && ku_on_espeak => Some(Backend::Espeak),
             _ => None,
         }
     }
