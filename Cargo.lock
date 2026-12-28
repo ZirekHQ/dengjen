@@ -4834,7 +4834,6 @@ version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "block-buffer",
- "bytes",
  "cc",
  "cipher",
  "clap",

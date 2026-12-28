@@ -18,7 +18,6 @@ publish = false
 [dependencies]
 aho-corasick = { version = "1" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
-bytes = { version = "1" }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
@@ -65,14 +64,13 @@ toml_parser = { version = "1", default-features = false, features = ["std"] }
 tracing = { version = "0.1" }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = { version = "3" }
+ureq = { version = "3", features = ["socks-proxy"] }
 xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3", "xxh64"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 aho-corasick = { version = "1" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
-bytes = { version = "1" }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
@@ -112,7 +110,7 @@ subtle = { version = "2" }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit"] }
 toml_parser = { version = "1", default-features = false, features = ["std"] }
-ureq = { version = "3" }
+ureq = { version = "3", features = ["socks-proxy"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
