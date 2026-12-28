@@ -10,8 +10,8 @@ export using the same 3/4-input tensor convention (phoneme ids, lengths, scales,
 speaker id) can be loaded by writing a matching `.onnx.json` manifest with
 `"model_type": "vits"`. The minimal required fields are `audio` (sample rate), `inference`
 (`noise_scale`/`length_scale`/`noise_w`), and `phoneme_id_map` (the symbol vocabulary);
-`phoneme_type` selects the phonemizer (`espeak` is the default if omitted, and needs an
-`espeak.voice` entry — `text`, `hebrew`, and `pinyin` don't).
+`phoneme_type` selects the phonemizer (`espeak` is the default if omitted; `espeak` and `edeng` need
+an `espeak.voice` entry — `text`, `hebrew`, and `pinyin` don't).
 
 A https://github.com/myshell-ai/MeloTTS[MeloTTS] voice — its own VITS-derived ONNX export, with
 a `tones` tensor alongside phone ids — is loaded with `"model_type": "melotts"`. The required

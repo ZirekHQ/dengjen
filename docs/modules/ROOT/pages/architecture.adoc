@@ -157,10 +157,11 @@ Its `EDENG_LANGUAGES` table routes each language.
 Today it lists Kurmanji (`ku`), under the `kurmanji` feature. Retiring a language
 from eSpeak-ng means listing it there and loading its eDeng language pack in the
 same crate. Piper, Kokoro, and MeloTTS reach eSpeak-ng and eDeng only through
-`dengjen-phonemizer`. Piper follows the table, except that a `ku` voice stays on
-eSpeak-ng when it sets `kurmanji_use_espeak` or when Piper's own `kurmanji`
-feature is off. Kokoro and MeloTTS pin the eSpeak-ng backend, because their
-voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
+`dengjen-phonemizer`. A Piper voice trained on eDeng's phonemes says so with
+`"phoneme_type": "edeng"`, which pins eDeng whatever the table lists. An `espeak`
+voice follows the table, except that a `ku` voice stays on eSpeak-ng when it sets
+`kurmanji_use_espeak` or when Piper's own `kurmanji` feature is off. Kokoro and
+MeloTTS pin the eSpeak-ng backend, because their voices are trained on eSpeak-ng's phonemes. The model-specific phonemizers
 (`dengjen-hebrew-phonemizer`, `dengjen-pinyin-phonemizer`, OpenJTalk) are still
 called directly by the models that use them. New pronunciation rules and word
 lists go in eDeng, not here.
@@ -172,7 +173,8 @@ model's own phoneme representation:
 * Piper (`crates/dengjen/models/piper/src/phonemize.rs`) dispatches on the voice's
   configured phoneme type, optionally diacritizes via libtashkeel first, and
   produces IPA strings shaped for its `phoneme_id_map`. It is the one model
-  that can pin a backend (`kurmanji_use_espeak`).
+  whose voice config can pin eDeng (`phoneme_type`) or eSpeak-ng
+  (`kurmanji_use_espeak`).
 * MeloTTS (`crates/dengjen/models/melotts/src/phonemize.rs`) dispatches
   through its own `Phonemizer` enum and reshapes the engine output
   into `(phone, tone)` pairs, a representation Piper and Kokoro don't use.

@@ -1,5 +1,5 @@
-//! Text to phonemes for every phoneme type except eSpeak, and the optional engines that need a
-//! model or a dictionary.
+//! Text to phonemes for every phoneme type except `espeak` and `edeng`, and the optional engines
+//! that need a model or a dictionary.
 
 use crate::config::{ModelConfig, PhonemeType};
 #[cfg(feature = "kurmanji")]
@@ -72,7 +72,7 @@ pub(crate) fn phonemize_dispatch(
     engines: &PhonemeEngines,
 ) -> Option<DengjenResult<Phonemes>> {
     match phoneme_type {
-        PhonemeType::Espeak => None,
+        PhonemeType::Espeak | PhonemeType::Edeng => None,
         // Upstream Piper keys text voice maps by NFD codepoints.
         PhonemeType::Text => Some(Ok(vec![text.nfd().collect::<String>()].into())),
         PhonemeType::Hebrew => Some(engines.hebrew.phonemize(text)),

@@ -86,7 +86,7 @@ impl Voice {
 
     fn phonemize_by_language(&self, text: &str) -> DengjenResult<Phonemes> {
         let voice = &self.config.espeak.voice;
-        let backend = self.config.espeak_backend();
+        let backend = self.config.language_backend();
         if backend == Backend::Espeak && !cfg!(feature = "espeak") {
             return Err(DengjenError::PhonemizationError(
                 "This voice requires espeak-based phonemization, but the `espeak` feature (GPL-3.0-or-later, via espeak-ng) is disabled".to_string(),
