@@ -61,14 +61,13 @@ impl Plan {
     }
 }
 
-/// What a request asks to speak.
 enum Input {
     Text(String),
     Phonemes(String),
 }
 
 impl Input {
-    /// Exactly one of a non-empty `text` and `phonemes` must be given.
+    /// Exactly one of a non-empty `text` and a non-blank `phonemes` must be given.
     fn of(text: String, phonemes: Option<String>) -> GrpcResult<Self> {
         let refuse = |message: &str| Err(GrpcError::InvalidArgument(message.to_owned()));
         match phonemes {

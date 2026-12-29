@@ -20,7 +20,6 @@ pub(crate) struct Speaker {
     pub(crate) output_config: Option<AudioOutputConfig>,
 }
 
-/// What a request asks to speak.
 pub(crate) enum Input<'a> {
     /// Text that the model turns into sentences of phonemes.
     Text(&'a str),

@@ -117,12 +117,12 @@ impl DengjenSpeechSynthesizer {
     }
 
     /// Speaks the phonemes of one sentence, on demand, without phonemizing. It does not check
-    /// `phonemes`, and the voice drops a symbol that it does not know: check first with
-    /// [`unknown_phoneme`](DengjenModel::unknown_phoneme).
+    /// `phonemes`, and the voice drops or replaces a symbol that it does not know: check first
+    /// with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
     ///
     /// # Errors
     ///
-    /// None today.
+    /// Returns an error when the stream cannot be built.
     pub fn synthesize_phonemes(
         &self,
         phonemes: String,
@@ -132,8 +132,8 @@ impl DengjenSpeechSynthesizer {
     }
 
     /// [`synthesize_streamed`](Self::synthesize_streamed) for the phonemes of one sentence. It
-    /// does not check `phonemes`, and the voice drops a symbol that it does not know: check first
-    /// with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
+    /// does not check `phonemes`, and the voice drops or replaces a symbol that it does not know:
+    /// check first with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
     ///
     /// # Errors
     ///

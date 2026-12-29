@@ -40,12 +40,12 @@ The server caps its resource use. Each cap reads an environment variable. An uns
 
 ## Synthesis from phonemes
 
-`SynthesizeUtterance` and `SynthesizeUtteranceRealtime` take `phonemes` in place of `text`. The server then runs no text phonemizer. `phonemes` holds the phoneme symbols of one utterance in the sound set of the voice, with one space between words. A MeloTTS voice also reads one `phones:tone` group per line.
+`SynthesizeUtterance` and `SynthesizeUtteranceRealtime` take `phonemes` in place of `text`. The server then runs no text phonemizer. `phonemes` holds the phoneme symbols of one utterance in the sound set of the voice, with spaces between words. A MeloTTS voice also reads one `phones:tone` group per line.
 
-- Set exactly one of a non-empty `text` and `phonemes`.
+- Set exactly one of a non-empty `text` and a non-blank `phonemes`.
 - `synthesis_mode` and `batch_size` have no effect; the request is one utterance.
 - The `DENGJEN_GRPC_MAX_TEXT_BYTES` limit applies to `phonemes` too.
-- A character that is no part of a symbol of the voice, or a MeloTTS tone that the voice does not have, fails with `INVALID_ARGUMENT`, and the message names it. A space is always accepted.
+- A character that is no part of a symbol of the voice, or a MeloTTS tone that the voice does not have, fails with `INVALID_ARGUMENT`, and the message names it. A space between phonemes is always accepted.
 - On a MeloTTS voice, a `:` needs a phone before it and a tone after it.
 - A tab does not separate words. An OpenJTalk voice refuses a tab, and so does every voice that has no tab symbol.
 

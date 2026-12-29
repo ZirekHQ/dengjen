@@ -258,7 +258,7 @@ pub trait DengjenModel {
     /// "Phonemization" in docs/modules/ROOT/pages/architecture.adoc.
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes>;
     /// The first phoneme or tone of `phonemes` that the voice cannot speak, or `None` when it can
-    /// speak them all. A space separates words and is never reported. A model that cannot check
+    /// speak them all. A space between phonemes is never reported. A model that cannot check
     /// returns [`DengjenError::UnsupportedOperation`], which is the default.
     fn unknown_phoneme(&self, _phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
         Err(DengjenError::UnsupportedOperation(
