@@ -47,7 +47,7 @@ jobs:
       - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
         timeout-minutes: 15
         with:
-          apt-packages: ${{ matrix.platform.os == 'linux' && 'llvm llvm-dev llvm-runtime libclang-dev cmake protobuf-compiler patchelf qemu-user' || '' }}
+          apt-packages: ${{ matrix.platform.os == 'linux' && 'llvm llvm-dev llvm-runtime libclang-dev cmake protobuf-compiler patchelf qemu-user espeak-ng-data' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -144,6 +144,20 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write(f"DENGJEN_STT_MODEL_DIR={path}\nDENGJEN_STT_MODEL_SHA256={spec['sha256']}\n")
           PY
+      - name: Fetch the smoke voice (Linux only)
+        if: matrix.platform.os == 'linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --only-binary :all: grpcio-tools==1.86.0
+          bash .github/scripts/fetch-manifest-fixtures.sh .github/bench-fixtures.json "$RUNNER_TEMP/voices" piper-std
+          phontab="$(dpkg -L espeak-ng-data | grep '/espeak-ng-data/phontab$')"
+          {
+            echo "DENGJEN_SMOKE_VOICE=$RUNNER_TEMP/voices/crates/dengjen/synth/models/std/model.onnx.json"
+            echo "DENGJEN_ESPEAKNG_DATA_DIRECTORY=${phontab%/espeak-ng-data/phontab}"
+          } >> "$GITHUB_ENV"
       - name: Smoke the packaged directory from a clean copy
         shell: bash
         env:
@@ -155,7 +169,7 @@ jobs:
           mkdir -p "$clean"
           cp -r "native/$NAME/." "$clean/"
           if [ "$OS" = linux ]; then
-            bash scripts/smoke-natives.sh "$clean" --baseline-cpu --recognize
+            bash scripts/smoke-natives.sh "$clean" --baseline-cpu --speak --recognize
           else
             bash scripts/smoke-natives.sh "$clean"
           fi
