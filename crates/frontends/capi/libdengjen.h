@@ -3,6 +3,8 @@
  * - Set SynthesisParams.struct_size to sizeof(SynthesisParams). It is the compatibility
  *   mechanism for appended fields. DENGJEN_ABI_VERSION is informational: the library never
  *   checks it against the caller.
+ * - SynthesisEvent.data is null when len is 0: in FINISHED and ERROR events, and in a SPEECH
+ *   event with no samples.
  * - libdengjenUnloadDengjenVoice stops the voice's speak requests at their next chunk and waits
  *   until no call runs on it, blocking calls included. A running libdengjenSpeakToFile is not
  *   stopped: the unload waits for its whole file. Afterwards every function reports
