@@ -1,3 +1,4 @@
+use dengjen_tts_core::UnknownSymbol;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -96,6 +97,16 @@ fn from_config_path_reports_a_load_error_for_a_missing_onnx_file() {
         "unexpected error message: {err}"
     );
     assert!(logs_contain("from_config_path"));
+}
+
+#[test]
+fn unknown_phoneme_checks_against_the_voice() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_unknown_phoneme_test");
+    assert_eq!(model.unknown_phoneme("t t:_").unwrap(), None);
+    assert_eq!(
+        model.unknown_phoneme("tʘ").unwrap(),
+        Some(UnknownSymbol::Phoneme('ʘ'))
+    );
 }
 
 #[test]

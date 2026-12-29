@@ -116,7 +116,9 @@ impl DengjenSpeechSynthesizer {
         DengjenSpeechStreamLazy::new(self.speaker(output_config), Input::Text(&text))
     }
 
-    /// Speaks the phonemes of one sentence, on demand, without phonemizing.
+    /// Speaks the phonemes of one sentence, on demand, without phonemizing. It does not check
+    /// `phonemes`, and the voice drops a symbol that it does not know: check first with
+    /// [`unknown_phoneme`](DengjenModel::unknown_phoneme).
     ///
     /// # Errors
     ///
@@ -129,7 +131,9 @@ impl DengjenSpeechSynthesizer {
         DengjenSpeechStreamLazy::new(self.speaker(output_config), Input::Phonemes(phonemes))
     }
 
-    /// [`synthesize_streamed`](Self::synthesize_streamed) for the phonemes of one sentence.
+    /// [`synthesize_streamed`](Self::synthesize_streamed) for the phonemes of one sentence. It
+    /// does not check `phonemes`, and the voice drops a symbol that it does not know: check first
+    /// with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
     ///
     /// # Errors
     ///

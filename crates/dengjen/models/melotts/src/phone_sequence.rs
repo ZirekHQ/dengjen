@@ -86,14 +86,22 @@ impl PhoneIds {
     }
 
     /// The first phone character or whole tone that [`Self::encode`] has no id for, not counting
-    /// spaces.
+    /// spaces. A `:` without a phone before it or a tone after it is reported too.
     pub(crate) fn unknown_symbol(&self, text: &str) -> Option<UnknownSymbol> {
-        text.split('\n').find_map(|line| {
-            let (phones, tone) = line.rsplit_once(':').unwrap_or((line, NO_TONE));
-            self.unknown_phone(phones)
-                .map(UnknownSymbol::Phoneme)
-                .or_else(|| self.unknown_tone(tone))
-        })
+        text.split('\n').find_map(|line| self.unknown_in_line(line))
+    }
+
+    fn unknown_in_line(&self, line: &str) -> Option<UnknownSymbol> {
+        let (phones, tone) = match line.rsplit_once(':') {
+            Some((phones, tone)) if tone.is_empty() || phones.trim_matches(' ').is_empty() => {
+                return Some(UnknownSymbol::Phoneme(':'));
+            }
+            Some(parts) => parts,
+            None => (line, NO_TONE),
+        };
+        self.unknown_phone(phones)
+            .map(UnknownSymbol::Phoneme)
+            .or_else(|| self.unknown_tone(tone))
     }
 
     fn unknown_phone(&self, phones: &str) -> Option<char> {
@@ -109,7 +117,7 @@ impl PhoneIds {
     }
 
     fn unknown_tone(&self, tone: &str) -> Option<UnknownSymbol> {
-        let known = tone == NO_TONE || tone.is_empty() || self.tones.contains_key(tone);
+        let known = tone == NO_TONE || self.tones.contains_key(tone);
         (!known).then(|| UnknownSymbol::Tone(tone.to_string()))
     }
 
@@ -176,6 +184,22 @@ mod tests {
             ids.unknown_symbol("a:9"),
             Some(UnknownSymbol::Tone("9".to_string()))
         );
+    }
+
+    #[test]
+    fn a_colon_without_a_phone_or_a_tone_is_reported() {
+        let ids = PhoneIds::new(
+            HashMap::from([("a".to_string(), vec![1])]),
+            HashMap::from([("3".to_string(), 3)]),
+        );
+        for text in ["a:", ":3", ":", " :3", "a:3\na:"] {
+            assert_eq!(
+                ids.unknown_symbol(text),
+                Some(UnknownSymbol::Phoneme(':')),
+                "{text:?}"
+            );
+        }
+        assert_eq!(ids.unknown_symbol("a\n\na:3"), None);
     }
 
     #[test]

@@ -223,7 +223,10 @@ impl fmt::Display for Phonemes {
     }
 }
 
-/// A part of a phoneme string that a voice cannot speak. Its `Display` form names the part.
+const MAX_NAMED_TONE_CHARS: usize = 16;
+
+/// A part of a phoneme string that a voice cannot speak. Its `Display` form names the part and
+/// cuts a long tone short.
 #[derive(Debug, PartialEq, Eq)]
 pub enum UnknownSymbol {
     Phoneme(char),
@@ -236,7 +239,12 @@ impl fmt::Display for UnknownSymbol {
             Self::Phoneme(phoneme) => {
                 write!(f, "phoneme `{phoneme}` (U+{:04X})", u32::from(*phoneme))
             }
-            Self::Tone(tone) => write!(f, "tone `{}`", tone.escape_debug()),
+            Self::Tone(tone) => {
+                let mut rest = tone.chars();
+                let named: String = rest.by_ref().take(MAX_NAMED_TONE_CHARS).collect();
+                let cut = rest.next().map_or("", |_| "...");
+                write!(f, "tone `{}{cut}`", named.escape_debug())
+            }
         }
     }
 }
@@ -498,6 +506,21 @@ mod tests {
         assert_eq!(
             NullModel::default().speaker_name_to_id("foo").unwrap(),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod unknown_symbol_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_tone_is_truncated_in_its_name() {
+        let named = |tone: &str| UnknownSymbol::Tone(tone.to_string()).to_string();
+        assert_eq!(named(&"é".repeat(16)), format!("tone `{}`", "é".repeat(16)));
+        assert_eq!(
+            named(&"é".repeat(4000)),
+            format!("tone `{}...`", "é".repeat(16))
         );
     }
 }

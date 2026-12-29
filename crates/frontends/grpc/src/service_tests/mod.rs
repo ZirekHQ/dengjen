@@ -306,7 +306,7 @@ async fn phonemes_request_skips_the_phonemizer() {
     let (svc, model) = phoneme_service(Limits::default());
     let mut request = phonemes_req("", "ab ba");
     request.get_mut().synthesis_mode = grpc::SynthesisMode::ModeBatched as i32;
-    request.get_mut().batch_size = Some(3);
+    request.get_mut().batch_size = Some(0);
     let chunks: Vec<_> = svc
         .synthesize_utterance(request)
         .await
