@@ -86,20 +86,19 @@ impl PhoneIds {
     }
 
     /// The first phone character or whole tone that [`Self::encode`] has no id for, not counting
-    /// spaces. A `:` without a phone before it or a tone after it is reported too.
+    /// spaces between phones. A `:` without a tone after it, or without a phone that has an id
+    /// before it, is reported too.
     pub(crate) fn unknown_symbol(&self, text: &str) -> Option<UnknownSymbol> {
         text.split('\n').find_map(|line| self.unknown_in_line(line))
     }
 
     fn unknown_in_line(&self, line: &str) -> Option<UnknownSymbol> {
-        let (phones, tone) = match line.rsplit_once(':') {
-            Some((phones, tone)) if tone.is_empty() || phones.trim_matches(' ').is_empty() => {
-                return Some(UnknownSymbol::Phoneme(':'));
-            }
-            Some(parts) => parts,
-            None => (line, NO_TONE),
-        };
+        let parts = line.rsplit_once(':');
+        let (phones, tone) = parts.unwrap_or((line, NO_TONE));
+        let bare_colon =
+            parts.is_some() && (tone.is_empty() || self.known_phones(phones).next().is_none());
         self.unknown_phone(phones)
+            .or_else(|| bare_colon.then_some(':'))
             .map(UnknownSymbol::Phoneme)
             .or_else(|| self.unknown_tone(tone))
     }
@@ -200,6 +199,33 @@ mod tests {
             );
         }
         assert_eq!(ids.unknown_symbol("a\n\na:3"), None);
+    }
+
+    #[test]
+    fn an_unknown_phone_is_reported_before_a_bare_colon_or_an_unknown_tone() {
+        let ids = PhoneIds::new(
+            HashMap::from([("a".to_string(), vec![1])]),
+            HashMap::from([("3".to_string(), 3)]),
+        );
+        for text in ["ʘ:", "ʘ:9"] {
+            assert_eq!(
+                ids.unknown_symbol(text),
+                Some(UnknownSymbol::Phoneme('ʘ')),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_before_a_colon_is_a_phone_only_when_the_voice_has_it() {
+        let tones = HashMap::from([("3".to_string(), 3)]);
+        let without = PhoneIds::new(HashMap::from([("a".to_string(), vec![1])]), tones.clone());
+        assert_eq!(
+            without.unknown_symbol(" :3"),
+            Some(UnknownSymbol::Phoneme(':'))
+        );
+        let with = PhoneIds::new(HashMap::from([(" ".to_string(), vec![1])]), tones);
+        assert_eq!(with.unknown_symbol(" :3"), None);
     }
 
     #[test]
