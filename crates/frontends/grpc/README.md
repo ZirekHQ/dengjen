@@ -42,6 +42,7 @@ The server caps its resource use. Each cap reads an environment variable. An uns
 
 `SynthesizeUtterance` and `SynthesizeUtteranceRealtime` take `phonemes` in place of `text`. The server then runs no text phonemizer. `phonemes` holds the phoneme symbols of one utterance in the sound set of the voice, with spaces between words. A MeloTTS voice also reads one `phones:tone` group per line.
 
+- `VoiceDescriptor.sound_set` lists the symbols that the voice accepts, sorted; an OpenJTalk voice lists single characters. It leaves out padding symbols, boundary symbols and MeloTTS tones. A space is always accepted between phonemes, listed or not.
 - Set exactly one of a non-empty `text` and a non-blank `phonemes`.
 - `synthesis_mode` and `batch_size` have no effect; the request is one utterance.
 - The `DENGJEN_GRPC_MAX_TEXT_BYTES` limit applies to `phonemes` too.

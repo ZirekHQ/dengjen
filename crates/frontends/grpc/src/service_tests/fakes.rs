@@ -223,6 +223,9 @@ impl DengjenModel for PhonemeModel {
         let unknown = phonemes.chars().find(|symbol| !"ab ".contains(*symbol));
         Ok(unknown.map(UnknownSymbol::Phoneme))
     }
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(vec!["a".to_string(), "b".to_string()])
+    }
     fn speak_batch(&self, _batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
         Ok(Vec::new())
     }

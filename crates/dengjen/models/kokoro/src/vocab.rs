@@ -95,6 +95,18 @@ impl Vocab {
         None
     }
 
+    /// The symbols of the vocabulary, sorted, without the `$` that starts and ends a sequence.
+    pub fn sound_set(&self) -> Vec<String> {
+        let mut symbols: Vec<String> = self
+            .ids
+            .keys()
+            .filter(|token| !token.is_empty() && *token != BOUNDARY_TOKEN)
+            .cloned()
+            .collect();
+        symbols.sort_unstable();
+        symbols
+    }
+
     /// The id and the byte length of the longest symbol at the start of `text`.
     fn longest_match(&self, text: &str) -> Option<(i64, usize)> {
         let longest = text

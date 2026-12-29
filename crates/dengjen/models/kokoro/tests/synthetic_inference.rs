@@ -90,6 +90,19 @@ fn unknown_phoneme_checks_against_the_voice() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn sound_set_leaves_out_the_boundary_symbol() {
+    let (model, dir) = build_model_with_voices("sound_set", &["test_voice"]);
+
+    let sound_set = model.sound_set().unwrap();
+
+    assert_eq!(sound_set, ["s", "t", "\u{025b}"]);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[traced_test]
 #[test]
 fn synthesizes_against_synthetic_fixture_without_panicking() {

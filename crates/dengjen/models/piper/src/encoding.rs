@@ -2,7 +2,7 @@
 
 use crate::config::PhonemeType;
 use dengjen_tts_core::{DengjenError, DengjenResult};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) type PhonemeIdMap = HashMap<String, Vec<i64>>;
 
@@ -129,6 +129,35 @@ fn unknown_openjtalk_symbol(map: &PhonemeIdMap, phonemes: &str) -> Option<char> 
         .find(|&ch| ch == '\t' || (ch != ' ' && resolve_openjtalk_symbol(map, ch).is_none()))
 }
 
+/// The symbols that [`unknown_symbol`] accepts on their own, sorted, without PAD, BOS and EOS. An
+/// OpenJTalk voice reads one character at a time and also accepts characters it has fallbacks for.
+pub(crate) fn sound_set(phoneme_type: PhonemeType, map: &PhonemeIdMap) -> Vec<String> {
+    let symbols: BTreeSet<String> = match phoneme_type {
+        PhonemeType::Openjtalk => openjtalk_symbols(map),
+        _ => map
+            .keys()
+            .filter(|symbol| !symbol.is_empty() && first_id(map, symbol).is_some())
+            .cloned()
+            .collect(),
+    };
+    symbols
+        .into_iter()
+        .filter(|symbol| ![PAD, BOS, EOS].contains(&symbol.as_str()))
+        .collect()
+}
+
+fn openjtalk_symbols(map: &PhonemeIdMap) -> BTreeSet<String> {
+    let single_chars = map.keys().filter_map(|symbol| {
+        let mut chars = symbol.chars();
+        chars.next().filter(|_| chars.next().is_none())
+    });
+    single_chars
+        .chain(OPENJTALK_FALLBACK_CHARS)
+        .filter(|&ch| ch != '\t' && resolve_openjtalk_symbol(map, ch).is_some())
+        .map(String::from)
+        .collect()
+}
+
 /// Finds the longest symbol of a phoneme map at the start of a text.
 struct SymbolMatcher<'a> {
     map: &'a PhonemeIdMap,
@@ -249,6 +278,12 @@ fn split_sentence_end(body: &str) -> Option<(&str, char)> {
     Some((body.strip_suffix(marker)?, marker))
 }
 
+/// Every character that [`resolve_openjtalk_symbol`] can resolve to another symbol.
+const OPENJTALK_FALLBACK_CHARS: [char; 13] = [
+    '\u{E019}', '\u{E01A}', '\u{E01B}', '\u{E01C}', '\u{E016}', '\u{E017}', '\u{E018}', '?', 'A',
+    'I', 'U', 'E', 'O',
+];
+
 /// Resolves a PUA-mapped OpenJTalk character against `map`, applying the 53-symbol
 /// `css10_ja` fallbacks for `N` variants, extended question markers, and devoiced
 /// vowels when the exact symbol is absent.
@@ -301,6 +336,31 @@ mod tests {
         let unknown = |phonemes| unknown_symbol(PhonemeType::Openjtalk, &map, phonemes);
         assert_eq!(unknown("^kO\u{E01B}$"), None);
         assert_eq!(unknown("kz"), Some('z'));
+    }
+
+    #[test]
+    fn a_sound_set_is_sorted_and_skips_reserved_and_idless_symbols() {
+        let mut map = map_of(&[("^", 1), ("$", 2), ("_", 3), ("tʃ", 4), (" ", 5), (".", 6)]);
+        map.insert("x".to_string(), Vec::new());
+        map.insert(String::new(), vec![7]);
+        assert_eq!(sound_set(PhonemeType::Espeak, &map), [" ", ".", "tʃ"]);
+    }
+
+    #[test]
+    fn an_openjtalk_sound_set_holds_the_characters_the_voice_accepts() {
+        let map = map_of(&[("^", 1), ("$", 2), ("_", 3), ("N", 4), ("a", 5), ("cl", 6)]);
+        let symbols = sound_set(PhonemeType::Openjtalk, &map);
+        assert_eq!(
+            symbols,
+            [
+                "?", "A", "N", "a", "\u{E016}", "\u{E017}", "\u{E018}", "\u{E019}", "\u{E01A}",
+                "\u{E01B}", "\u{E01C}"
+            ]
+        );
+        for symbol in &symbols {
+            let unknown = unknown_symbol(PhonemeType::Openjtalk, &map, symbol);
+            assert_eq!(unknown, None, "{symbol:?}");
+        }
     }
 
     #[test]

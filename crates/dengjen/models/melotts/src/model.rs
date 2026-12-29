@@ -99,6 +99,10 @@ impl DengjenModel for MeloTtsModel {
         Ok(self.phone_ids.unknown_symbol(phonemes))
     }
 
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(self.phone_ids.sound_set())
+    }
+
     // No `err`: `speak_one_sentence` already logs the failure.
     #[tracing::instrument(
         target = "dengjen_tts_melotts",

@@ -112,6 +112,10 @@ impl DengjenModel for VitsModel {
             .map(UnknownSymbol::Phoneme))
     }
 
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(self.voice.sound_set())
+    }
+
     #[tracing::instrument(
         target = "dengjen_tts_piper::inference",
         skip(self, phoneme_batches),

@@ -291,6 +291,10 @@ impl DengjenModel for DengjenSpeechSynthesizer {
         self.model.unknown_phoneme(phonemes)
     }
 
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        self.model.sound_set()
+    }
+
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
         self.model.speak_batch(phoneme_batches)
     }

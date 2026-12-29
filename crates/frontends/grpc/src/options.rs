@@ -29,6 +29,7 @@ pub(crate) fn descriptor(
         }),
         supports_streaming_output: Some(model.supports_streaming_output()),
         quality: None,
+        sound_set: model.sound_set()?,
     })
 }
 

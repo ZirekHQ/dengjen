@@ -91,6 +91,9 @@ message VoiceDescriptor {
   optional string language = 5;
   optional VoiceQuality quality = 6;
   optional bool supports_streaming_output = 7;
+  // The phoneme symbols the voice accepts, sorted, without padding and boundary symbols.
+  // Empty for a model without a phoneme map.
+  repeated string sound_set = 8;
 }
 
 message VoiceConfigLocation {

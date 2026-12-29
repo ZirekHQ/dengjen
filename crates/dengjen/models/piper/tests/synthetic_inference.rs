@@ -108,6 +108,26 @@ fn unknown_phoneme_checks_against_a_streaming_voice() {
     );
 }
 
+fn assert_sound_set(model: &dyn dengjen_tts_core::DengjenModel, expected: &[&str]) {
+    let sound_set = model.sound_set().unwrap();
+    assert_eq!(sound_set, expected);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
+}
+
+#[test]
+fn sound_set_of_a_one_shot_voice_leaves_out_padding_and_boundaries() {
+    let model = load_synthetic_model("dengjen_piper_synthetic_sound_set_test");
+    assert_sound_set(model.as_ref(), &["s", "t", "ɛ"]);
+}
+
+#[test]
+fn sound_set_of_a_streaming_voice_leaves_out_padding_and_boundaries() {
+    let model = load_synthetic_streaming_model("dengjen_piper_synthetic_streaming_sound_set_test");
+    assert_sound_set(model.as_ref(), &["s", "t", "ɛ"]);
+}
+
 /// `stream_synthesis` raises a small `chunk_padding` to the decoder context floor of 20 frames,
 /// and a `chunk_size` below that to the padding. Over the fixture's 200 frames that gives kept
 /// chunks of 20, 60 and 120 frames; forwarding the requested padding of 3 would give 20, 43, 63

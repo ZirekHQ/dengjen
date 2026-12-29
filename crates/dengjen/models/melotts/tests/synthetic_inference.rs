@@ -110,6 +110,18 @@ fn unknown_phoneme_checks_against_the_voice() {
 }
 
 #[test]
+fn sound_set_leaves_out_start_end_blank_and_tones() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_sound_set_test");
+
+    let sound_set = model.sound_set().unwrap();
+
+    assert_eq!(sound_set, ["t"]);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
+}
+
+#[test]
 fn audio_output_info_reflects_the_configured_sample_rate() {
     let model = load_synthetic_model("dengjen_melotts_synthetic_audio_output_info_test");
     let info = model.audio_output_info().unwrap();

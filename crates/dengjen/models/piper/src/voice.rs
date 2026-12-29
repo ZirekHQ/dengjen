@@ -82,6 +82,13 @@ impl Voice {
         )
     }
 
+    pub(crate) fn sound_set(&self) -> Vec<String> {
+        encoding::sound_set(
+            self.config.effective_phoneme_type(),
+            &self.config.phoneme_id_map,
+        )
+    }
+
     pub(crate) fn phonemize(&self, text: &str) -> DengjenResult<Phonemes> {
         phonemize_dispatch(
             self.config.effective_phoneme_type(),

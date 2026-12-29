@@ -265,6 +265,11 @@ pub trait DengjenModel {
             "Synthesis from phonemes is not supported for this model".to_string(),
         ))
     }
+    /// The phoneme symbols the voice accepts, sorted and without duplicates, padding symbols or
+    /// boundary symbols. A model without a phoneme map returns an empty list, which is the default.
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(Vec::new())
+    }
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>>;
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult;
 

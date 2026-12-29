@@ -92,6 +92,20 @@ impl PhoneIds {
         text.split('\n').find_map(|line| self.unknown_in_line(line))
     }
 
+    /// The phones that [`Self::unknown_symbol`] accepts on their own, sorted, without the start,
+    /// end and blank symbols.
+    pub(crate) fn sound_set(&self) -> Vec<String> {
+        let mut symbols: Vec<String> = self
+            .phones
+            .keys()
+            .filter(|phone| !phone.is_empty() && ![START, END, BLANK].contains(&phone.as_str()))
+            .filter(|phone| self.unknown_symbol(phone).is_none())
+            .cloned()
+            .collect();
+        symbols.sort_unstable();
+        symbols
+    }
+
     fn unknown_in_line(&self, line: &str) -> Option<UnknownSymbol> {
         let parts = line.rsplit_once(':');
         let (phones, tone) = parts.unwrap_or((line, NO_TONE));
@@ -199,6 +213,17 @@ mod tests {
             );
         }
         assert_eq!(ids.unknown_symbol("a\n\na:3"), None);
+    }
+
+    #[test]
+    fn a_sound_set_holds_only_the_symbols_accepted_alone() {
+        let ids = PhoneIds::new(
+            ["^", "$", "_", "sh", "a", " ", ".", ":"]
+                .map(|symbol| (symbol.to_string(), vec![1]))
+                .into(),
+            HashMap::from([("3".to_string(), 3)]),
+        );
+        assert_eq!(ids.sound_set(), [" ", ".", "a", "sh"]);
     }
 
     #[test]

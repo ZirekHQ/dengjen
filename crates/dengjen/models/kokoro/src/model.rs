@@ -191,6 +191,10 @@ impl DengjenModel for KokoroModel {
             .map(UnknownSymbol::Phoneme))
     }
 
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(self.vocab.sound_set())
+    }
+
     #[tracing::instrument(
         target = "dengjen_tts_kokoro::inference",
         skip(self, phoneme_batches),

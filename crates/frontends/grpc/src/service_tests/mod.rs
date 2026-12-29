@@ -302,6 +302,27 @@ fn phoneme_service(limits: Limits) -> (DengjenGrpcService, PhonemeModel) {
 }
 
 #[tokio::test]
+async fn voice_descriptor_lists_the_sound_set() {
+    let svc = service(Limits::default());
+    let loaded = register_model(&svc, "p", Arc::new(PhonemeModel::default())).unwrap();
+    let request = Request::new(grpc::VoiceRef {
+        voice_key: "p".into(),
+    });
+    let info = svc.get_voice_info(request).await.unwrap().into_inner();
+    assert_eq!(loaded.sound_set, ["a", "b"]);
+    assert_eq!(info.sound_set, ["a", "b"]);
+}
+
+#[test]
+fn a_model_without_a_phoneme_map_has_an_empty_sound_set() {
+    let model = Arc::new(FakeModel {
+        speakers: speakers(),
+    });
+    let loaded = register_model(&service(Limits::default()), "k", model).unwrap();
+    assert!(loaded.sound_set.is_empty(), "{:?}", loaded.sound_set);
+}
+
+#[tokio::test]
 async fn phonemes_request_skips_the_phonemizer() {
     let (svc, model) = phoneme_service(Limits::default());
     let mut request = phonemes_req("", "ab ba");

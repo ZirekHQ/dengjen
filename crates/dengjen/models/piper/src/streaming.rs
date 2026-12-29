@@ -103,6 +103,10 @@ impl DengjenModel for VitsStreamingModel {
             .map(UnknownSymbol::Phoneme))
     }
 
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(self.voice.sound_set())
+    }
+
     #[tracing::instrument(skip(self, phoneme_batches), fields(batch_len = phoneme_batches.len()), err)]
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
         let tokens = self.voice.token_ids()?;

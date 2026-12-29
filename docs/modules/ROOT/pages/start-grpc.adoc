@@ -248,7 +248,7 @@ fails with `UNIMPLEMENTED: Streaming synthesis is not supported for this model`.
 |Loads a voice manifest and returns its `VoiceDescriptor` with a `voice_key`. Loading the same path again returns the loaded voice.
 
 |`GetVoiceInfo`
-|Returns the `VoiceDescriptor` of a loaded voice: audio format, speakers, language, `supports_streaming_output`.
+|Returns the `VoiceDescriptor` of a loaded voice: audio format, speakers, language, `supports_streaming_output`, `sound_set` (the phoneme symbols the voice accepts).
 
 |`GetSynthesisOptions`
 |Returns a loaded voice's default synthesis settings.
