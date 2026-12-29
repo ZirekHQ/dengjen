@@ -147,3 +147,29 @@ fn rule112_an_empty_id_list_counts_as_a_missing_token() {
     let error = model.speak_batch(vec!["a".to_string()]).err().unwrap();
     common::assert_error(&error, ErrorCategory::InvalidConfiguration, "`_`");
 }
+
+#[test]
+fn multilingual_encoding_preserves_preframed_tokens_and_pads_unframed_raw_ipa() {
+    let voice_for = |id_map: serde_json::Value| {
+        Voice::one_shot("echo_basic")
+            .set("phoneme_type", json!("multilingual"))
+            .set("language", json!({"code": "en_US"}))
+            .set("phoneme_id_map", id_map)
+            .load()
+    };
+    let map = json!({
+        "_": [0], "^": [1], "$": [2], "?": [3],
+        "b": [10], "ˈ": [11], "ɔɪ": [12], "\u{E054}": [13]
+    });
+    let model = voice_for(map);
+    let read_ids = |phonemes: &str| -> Vec<i64> {
+        let out = speak(&model, phonemes);
+        let n = out[0] as usize;
+        out[1..=n].iter().map(|&v| v as i64).collect()
+    };
+    assert_eq!(
+        read_ids("^_b_ˈ_\u{E062}_?"),
+        vec![1, 0, 10, 0, 11, 0, 12, 0, 3]
+    );
+    assert_eq!(read_ids("tʃb"), vec![1, 0, 13, 0, 10, 0, 2]);
+}

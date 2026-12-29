@@ -49,6 +49,70 @@ pub enum PhonemeType {
     Hebrew,
     Kurmanji,
     Openjtalk,
+    Multilingual,
+}
+
+/// Canonical 6-language Piper-Plus `multilingual` language family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum MultilingualLanguage {
+    Ja,
+    En,
+    Zh,
+    Es,
+    Fr,
+    Pt,
+}
+
+impl MultilingualLanguage {
+    pub(crate) const ALL: [Self; 6] = [Self::Ja, Self::En, Self::Zh, Self::Es, Self::Fr, Self::Pt];
+
+    pub(crate) fn as_code(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
+            Self::Zh => "zh",
+            Self::Es => "es",
+            Self::Fr => "fr",
+            Self::Pt => "pt",
+        }
+    }
+
+    pub(super) fn parse_prefix(prefix: &str) -> Option<Self> {
+        match prefix.to_ascii_lowercase().as_str() {
+            "ja" => Some(Self::Ja),
+            "en" => Some(Self::En),
+            "zh" | "cmn" => Some(Self::Zh),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "pt" => Some(Self::Pt),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn from_tag(tag: &str) -> Option<Self> {
+        let trimmed = tag.trim();
+        let mut parts = trimmed.split(['_', '-']);
+        let first = Self::parse_prefix(parts.next()?)?;
+        if parts.any(|sub| Self::parse_prefix(sub).is_some_and(|other| other != first)) {
+            return None;
+        }
+        Some(first)
+    }
+
+    pub(crate) fn is_latin(self) -> bool {
+        matches!(self, Self::En | Self::Es | Self::Fr | Self::Pt)
+    }
+
+    /// Language code passed to [`dengjen_phonemizer::text_to_phonemes`] for Latin segments.
+    pub(crate) fn phonemizer_language(self) -> Option<&'static str> {
+        match self {
+            Self::En => Some("en-US"),
+            Self::Es => Some("es"),
+            Self::Fr => Some("fr"),
+            Self::Pt => Some("pt-BR"),
+            Self::Ja | Self::Zh => None,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -145,11 +209,28 @@ impl ModelConfig {
 
     /// The language the network speaks, or 0 when the config selects none.
     pub(crate) fn language_id(&self) -> i64 {
+        if self.effective_phoneme_type() == PhonemeType::Multilingual {
+            return self
+                .multilingual_selection()
+                .ok()
+                .and_then(|(_, lid)| lid)
+                .unwrap_or(0);
+        }
         self.matched_language_id().unwrap_or(0)
     }
 
     /// Rejects a voice whose `language_id_map` offers several languages but selects none of them.
     pub(crate) fn require_language_id(&self) -> DengjenResult<()> {
+        if self.effective_phoneme_type() == PhonemeType::Multilingual {
+            let (_, lid) = self.multilingual_selection()?;
+            if !self.language_id_map.is_empty() && lid.is_none() {
+                return Err(DengjenError::InvalidConfiguration(
+                    "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
+                        .to_string(),
+                ));
+            }
+            return Ok(());
+        }
         if self.language_id_map.len() > 1 && self.matched_language_id().is_none() {
             return Err(DengjenError::InvalidConfiguration(
                 "Voice config selects no entry of its `language_id_map`; set `piper_plus.language_id`"
@@ -178,10 +259,177 @@ impl ModelConfig {
     }
 
     pub(crate) fn language_code(&self) -> &str {
-        self.language
-            .as_ref()
-            .map_or(&self.espeak.voice, |language| &language.code)
+        if let Some(language) = &self.language {
+            return &language.code;
+        }
+        if self.espeak.voice.is_empty()
+            && self.effective_phoneme_type() == PhonemeType::Multilingual
+        {
+            if let Ok((lang, _)) = self.multilingual_selection() {
+                return lang.as_code();
+            }
+        }
+        &self.espeak.voice
     }
+
+    /// Resolves a consistent `(MultilingualLanguage, Option<lid>)` pair for a `Multilingual` voice.
+    pub(crate) fn multilingual_selection(
+        &self,
+    ) -> DengjenResult<(MultilingualLanguage, Option<i64>)> {
+        let family_lang = self.multilingual_family_language()?;
+        let explicit_id = self.piper_plus.as_ref().and_then(|plus| plus.language_id);
+        let fallback_code = self
+            .language
+            .as_ref()
+            .map(|lang| lang.code.as_str())
+            .filter(|code| !code.trim().is_empty());
+
+        if let Some(id) = explicit_id {
+            return self.resolve_explicit_multilingual_id(id, family_lang, fallback_code);
+        }
+        if let Some(lang) =
+            family_lang.or_else(|| fallback_code.and_then(MultilingualLanguage::from_tag))
+        {
+            if self.language_id_map.is_empty() {
+                return Ok((lang, None));
+            }
+            let lid = lookup_multilingual_map_id(&self.language_id_map, lang).ok_or_else(|| {
+                DengjenError::InvalidConfiguration(format!(
+                    "Selected multilingual language `{}` is not present in `language_id_map`",
+                    lang.as_code()
+                ))
+            })?;
+            return Ok((lang, Some(lid)));
+        }
+        if self.language_id_map.len() == 1 {
+            if let Some((tag, &id)) = self.language_id_map.iter().next() {
+                return Ok((
+                    parse_required_language_tag(tag, "language_id_map")?,
+                    Some(id),
+                ));
+            }
+        }
+        if let Some(code) = fallback_code.filter(|s| !is_composite_language_tag(s)) {
+            return Err(DengjenError::InvalidConfiguration(format!(
+                "Unsupported Piper-Plus multilingual language `{code}` in `language.code`; expected one of `ja`, `en`, `zh`, `es`, `fr`, `pt`"
+            )));
+        }
+        Err(DengjenError::InvalidConfiguration(
+            "Multilingual Piper-Plus voice config selects no language; set `piper_plus.language_family`, `piper_plus.language_id`, or `language.code`"
+                .to_string(),
+        ))
+    }
+
+    fn resolve_explicit_multilingual_id(
+        &self,
+        id: i64,
+        family_lang: Option<MultilingualLanguage>,
+        fallback_code: Option<&str>,
+    ) -> DengjenResult<(MultilingualLanguage, Option<i64>)> {
+        if !self.language_id_map.is_empty() {
+            let Some(id_tag) = language_tag_for_id(&self.language_id_map, id) else {
+                return Err(DengjenError::InvalidConfiguration(format!(
+                    "Configured `piper_plus.language_id` ({id}) is not present in `language_id_map`"
+                )));
+            };
+            let id_lang = parse_required_language_tag(id_tag, "language_id_map")?;
+            if let Some(fl) = family_lang.filter(|&fl| fl != id_lang) {
+                return Err(DengjenError::InvalidConfiguration(format!(
+                    "Configured `piper_plus.language_id` ({id}, `{}`) conflicts with `piper_plus.language_family` (`{}`)",
+                    id_lang.as_code(),
+                    fl.as_code()
+                )));
+            }
+            return Ok((id_lang, Some(id)));
+        }
+        if let Some(lang) =
+            family_lang.or_else(|| fallback_code.and_then(MultilingualLanguage::from_tag))
+        {
+            return Ok((lang, Some(id)));
+        }
+        if let Some(code) = fallback_code.filter(|s| !is_composite_language_tag(s)) {
+            return Err(DengjenError::InvalidConfiguration(format!(
+                "Unsupported Piper-Plus multilingual language `{code}` in `language.code`; expected one of `ja`, `en`, `zh`, `es`, `fr`, `pt`"
+            )));
+        }
+        Err(DengjenError::InvalidConfiguration(
+            "Multilingual Piper-Plus voice config sets `piper_plus.language_id` without `language_id_map`, `piper_plus.language_family`, or a single-language `language.code`"
+                .to_string(),
+        ))
+    }
+
+    fn multilingual_family_language(&self) -> DengjenResult<Option<MultilingualLanguage>> {
+        let Some(family) = self
+            .piper_plus
+            .as_ref()
+            .and_then(|plus| plus.language_family.as_deref())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        parse_required_language_tag(family, "piper_plus.language_family").map(Some)
+    }
+
+    /// Returns `(primary, available)` languages that a `PhonemeType::Multilingual` voice can route to.
+    pub(crate) fn multilingual_available_languages(
+        &self,
+    ) -> DengjenResult<(MultilingualLanguage, Vec<MultilingualLanguage>)> {
+        let (primary, _) = self.multilingual_selection()?;
+        let mut available: Vec<MultilingualLanguage> = MultilingualLanguage::ALL
+            .into_iter()
+            .filter(|&lang| {
+                lang == primary
+                    || self
+                        .language_id_map
+                        .keys()
+                        .any(|tag| MultilingualLanguage::from_tag(tag) == Some(lang))
+            })
+            .collect();
+        if available.is_empty() {
+            available.push(primary);
+        }
+        Ok((primary, available))
+    }
+}
+
+fn is_composite_language_tag(tag: &str) -> bool {
+    let mut langs = tag
+        .trim()
+        .split(['_', '-'])
+        .filter_map(MultilingualLanguage::parse_prefix);
+    let Some(first) = langs.next() else {
+        return false;
+    };
+    langs.any(|other| other != first)
+}
+
+fn lookup_multilingual_map_id(
+    map: &HashMap<String, i64>,
+    target: MultilingualLanguage,
+) -> Option<i64> {
+    if let Some(&id) = map.get(target.as_code()) {
+        return Some(id);
+    }
+    map.iter()
+        .filter(|(tag, _)| MultilingualLanguage::from_tag(tag) == Some(target))
+        .min_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, &id)| id)
+}
+
+fn language_tag_for_id(language_id_map: &HashMap<String, i64>, target_id: i64) -> Option<&str> {
+    language_id_map
+        .iter()
+        .filter(|(_, &id)| id == target_id)
+        .map(|(tag, _)| tag.as_str())
+        .min()
+}
+
+fn parse_required_language_tag(tag: &str, field: &str) -> DengjenResult<MultilingualLanguage> {
+    MultilingualLanguage::from_tag(tag).ok_or_else(|| {
+        DengjenError::InvalidConfiguration(format!(
+            "Unsupported Piper-Plus multilingual language `{tag}` in `{field}`; expected one of `ja`, `en`, `zh`, `es`, `fr`, `pt`"
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -444,5 +692,75 @@ mod tests {
         let result = ModelConfig::load(&path);
         std::fs::remove_file(&path).ok();
         assert!(matches!(result, Err(DengjenError::FailedToLoadResource(_))));
+    }
+
+    #[test]
+    fn multilingual_language_selection_validates_id_family_composite_code_and_conflicts() {
+        let parse = |json: &str| serde_json::from_str::<ModelConfig>(json).unwrap();
+
+        let by_id = parse(
+            r#"{
+                "audio": {"sample_rate": 22050},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language": {"code": "ja-en-zh-es-fr-pt"},
+                "language_id_map": {"ja": 0, "en": 1, "zh": 2, "es": 3, "fr": 4, "pt": 5},
+                "piper_plus": {"language_id": 5},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        );
+        assert_eq!(
+            by_id.multilingual_selection().unwrap(),
+            (MultilingualLanguage::Pt, Some(5))
+        );
+        assert_eq!(by_id.language_id(), 5);
+        assert!(by_id.require_language_id().is_ok());
+
+        // Composite `language.code` without `piper_plus.language_id` or `language_family` is rejected.
+        let ambiguous_composite = parse(
+            r#"{
+                "audio": {"sample_rate": 22050},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language": {"code": "ja-en-zh-es-fr-pt"},
+                "language_id_map": {"ja": 0, "en": 1, "zh": 2, "es": 3, "fr": 4, "pt": 5},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        );
+        assert!(matches!(
+            ambiguous_composite.require_language_id(),
+            Err(DengjenError::InvalidConfiguration(_))
+        ));
+
+        // Conflicting `piper_plus.language_id` and `piper_plus.language_family` is rejected.
+        let conflict = parse(
+            r#"{
+                "audio": {"sample_rate": 22050},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language_id_map": {"ja": 0, "en": 1},
+                "piper_plus": {"language_id": 0, "language_family": "en"},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        );
+        assert!(matches!(
+            conflict.require_language_id(),
+            Err(DengjenError::InvalidConfiguration(msg)) if msg.contains("conflicts")
+        ));
+
+        // Unsupported language tag in `language.code` is rejected.
+        let unsupported = parse(
+            r#"{
+                "audio": {"sample_rate": 22050},
+                "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
+                "phoneme_type": "multilingual",
+                "language": {"code": "ko_KR"},
+                "phoneme_id_map": {"_": [0], "^": [1], "$": [2]}
+            }"#,
+        );
+        assert!(matches!(
+            unsupported.multilingual_selection(),
+            Err(DengjenError::InvalidConfiguration(msg)) if msg.contains("ko_KR")
+        ));
     }
 }

@@ -211,3 +211,35 @@ fn rule027_a_malformed_prosody_trailer_is_a_phonemization_error() {
     let error = model.speak_one_sentence("ab\t".to_string()).err().unwrap();
     assert_error(&error, ErrorCategory::Phonemization, "Empty OpenJTalk");
 }
+
+#[test]
+fn multilingual_language_id_and_inline_prosody_reach_the_network() {
+    let map = json!({"ja": 0, "en": 1, "zh": 2, "es": 3, "fr": 4, "pt": 5});
+    let lid_model = Voice::one_shot("echo_lid")
+        .set("phoneme_type", json!("multilingual"))
+        .set("language", json!({"code": "ja-en-zh-es-fr-pt"}))
+        .set("language_id_map", map.clone())
+        .set("piper_plus", json!({"language_id": 4}))
+        .load();
+    assert_eq!(*speak(&lid_model, "^_a_$").last().unwrap(), 4.0);
+
+    let ambiguous = Voice::one_shot("echo_lid")
+        .set("phoneme_type", json!("multilingual"))
+        .set("language", json!({"code": "ja-en-zh-es-fr-pt"}))
+        .set("language_id_map", map)
+        .load_error();
+    assert_error(
+        &ambiguous,
+        ErrorCategory::InvalidConfiguration,
+        "Multilingual Piper-Plus voice config selects no language",
+    );
+
+    let prosody_model = Voice::one_shot("echo_prosody")
+        .set("phoneme_type", json!("multilingual"))
+        .set("language", json!({"code": "en_US"}))
+        .load();
+    let out = speak(&prosody_model, "^_a_$\t1,2,3;4,5,6;7,8,9;10,11,12;13,14,15");
+    let head = [5.0, 1.0, 3.0, 4.0, 3.0, 2.0, 0.5, 2.0, 0.25];
+    let rows: Vec<f32> = (1..=15).map(|n| n as f32).collect();
+    assert_eq!(out, [&head[..], &rows].concat());
+}

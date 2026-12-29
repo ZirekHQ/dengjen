@@ -539,8 +539,10 @@ pub(crate) fn prepare_vits_session_inputs(
         has_speaker_slot,
         default_speaker_id,
     );
-    let inline_prosody = if config.effective_phoneme_type() == PhonemeType::Openjtalk
-        && input_slots.contains(&VitsInputSlot::ProsodyFeatures)
+    let inline_prosody = if matches!(
+        config.effective_phoneme_type(),
+        PhonemeType::Openjtalk | PhonemeType::Multilingual
+    ) && input_slots.contains(&VitsInputSlot::ProsodyFeatures)
     {
         split_inline_prosody(phonemes).1?
     } else {

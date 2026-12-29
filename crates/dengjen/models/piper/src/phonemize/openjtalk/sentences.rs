@@ -46,9 +46,32 @@ fn joins_ending(c: char) -> bool {
     ends_sentence(c) || matches!(c, '.' | '~' | '～' | '〜')
 }
 
+fn is_closing_quote_or_bracket(ch: char) -> bool {
+    matches!(
+        ch,
+        '"' | '\''
+            | ')'
+            | ']'
+            | '}'
+            | '）'
+            | '］'
+            | '｝'
+            | '」'
+            | '』'
+            | '】'
+            | '〉'
+            | '》'
+            | '〕'
+            | '\u{201D}'
+            | '\u{2019}'
+    )
+}
+
 /// Returns the voice's end-of-sentence token for the closing marks of `text`.
 pub(super) fn question_type(text: &str) -> &'static str {
-    let mut marks: Vec<char> = text.trim().chars().map(ascii_question_punct).collect();
+    let stripped =
+        text.trim_end_matches(|c: char| c.is_whitespace() || is_closing_quote_or_bracket(c));
+    let mut marks: Vec<char> = stripped.chars().map(ascii_question_punct).collect();
     marks.dedup();
     let mut rev = marks.into_iter().rev();
     match (rev.next(), rev.next()) {
@@ -146,5 +169,14 @@ mod tests {
         assert!(require_spoken_sentence("。！", Vec::new())
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn question_type_preserves_question_markers_before_closing_quotes_and_brackets() {
+        assert_eq!(question_type("「元気？」"), "?");
+        assert_eq!(question_type("「本当？！」"), "?!");
+        assert_eq!(question_type("（そう？。）"), "?.");
+        assert_eq!(question_type("『えっ？～』"), "?~");
+        assert_eq!(question_type("「元気。」"), "$");
     }
 }

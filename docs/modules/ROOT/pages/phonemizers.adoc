@@ -52,6 +52,10 @@ Voices trained on eSpeak-ng's phonemes for the language need retraining on eDeng
 |`phoneme_type: "openjtalk"`
 |Japanese only (`jpreprocess` OpenJTalk fullcontext labels + Kurihara pitch-accent marks and Piper-Plus PUA tokens; needs the `japanese` Cargo feature and `DENGJEN_JA_DICT_DIR`).
 
+|Piper
+|`phoneme_type: "multilingual"`
+|Six-language Piper-Plus VITS checkpoints (`ja`, `en`, `zh`, `es`, `fr`, `pt`): segments text by Unicode script and delegates `ja` to `jpreprocess` (`japanese` feature + `DENGJEN_JA_DICT_DIR`), `zh` to `dengjen-pinyin-phonemizer` (`pinyin` feature + `pinyin_model_dir`), and `en`/`es`/`fr`/`pt` to `dengjen-phonemizer`, emitting canonical PUA (`U+E000..U+E064`) tokens with `[BOS, PAD, ..., EOS]` framing and aligned `[a1, a2, a3]` prosody rows.
+
 |Kokoro
 |Derived from the selected voice's name prefix, not manifest-configurable
 |`en-US`, `en-GB`, Japanese, Mandarin, Spanish, French, Hindi, Italian or Brazilian Portuguese.

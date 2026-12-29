@@ -53,6 +53,7 @@ pub(crate) fn encode(
     let TokenIds { pad, bos, eos } = tokens;
     match phoneme_type {
         PhonemeType::Openjtalk => encode_openjtalk(map, phonemes, bos, eos),
+        PhonemeType::Multilingual => encode_multilingual(map, phonemes, tokens),
         // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
         PhonemeType::Pinyin => encode_padded(&[bos], map, phonemes, tokens, ends_pinyin_group),
         PhonemeType::Espeak | PhonemeType::Text | PhonemeType::Hebrew | PhonemeType::Kurmanji => {
@@ -233,6 +234,144 @@ pub(crate) fn resolve_openjtalk_symbol(map: &PhonemeIdMap, ch: char) -> Option<(
     })
 }
 
+fn lookup_char_id(map: &PhonemeIdMap, ch: char) -> Option<i64> {
+    first_id(map, ch.encode_utf8(&mut [0_u8; 4]))
+}
+
+fn resolve_multilingual_char_id(map: &PhonemeIdMap, ch: char) -> Option<i64> {
+    if let Some((_, id)) = resolve_openjtalk_symbol(map, ch) {
+        return Some(id);
+    }
+    if let Some(raw) = crate::phonemize::pua_to_raw_ipa_alias(ch) {
+        if let Some(id) = first_id(map, raw) {
+            return Some(id);
+        }
+    }
+    match ch {
+        '\u{E063}' => lookup_char_id(map, '\u{E056}'),
+        '\u{E064}' => lookup_char_id(map, 'ã'),
+        'ɡ' => lookup_char_id(map, 'g'),
+        'g' => lookup_char_id(map, 'ɡ'),
+        'ɐ' => lookup_char_id(map, 'ə').or_else(|| lookup_char_id(map, 'a')),
+        'ᵻ' => lookup_char_id(map, 'ɪ').or_else(|| lookup_char_id(map, 'i')),
+        'ɝ' => lookup_char_id(map, 'ɚ').or_else(|| lookup_char_id(map, 'ɜ')),
+        'ɫ' => lookup_char_id(map, 'l'),
+        'ʝ' => lookup_char_id(map, 'ʎ').or_else(|| lookup_char_id(map, 'j')),
+        _ => None,
+    }
+}
+
+fn match_multilingual_token(
+    map: &PhonemeIdMap,
+    chars: &[char],
+    cursor: usize,
+    stop_at_pad: bool,
+) -> Option<(usize, i64)> {
+    let &ch = chars.get(cursor)?;
+    if stop_at_pad && ch == '_' {
+        return resolve_multilingual_char_id(map, '_').map(|id| (1, id));
+    }
+    let max_span = if stop_at_pad {
+        chars
+            .get(cursor..)
+            .map_or(0, |rest| rest.iter().take_while(|&&c| c != '_').count())
+    } else {
+        chars.len().saturating_sub(cursor)
+    };
+    for width in (2..=max_span.min(8)).rev() {
+        let candidate: String = chars.iter().skip(cursor).take(width).collect();
+        if let Some(id) = first_id(map, &candidate) {
+            return Some((width, id));
+        }
+        if let Some(pua_ch) = crate::phonemize::token_to_pua(&candidate) {
+            if let Some(id) = resolve_multilingual_char_id(map, pua_ch) {
+                return Some((width, id));
+            }
+        }
+    }
+    resolve_multilingual_char_id(map, ch).map(|id| (1, id))
+}
+
+fn encode_preframed_multilingual(
+    map: &PhonemeIdMap,
+    chars: &[char],
+    bos_id: i64,
+    eos_id: i64,
+) -> Vec<i64> {
+    let ends_with_eos = chars.len() > 1
+        && chars
+            .last()
+            .is_some_and(|&c| matches!(c, '$' | '?' | '\u{E016}' | '\u{E017}' | '\u{E018}'));
+    let body_end = if ends_with_eos {
+        chars.len().saturating_sub(1)
+    } else {
+        chars.len()
+    };
+    let body = chars.get(1..body_end).unwrap_or(&[]);
+    let mut ids = Vec::with_capacity(chars.len() + 1);
+    ids.push(lookup_char_id(map, '^').unwrap_or(bos_id));
+    let mut cursor = 0;
+    while cursor < body.len() {
+        if let Some((width, id)) = match_multilingual_token(map, body, cursor, true) {
+            ids.push(id);
+            cursor += width;
+        } else {
+            if let Some(&ch) = body.get(cursor) {
+                tracing::warn!(
+                    target: "dengjen_tts_piper::config",
+                    phoneme = %ch.escape_unicode(),
+                    "dropping a phoneme the voice cannot encode"
+                );
+            }
+            cursor += 1;
+        }
+    }
+    let tail_id = if ends_with_eos {
+        chars
+            .last()
+            .and_then(|&c| resolve_multilingual_char_id(map, c))
+            .unwrap_or(eos_id)
+    } else {
+        eos_id
+    };
+    ids.push(tail_id);
+    ids
+}
+
+/// Encodes a Piper-Plus `multilingual` phoneme string into VITS input IDs.
+///
+/// Pre-framed strings starting with `^` (as emitted by `Multilingual::phonemize`) are encoded
+/// symbol-for-symbol so inline `[a1, a2, a3]` prosody rows remain 1-to-1 aligned; unframed raw
+/// IPA/PUA strings are wrapped with `[BOS, PAD, id, PAD, ..., EOS]` (skipping duplicate `PAD`s).
+pub(crate) fn encode_multilingual(
+    map: &PhonemeIdMap,
+    phonemes: &str,
+    tokens: TokenIds,
+) -> Vec<i64> {
+    let TokenIds { pad, bos, eos } = tokens;
+    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
+    let chars: Vec<char> = phonemes.chars().collect();
+    if chars.first() == Some(&'^') {
+        return encode_preframed_multilingual(map, &chars, bos, eos);
+    }
+    let mut ids = Vec::with_capacity(chars.len() * 2 + 3);
+    ids.extend_from_slice(&[bos, pad]);
+    let mut cursor = 0;
+    while cursor < chars.len() {
+        if let Some((width, id)) = match_multilingual_token(map, &chars, cursor, false) {
+            ids.push(id);
+            if id != pad {
+                ids.push(pad);
+            }
+            cursor += width;
+        } else {
+            cursor += 1;
+        }
+    }
+    ids.push(eos);
+    ids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +520,38 @@ mod tests {
 
         // Bare phoneme string without ^ / $ gets wrapped in bos_id and eos_id
         assert_eq!(encode_openjtalk(&v10_map, "ko", 1, 2), vec![1, 20, 11, 2]);
+    }
+
+    #[test]
+    fn encode_multilingual_handles_preframed_prosody_and_unframed_raw_ipa() {
+        let map = map_of(&[
+            ("_", 0),
+            ("^", 1),
+            ("$", 2),
+            ("?", 3),
+            ("b", 10),
+            ("ˈ", 11),
+            ("ɔɪ", 12),
+            ("\u{E054}", 13),
+        ]);
+        let tokens = TokenIds {
+            pad: 0,
+            bos: 1,
+            eos: 2,
+        };
+        // Pre-framed PUA v2 `\u{E062}` resolves to raw v1 alias `"ɔɪ"` (12) without shifting PADs.
+        assert_eq!(
+            encode_multilingual(
+                &map,
+                "^_b_ˈ_\u{E062}_?\t0,0,0;0,0,0;0,0,3;0,0,0;0,2,3;0,0,0;0,2,3;0,0,0;0,0,0",
+                tokens
+            ),
+            vec![1, 0, 10, 0, 11, 0, 12, 0, 3]
+        );
+        // Unframed raw IPA `tʃ` resolves via PUA `\u{E054}` (13) and gets `[BOS, PAD, ..., EOS]`.
+        assert_eq!(
+            encode_multilingual(&map, "tʃb", tokens),
+            vec![1, 0, 13, 0, 10, 0, 2]
+        );
     }
 }

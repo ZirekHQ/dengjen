@@ -25,7 +25,10 @@ mod test_vocab;
 pub(super) use disabled::Openjtalk;
 #[cfg(feature = "japanese")]
 pub(super) use engine::Openjtalk;
+pub(super) use prosody::format_sentence_output;
 pub(crate) use prosody::{split_inline_prosody, strip_inline_prosody};
+
+pub(crate) type SegmentPhonemes = (Vec<(String, [i64; 3])>, &'static str);
 
 #[cfg(not(feature = "japanese"))]
 mod disabled {
@@ -53,6 +56,17 @@ mod disabled {
         ) -> DengjenResult<Phonemes> {
             Err(DengjenError::PhonemizationError(
                 "Phonemization for phoneme_type `Openjtalk` requires the `japanese` feature"
+                    .to_string(),
+            ))
+        }
+
+        pub(crate) fn phonemize_segment(
+            &self,
+            _segment: &str,
+            _phoneme_id_map: &HashMap<String, Vec<i64>>,
+        ) -> DengjenResult<super::SegmentPhonemes> {
+            Err(DengjenError::PhonemizationError(
+                "Japanese phonemization for phoneme_type `Multilingual` requires the `japanese` feature"
                     .to_string(),
             ))
         }
