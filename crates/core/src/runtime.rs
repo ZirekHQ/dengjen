@@ -303,7 +303,9 @@ fn installed() -> Result<&'static Installed, RuntimeSetupError> {
 }
 
 /// A session builder on the process-wide environment, with the automatic device policy set to
-/// prefer the CPU and with idle inference threads that sleep instead of spinning.
+/// prefer the CPU. The session's own idle threads sleep instead of spinning. When an environment
+/// given to [`install_environment`] has a global thread pool, sessions use that pool and its spin
+/// setting instead.
 ///
 /// It registers the providers given to [`initialize`], or [`execution_providers`] when the
 /// environment came from [`install_environment`] or was created on first use.
