@@ -139,7 +139,9 @@ hand to check a change before merging it.
 crates (via [`cargo-hakari`](https://docs.rs/cargo-hakari)), so CI jobs that check the same crate
 under different feature combinations (e.g. `coverage`) don't force a rebuild of shared deps on
 every switch. After adding, removing, or changing the features of a dependency, run
-`cargo hakari generate` and commit the result — CI's `hakari` job fails if it's stale.
+`cargo hakari generate` and commit the result — CI's `hakari` job fails if it's stale. Use the
+version that CI pins, because releases differ in the file they generate:
+`cargo install cargo-hakari --version 0.9.39 --locked`.
 
 ## Approved API breaks
 
