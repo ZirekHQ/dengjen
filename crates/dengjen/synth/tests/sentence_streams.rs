@@ -242,6 +242,7 @@ fn a_phoneme_string_streams_in_realtime_without_phonemizing() {
         .collect();
     assert!(!samples.is_empty());
     assert!(samples.iter().all(Result::is_ok));
+    assert_eq!(state.streams(), vec![("s0".to_string(), 55, 3)]);
     assert!(!state
         .calls()
         .iter()

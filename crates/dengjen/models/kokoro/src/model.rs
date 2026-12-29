@@ -12,7 +12,7 @@ use crate::voice_style::{VoiceStyles, STYLE_ROWS};
 use dengjen_tts_core::{
     lock_ignoring_poison, read_ignoring_poison, write_ignoring_poison, Audio, AudioInfo,
     AudioStreamIterator, CancellationToken, DengjenAudioResult, DengjenError, DengjenModel,
-    DengjenResult, Phonemes, SynthesisConfig,
+    DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use ndarray::{Array, Array1, Array2, Dimension};
 use ort::session::{Session, SessionOutputs};
@@ -184,8 +184,11 @@ impl DengjenModel for KokoroModel {
         Ok(text_to_kokoro_phonemes(text, language)?.into())
     }
 
-    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
-        Ok(self.vocab.unknown_symbol(phonemes))
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        Ok(self
+            .vocab
+            .unknown_symbol(phonemes)
+            .map(UnknownSymbol::Phoneme))
     }
 
     #[tracing::instrument(

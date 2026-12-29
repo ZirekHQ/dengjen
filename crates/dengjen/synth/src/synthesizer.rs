@@ -8,7 +8,7 @@ use std::sync::Arc;
 use dengjen_audio_ops::write_wave_samples_to_file;
 use dengjen_tts_core::{
     Audio, AudioInfo, AudioSamples, AudioStreamIterator, CancellationToken, DengjenAudioResult,
-    DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
+    DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 
 use crate::output_config::AudioOutputConfig;
@@ -283,7 +283,7 @@ impl DengjenModel for DengjenSpeechSynthesizer {
         self.model.phonemize_text(text)
     }
 
-    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
         self.model.unknown_phoneme(phonemes)
     }
 

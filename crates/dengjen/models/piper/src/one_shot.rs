@@ -8,6 +8,7 @@ use crate::inputs::{
 use crate::model_files::load_session;
 use crate::synth_config::PiperSynthesisConfig;
 use crate::voice::Voice;
+use dengjen_tts_core::UnknownSymbol;
 use dengjen_tts_core::{
     lock_ignoring_poison, Audio, AudioInfo, DengjenAudioResult, DengjenModel, DengjenResult,
     Phonemes, SynthesisConfig,
@@ -104,8 +105,11 @@ impl DengjenModel for VitsModel {
         self.voice.phonemize(text)
     }
 
-    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
-        Ok(self.voice.unknown_phoneme(phonemes))
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        Ok(self
+            .voice
+            .unknown_phoneme(phonemes)
+            .map(UnknownSymbol::Phoneme))
     }
 
     #[tracing::instrument(

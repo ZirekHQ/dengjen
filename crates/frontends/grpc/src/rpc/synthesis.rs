@@ -91,8 +91,7 @@ fn check_phonemes(synth: &DengjenSpeechSynthesizer, phonemes: &str) -> GrpcResul
     match synth.unknown_phoneme(phonemes)? {
         None => Ok(()),
         Some(symbol) => Err(GrpcError::InvalidArgument(format!(
-            "The voice has no phoneme `{symbol}` (U+{:04X})",
-            u32::from(symbol)
+            "The voice has no {symbol}"
         ))),
     }
 }

@@ -1,5 +1,6 @@
 //! Phones with tones, as text and as network ids.
 
+use dengjen_tts_core::UnknownSymbol;
 use std::collections::HashMap;
 
 /// The tone of a phone that has none.
@@ -84,12 +85,13 @@ impl PhoneIds {
         sequence
     }
 
-    /// The first character of a phone or tone that [`Self::encode`] has no id for, not counting
+    /// The first phone character or whole tone that [`Self::encode`] has no id for, not counting
     /// spaces.
-    pub(crate) fn unknown_symbol(&self, text: &str) -> Option<char> {
+    pub(crate) fn unknown_symbol(&self, text: &str) -> Option<UnknownSymbol> {
         text.split('\n').find_map(|line| {
             let (phones, tone) = line.rsplit_once(':').unwrap_or((line, NO_TONE));
             self.unknown_phone(phones)
+                .map(UnknownSymbol::Phoneme)
                 .or_else(|| self.unknown_tone(tone))
         })
     }
@@ -106,9 +108,9 @@ impl PhoneIds {
         None
     }
 
-    fn unknown_tone(&self, tone: &str) -> Option<char> {
-        let known = tone == NO_TONE || self.tones.contains_key(tone);
-        tone.chars().next().filter(|_| !known)
+    fn unknown_tone(&self, tone: &str) -> Option<UnknownSymbol> {
+        let known = tone == NO_TONE || tone.is_empty() || self.tones.contains_key(tone);
+        (!known).then(|| UnknownSymbol::Tone(tone.to_string()))
     }
 
     fn reserved_id(&self, symbol: &str) -> i64 {
@@ -166,7 +168,24 @@ mod tests {
         );
         assert_eq!(ids.unknown_symbol("a sha"), None);
         assert_eq!(ids.unknown_symbol("sh:3\na:_"), None);
-        assert_eq!(ids.unknown_symbol("a shz"), Some('z'));
-        assert_eq!(ids.unknown_symbol("a:9"), Some('9'));
+        assert_eq!(
+            ids.unknown_symbol("a shz"),
+            Some(UnknownSymbol::Phoneme('z'))
+        );
+        assert_eq!(
+            ids.unknown_symbol("a:9"),
+            Some(UnknownSymbol::Tone("9".to_string()))
+        );
+    }
+
+    #[test]
+    fn an_unknown_tone_is_named_whole() {
+        let ids = PhoneIds::new(
+            HashMap::from([("a".to_string(), vec![1])]),
+            HashMap::from([("1".to_string(), 1), ("3".to_string(), 3)]),
+        );
+        let unknown = |text| ids.unknown_symbol(text).map(|symbol| symbol.to_string());
+        assert_eq!(unknown("a:12"), Some("tone `12`".to_string()));
+        assert_eq!(unknown("a:3\r\n"), Some("tone `3\\r`".to_string()));
     }
 }

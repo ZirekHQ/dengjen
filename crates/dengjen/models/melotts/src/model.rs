@@ -7,7 +7,7 @@ use crate::phonemize::Phonemizer;
 use crate::synth_config::MeloSynthesisConfig;
 use dengjen_tts_core::{
     lock_ignoring_poison, Audio, AudioInfo, DengjenAudioResult, DengjenError, DengjenModel,
-    DengjenResult, Phonemes, SynthesisConfig,
+    DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -95,7 +95,7 @@ impl DengjenModel for MeloTtsModel {
         Ok(lines.into())
     }
 
-    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
         Ok(self.phone_ids.unknown_symbol(phonemes))
     }
 

@@ -109,7 +109,8 @@ fn encode_padded(
     ids
 }
 
-/// The first character that [`encode`] has no token for, not counting spaces.
+/// The first character that [`encode`] has no token for, not counting spaces. An OpenJTalk voice
+/// also refuses a tab, because its encoder reads the text after a tab as prosody.
 pub(crate) fn unknown_symbol(
     phoneme_type: PhonemeType,
     map: &PhonemeIdMap,
@@ -122,11 +123,10 @@ pub(crate) fn unknown_symbol(
 }
 
 fn unknown_openjtalk_symbol(map: &PhonemeIdMap, phonemes: &str) -> Option<char> {
-    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
     let body = phonemes.strip_prefix('^').unwrap_or(phonemes);
     let body = split_sentence_end(body).map_or(body, |(body, _)| body);
     body.chars()
-        .find(|&ch| ch != ' ' && resolve_openjtalk_symbol(map, ch).is_none())
+        .find(|&ch| ch == '\t' || (ch != ' ' && resolve_openjtalk_symbol(map, ch).is_none()))
 }
 
 /// Finds the longest symbol of a phoneme map at the start of a text.
@@ -301,6 +301,14 @@ mod tests {
         let unknown = |phonemes| unknown_symbol(PhonemeType::Openjtalk, &map, phonemes);
         assert_eq!(unknown("^kO\u{E01B}$"), None);
         assert_eq!(unknown("kz"), Some('z'));
+    }
+
+    #[test]
+    fn openjtalk_refuses_a_tab() {
+        let map = map_of(&[("k", 20), ("o", 11), ("\t", 30)]);
+        let unknown = |phonemes| unknown_symbol(PhonemeType::Openjtalk, &map, phonemes);
+        assert_eq!(unknown("ko\tʘ"), Some('\t'));
+        assert_eq!(unknown("ko\tko"), Some('\t'));
     }
 
     #[test]

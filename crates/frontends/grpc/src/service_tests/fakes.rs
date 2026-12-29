@@ -1,7 +1,7 @@
 //! Fake models for the in-process service tests.
 use dengjen_tts_core::{
     Audio, AudioInfo, AudioStreamIterator, CancellationToken, DengjenAudioResult, DengjenError,
-    DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
+    DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use dengjen_tts_piper::PiperSynthesisConfig;
 use std::collections::HashMap;
@@ -219,8 +219,9 @@ impl DengjenModel for PhonemeModel {
         self.phonemized.fetch_add(1, Ordering::SeqCst);
         Ok(Phonemes::from(vec!["fake".to_string()]))
     }
-    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
-        Ok(phonemes.chars().find(|symbol| !"ab ".contains(*symbol)))
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        let unknown = phonemes.chars().find(|symbol| !"ab ".contains(*symbol));
+        Ok(unknown.map(UnknownSymbol::Phoneme))
     }
     fn speak_batch(&self, _batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
         Ok(Vec::new())

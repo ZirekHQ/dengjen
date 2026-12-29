@@ -223,6 +223,24 @@ impl fmt::Display for Phonemes {
     }
 }
 
+/// A part of a phoneme string that a voice cannot speak. Its `Display` form names the part.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnknownSymbol {
+    Phoneme(char),
+    Tone(String),
+}
+
+impl fmt::Display for UnknownSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Phoneme(phoneme) => {
+                write!(f, "phoneme `{phoneme}` (U+{:04X})", u32::from(*phoneme))
+            }
+            Self::Tone(tone) => write!(f, "tone `{}`", tone.escape_debug()),
+        }
+    }
+}
+
 pub trait DengjenModel {
     fn audio_output_info(&self) -> DengjenResult<AudioInfo>;
     /// Deliberately not delegated to a standalone `Phonemizer` trait: each
@@ -231,10 +249,10 @@ pub trait DengjenModel {
     /// output contract without per-model adaptation. See
     /// "Phonemization" in docs/modules/ROOT/pages/architecture.adoc.
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes>;
-    /// The first character of `phonemes` that the voice cannot speak, or `None` when it can speak
-    /// them all. A space separates words and is never reported. A model that cannot check
+    /// The first phoneme or tone of `phonemes` that the voice cannot speak, or `None` when it can
+    /// speak them all. A space separates words and is never reported. A model that cannot check
     /// returns [`DengjenError::UnsupportedOperation`], which is the default.
-    fn unknown_phoneme(&self, _phonemes: &str) -> DengjenResult<Option<char>> {
+    fn unknown_phoneme(&self, _phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
         Err(DengjenError::UnsupportedOperation(
             "Synthesis from phonemes is not supported for this model".to_string(),
         ))
