@@ -9,7 +9,8 @@ add-on uses it this way.
 * GitHub release `grpc-release-v5.1.0`, with one archive per platform:
   `dengjen-tts-grpc-v5.1.0-windows-x64.zip`, `-linux-x64.tar.gz` and `-macos-arm64.tar.gz`.
   Each holds the server, the ONNX Runtime, sherpa-onnx and speech recognition libraries, and `NOTICE`.
-  Keep the files in one folder.
+  Keep the files in one folder. In releases after 5.1.0, the Linux and Windows servers load the ONNX
+  Runtime from it at startup, so leave `ORT_DYLIB_PATH` unset: it selects another library.
 * On other platforms, build from source with `cargo build --release -p dengjen-tts-grpc`.
   See xref:installation.adoc[Build from source].
 * On Windows, the server needs the Microsoft Visual C{plus}{plus} runtime (it imports `VCRUNTIME140.dll`,

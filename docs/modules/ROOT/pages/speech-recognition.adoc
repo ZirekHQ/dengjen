@@ -21,7 +21,7 @@ The gRPC release carries the server, `libdengjen-stt`, `libsherpa-onnx-c-api` an
 |`dengjen-tts-grpc-vX.Y.Z-windows-x64.zip`
 |===
 
-The libraries resolve each other from their own directory (`$ORIGIN` on Linux, `@loader_path` on macOS, the executable's directory on Windows), so unpack the archive anywhere and keep its files together. A `LAYOUT` file records whether the release shares one ONNX Runtime (`shared`) or renames the sherpa-onnx copy (`isolated`, Linux and macOS only). Windows releases require `shared`.
+The libraries resolve each other from their own directory (`$ORIGIN` on Linux, `@loader_path` on macOS, the executable's directory on Windows), so unpack the archive anywhere and keep its files together. A `LAYOUT` file records whether the release shares one ONNX Runtime (`shared`) or renames the sherpa-onnx copy (`isolated`, macOS only). The Linux and Windows servers load that ONNX Runtime for speech synthesis too, so they do not start without it.
 
 NOTE: The Linux archive needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13), because the prebuilt sherpa-onnx libraries link against it.
 

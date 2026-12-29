@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # Loads the packaged libraries from a clean directory and starts the packaged server.
-#   smoke-natives.sh <native-dir> [--recognize]
+#   smoke-natives.sh <native-dir> [--baseline-cpu] [--speak] [--recognize]
+# --baseline-cpu also starts the server on an emulated x86_64 CPU without AVX (needs qemu-user).
+# --speak synthesizes a sentence on every started server. It needs grpcio-tools, DENGJEN_SMOKE_VOICE
+# (a voice .onnx.json) and DENGJEN_ESPEAKNG_DATA_DIRECTORY (the parent of espeak-ng-data).
 set -euo pipefail
 python="$(command -v python3 || command -v python)"
 here="$(cd "$(dirname "$0")" && pwd)"
-dir="$(cd "${1:?native-dir}" && pwd)"; mode="${2:-}"
+dir="$(cd "${1:?native-dir}" && pwd)"; shift
+baseline_cpu=false; speak=false; recognize=false
+for option in "$@"; do
+  case "$option" in
+    --baseline-cpu) baseline_cpu=true ;;
+    --speak) speak=true ;;
+    --recognize) recognize=true ;;
+    *) echo "smoke-natives: unknown option '$option'" >&2; exit 2 ;;
+  esac
+done
 case "$(uname -s)" in
   Linux) lib="$(ls "$dir"/lib*dengjen_stt.so)" ;;
   Darwin) lib="$(ls "$dir"/lib*dengjen_stt.dylib)" ;;
@@ -24,19 +36,51 @@ PY
 
 server="$dir/dengjen-tts-grpc"
 if [ -e "$server.exe" ]; then server="$server.exe"; fi
-log="$(mktemp)"
-env -i PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=50999 DENGJEN_GRPC_AUTH_TOKEN=smoke-token "$server" > "$log" 2>&1 &
-pid=$!
-trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
-for _ in $(seq 1 30); do
-  if grep -q DENGJEN_GRPC_LISTENING "$log"; then break; fi
-  kill -0 "$pid" 2>/dev/null || { cat "$log" >&2; echo "::error::packaged server exited during startup" >&2; exit 1; }
-  sleep 1
-done
-grep -q DENGJEN_GRPC_LISTENING "$log" || { cat "$log" >&2; echo "::error::packaged server never announced its port" >&2; exit 1; }
-echo "server started"
+log="$(mktemp)"; pid=""; port=50999; token=smoke-token
+server_env=(PATH="$PATH" DENGJEN_GRPC_SERVER_PORT="$port" DENGJEN_GRPC_AUTH_TOKEN="$token")
+if [ "$speak" = true ]; then
+  : "${DENGJEN_SMOKE_VOICE:?}"
+  server_env+=(DENGJEN_ESPEAKNG_DATA_DIRECTORY="${DENGJEN_ESPEAKNG_DATA_DIRECTORY:?}")
+fi
+stop_server() {
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=""; fi
+}
+trap 'stop_server; rm -f "$log"' EXIT
 
-if [ "$mode" = "--recognize" ]; then
+fail() { cat "$log" >&2; echo "::error::$1" >&2; exit 1; }
+
+# Starts the server through the given command prefix and waits until it announces its port.
+start_server() {
+  : > "$log"
+  env -i "${server_env[@]}" "$@" "$server" > "$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 30); do
+    if grep -q DENGJEN_GRPC_LISTENING "$log"; then break; fi
+    kill -0 "$pid" 2>/dev/null || fail "packaged server exited during startup"
+    sleep 1
+  done
+  grep -q DENGJEN_GRPC_LISTENING "$log" || fail "packaged server never announced its port"
+}
+
+# A server can exit after it announces its port, so check it again after a short wait.
+check_server() {
+  start_server "$@"
+  if [ "$speak" = true ]; then
+    "$python" -I "$here/smoke_speak.py" "$port" "$token" "$DENGJEN_SMOKE_VOICE" || fail "packaged server did not speak"
+  fi
+  sleep 2
+  kill -0 "$pid" 2>/dev/null || fail "packaged server exited after it announced its port"
+}
+
+if [ "$baseline_cpu" = true ]; then
+  check_server qemu-x86_64 -cpu Nehalem
+  stop_server
+  echo "server works on a CPU without AVX"
+fi
+check_server
+echo "server works"
+
+if [ "$recognize" = true ]; then
   : "${DENGJEN_STT_MODEL_DIR:?}" "${DENGJEN_STT_MODEL_SHA256:?}"
   "$python" -I "$here/smoke_recognize.py" "$dir" "$lib"
 fi
