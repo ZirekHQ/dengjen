@@ -44,6 +44,13 @@
       "enabled": false
     },
     {
+      "description": "cargo-hakari releases differ in the workspace-hack they generate, so its pin changes by hand together with crates/workspace-hack and CONTRIBUTING.md",
+      "matchPackageNames": [
+        "cargo-hakari"
+      ],
+      "enabled": false
+    },
+    {
       "description": "onnxruntime and torch publish no Python 3.15 wheels, which the Rust lint and STT benchmark jobs install",
       "matchDepNames": [
         "python"
