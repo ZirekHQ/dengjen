@@ -266,7 +266,8 @@ pub trait DengjenModel {
         ))
     }
     /// The phoneme symbols the voice accepts, sorted and without duplicates, padding symbols or
-    /// boundary symbols. A model without a phoneme map returns an empty list, which is the default.
+    /// boundary symbols. A space is accepted between phonemes even when the list omits it. The
+    /// default returns an empty list, for a model without a phoneme map.
     fn sound_set(&self) -> DengjenResult<Vec<String>> {
         Ok(Vec::new())
     }

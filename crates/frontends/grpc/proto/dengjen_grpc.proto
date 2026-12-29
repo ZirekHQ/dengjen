@@ -91,8 +91,9 @@ message VoiceDescriptor {
   optional string language = 5;
   optional VoiceQuality quality = 6;
   optional bool supports_streaming_output = 7;
-  // The phoneme symbols the voice accepts, sorted, without padding and boundary symbols.
-  // Empty for a model without a phoneme map.
+  // The phoneme symbols the voice accepts, sorted, without padding and boundary symbols; an
+  // OpenJTalk voice lists single characters. A space is accepted between phonemes even when the
+  // list omits it. Empty for a model without a phoneme map.
   repeated string sound_set = 8;
 }
 

@@ -363,6 +363,23 @@ mod tests {
         }
     }
 
+    fn chars_resolved_by_fallback(map: &PhonemeIdMap) -> Vec<char> {
+        ('\0'..=char::MAX)
+            .filter(|&ch| resolve_openjtalk_symbol(map, ch).is_some())
+            .filter(|ch| !map.contains_key(&ch.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_fallback_chars_are_those_that_resolve_to_another_symbol() {
+        // One map per target: `?` is both a target and a character that falls back to `$`.
+        let resolved: BTreeSet<char> = ["N", "?", "$", "a", "i", "u", "e", "o"]
+            .iter()
+            .flat_map(|&target| chars_resolved_by_fallback(&map_of(&[(target, 1)])))
+            .collect();
+        assert_eq!(resolved, BTreeSet::from(OPENJTALK_FALLBACK_CHARS));
+    }
+
     #[test]
     fn openjtalk_refuses_a_tab() {
         let map = map_of(&[("k", 20), ("o", 11), ("\t", 30)]);
