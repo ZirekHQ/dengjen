@@ -388,3 +388,160 @@ fn piper_plus_eight_input_openjtalk_model_synthesizes_end_to_end() {
         assert!(err.contains("japanese"), "got: {err}");
     }
 }
+
+fn upstream_multilingual_173_map_json() -> serde_json::Value {
+    let syms = [
+        "_", "^", "$", "?", "\u{E016}", "\u{E017}", "\u{E018}", "#", "[", "]", "a", "i", "u", "e",
+        "o", "A", "I", "U", "E", "O", "\u{E000}", "\u{E001}", "\u{E002}", "\u{E003}", "\u{E004}",
+        "N", "\u{E019}", "\u{E01A}", "\u{E01B}", "\u{E01C}", "\u{E005}", "q", "k", "\u{E006}",
+        "\u{E007}", "g", "\u{E008}", "\u{E009}", "t", "\u{E00A}", "d", "\u{E00B}", "p", "\u{E00C}",
+        "b", "\u{E00D}", "\u{E00E}", "\u{E00F}", "s", "\u{E010}", "z", "j", "\u{E011}", "f", "h",
+        "\u{E012}", "v", "n", "\u{E013}", "m", "\u{E014}", "r", "\u{E015}", "w", "y", "\u{0251}",
+        "\u{00E6}", "\u{028C}", "\u{0259}", "\u{0254}", "\u{025B}", "\u{025A}", "\u{025C}",
+        "\u{026A}", "\u{028A}", "\u{02D0}", "\u{E053}", "l", "\u{0261}", "\u{014B}", "\u{0279}",
+        "\u{0283}", "\u{0292}", "\u{03B8}", "\u{00F0}", "\u{E054}", "\u{E055}", "\u{02C8}",
+        "\u{02CC}", " ", ",", ".", ";", ":", "!", "-", "'", "\u{E020}", "\u{E021}", "\u{E022}",
+        "\u{E023}", "\u{E024}", "\u{0255}", "\u{E025}", "\u{E026}", "\u{0282}", "\u{027B}",
+        "\u{E027}", "x", "\u{0264}", "\u{E01E}", "\u{E028}", "\u{E029}", "\u{E02A}", "\u{E02B}",
+        "\u{E02C}", "\u{E02D}", "\u{E02E}", "\u{E02F}", "\u{E030}", "\u{E031}", "\u{E032}",
+        "\u{E033}", "\u{E034}", "\u{E035}", "\u{E036}", "\u{E037}", "\u{E038}", "\u{E039}",
+        "\u{E03A}", "\u{E03B}", "\u{E03C}", "\u{E03D}", "\u{E03E}", "\u{E03F}", "\u{E040}",
+        "\u{E041}", "\u{E042}", "\u{E043}", "\u{E044}", "\u{E045}", "\u{0268}", "\u{E046}",
+        "\u{E047}", "\u{E048}", "\u{E049}", "\u{E04A}", "\u{0272}", "\u{027E}", "\u{E01D}",
+        "\u{03B2}", "\u{0263}", "\u{029D}", "\u{00A1}", "\u{00BF}", "\u{E056}", "\u{E057}",
+        "\u{E058}", "\u{00F8}", "\u{0153}", "\u{0265}", "\u{0281}", "\u{2014}", "\u{2013}",
+        "\u{2026}", "\u{00AB}", "\u{00BB}", "\u{00E3}", "\u{1EBD}", "\u{0129}", "\u{00F5}",
+        "\u{0169}", "\u{028E}",
+    ];
+    let map: serde_json::Map<String, serde_json::Value> = syms
+        .into_iter()
+        .enumerate()
+        .map(|(idx, s)| (s.to_string(), serde_json::json!([idx as i64])))
+        .collect();
+    serde_json::Value::Object(map)
+}
+
+#[test]
+fn piper_plus_multilingual_model_synthesizes_one_shot_and_streaming_with_prosody() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let one_shot_dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_plus_multilingual_oneshot_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&one_shot_dir).unwrap();
+    std::fs::copy(
+        fixtures.join("synthetic_piper_plus.onnx"),
+        one_shot_dir.join("model.onnx"),
+    )
+    .unwrap();
+    let config_json = serde_json::json!({
+        "language": {"code": "ja-en-zh-es-fr-pt"},
+        "audio": {"sample_rate": 22050, "quality": "medium"},
+        "num_speakers": 1,
+        "speaker_id_map": {"default": 0},
+        "language_id_map": {"ja": 0, "en": 1, "zh": 2, "es": 3, "fr": 4, "pt": 5},
+        "piper_plus": {"language_id": 1, "language_family": "en"},
+        "inference": {"noise_scale": 0.4, "length_scale": 1.0, "noise_w": 0.5},
+        "phoneme_type": "multilingual",
+        "phoneme_id_map": upstream_multilingual_173_map_json()
+    });
+    let one_shot_cfg = one_shot_dir.join("model.onnx.json");
+    std::fs::write(&one_shot_cfg, config_json.to_string()).unwrap();
+    let model = dengjen_tts_piper::from_config_path(&one_shot_cfg)
+        .expect("failed to load synthetic multilingual one-shot model");
+    std::fs::remove_dir_all(&one_shot_dir).ok();
+
+    let tagged = "^_b_\u{02C8}_\u{0254}_\u{026A}_$\t0,0,0;0,0,0;0,0,4;0,0,0;0,2,4;0,0,0;0,2,4;0,0,0;0,0,4;0,0,0;0,0,0".to_string();
+    let samples = model
+        .speak_one_sentence(tagged.clone())
+        .expect("multilingual one-shot synthesis should succeed")
+        .samples
+        .into_vec();
+    // Sum of prosody triples is 4 + 2 + 4 + 2 + 4 + 4 = 20 -> 20 / 8 = 2.5.
+    assert_eq!(samples, vec![2.5; 4]);
+
+    let stream_dir = std::env::temp_dir().join(format!(
+        "dengjen_piper_plus_multilingual_streaming_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&stream_dir).unwrap();
+    std::fs::copy(
+        fixtures.join("synthetic_piper_prosody_encoder.onnx"),
+        stream_dir.join("encoder.onnx"),
+    )
+    .unwrap();
+    std::fs::copy(
+        fixtures.join("synthetic_piper_upsampling_decoder.onnx"),
+        stream_dir.join("decoder.onnx"),
+    )
+    .unwrap();
+    let mut stream_cfg_val = config_json.clone();
+    stream_cfg_val["streaming"] = serde_json::json!(true);
+    let stream_cfg = stream_dir.join("model.onnx.json");
+    std::fs::write(&stream_cfg, stream_cfg_val.to_string()).unwrap();
+    let stream_model = dengjen_tts_piper::from_config_path(&stream_cfg)
+        .expect("failed to load synthetic multilingual streaming model");
+    std::fs::remove_dir_all(&stream_dir).ok();
+
+    let one_shot_from_stream = stream_model
+        .speak_one_sentence(tagged.clone())
+        .unwrap()
+        .samples
+        .into_vec();
+    let streamed: Vec<f32> = stream_model
+        .stream_synthesis(tagged, 20, 3, dengjen_tts_core::CancellationToken::new())
+        .unwrap()
+        .flat_map(|chunk| chunk.unwrap().into_vec())
+        .collect();
+    assert_eq!(one_shot_from_stream, streamed);
+
+    #[cfg(feature = "espeak")]
+    {
+        let sentences = model
+            .phonemize_text("Button. Kitten, certain, mountain, and cotton.")
+            .expect("espeak multilingual phonemization should succeed on 173-symbol inventory")
+            .to_vec();
+        assert_eq!(sentences.len(), 2);
+        let batch = model
+            .speak_batch(sentences)
+            .expect("synthesizing phonemized multilingual English sentences should succeed");
+        assert_eq!(batch.len(), 2);
+
+        let plan_b = model
+            .phonemize_text("Pick Plan B. Then we leave.")
+            .expect("Pick Plan B. Then we leave. should phonemize")
+            .to_vec();
+        assert_eq!(plan_b.len(), 2, "expected 2 sentences, got {plan_b:?}");
+
+        let tolkien = model
+            .phonemize_text("Meet J. R. R. Tolkien!")
+            .expect("J. R. R. Tolkien should phonemize")
+            .to_vec();
+        assert_eq!(tolkien.len(), 1, "expected 1 sentence, got {tolkien:?}");
+    }
+
+    #[cfg(not(feature = "espeak"))]
+    {
+        let err = model
+            .phonemize_text("Hello world!")
+            .err()
+            .expect("Latin segment without espeak feature must error")
+            .to_string();
+        assert!(err.contains("espeak"), "got: {err}");
+    }
+
+    #[cfg(feature = "japanese")]
+    if std::env::var_os("DENGJEN_JA_DICT_DIR").is_some() {
+        let ja_sentences = model
+            .phonemize_text("「お元気ですか？！」")
+            .expect("Japanese multilingual phonemization with DENGJEN_JA_DICT_DIR should succeed")
+            .to_vec();
+        assert_eq!(ja_sentences.len(), 1);
+        let (clean, _) = ja_sentences[0]
+            .split_once('\t')
+            .expect("prosody trailer must be attached");
+        assert!(clean.starts_with("^_"));
+        assert!(clean.ends_with("_\u{E016}"));
+        assert!(model.speak_batch(ja_sentences).is_ok());
+    }
+}

@@ -18,38 +18,7 @@ pub(super) fn token_to_char(token: &str) -> Option<char> {
 
 /// Maps a multi-character token to its Piper-Plus private-use code point (`U+E000..=U+E01C`).
 fn token_to_pua(token: &str) -> Option<char> {
-    match token {
-        "a:" => Some('\u{E000}'),
-        "i:" => Some('\u{E001}'),
-        "u:" => Some('\u{E002}'),
-        "e:" => Some('\u{E003}'),
-        "o:" => Some('\u{E004}'),
-        "cl" => Some('\u{E005}'),
-        "ky" => Some('\u{E006}'),
-        "kw" => Some('\u{E007}'),
-        "gy" => Some('\u{E008}'),
-        "gw" => Some('\u{E009}'),
-        "ty" => Some('\u{E00A}'),
-        "dy" => Some('\u{E00B}'),
-        "py" => Some('\u{E00C}'),
-        "by" => Some('\u{E00D}'),
-        "ch" => Some('\u{E00E}'),
-        "ts" => Some('\u{E00F}'),
-        "sh" => Some('\u{E010}'),
-        "zy" => Some('\u{E011}'),
-        "hy" => Some('\u{E012}'),
-        "ny" => Some('\u{E013}'),
-        "my" => Some('\u{E014}'),
-        "ry" => Some('\u{E015}'),
-        "?!" => Some('\u{E016}'),
-        "?." => Some('\u{E017}'),
-        "?~" => Some('\u{E018}'),
-        "N_m" => Some('\u{E019}'),
-        "N_n" => Some('\u{E01A}'),
-        "N_ng" => Some('\u{E01B}'),
-        "N_uvular" => Some('\u{E01C}'),
-        _ => None,
-    }
+    crate::phonemize::pua::japanese_token_to_pua(token)
 }
 
 /// Replaces each `N` with the variant that fits the next spoken phoneme, looking past marks.

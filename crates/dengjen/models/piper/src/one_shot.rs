@@ -20,11 +20,11 @@ use std::time::Instant;
 
 /// Non-streaming Piper / Piper-Plus VITS synthesis model.
 ///
-/// For `openjtalk` voices whose ONNX graph declares a `prosody_features` input, sentences returned
-/// by [`DengjenModel::phonemize_text`] carry an inline tab-separated Kurihara prosody trailer
-/// (`"{phonemes}\t{a1},{a2},{a3};..."`, one triple per phoneme token) so per-occurrence prosody
-/// travels with each sentence across batch and parallel synthesis; `speak_one_sentence` and
-/// `speak_batch` also accept plain untagged OpenJTalk phoneme strings (defaulting prosody to zero).
+/// For `openjtalk` and `multilingual` voices whose ONNX graph declares a `prosody_features` input,
+/// sentences returned by [`DengjenModel::phonemize_text`] carry an inline tab-separated prosody
+/// trailer (`"{phonemes}\t{a1},{a2},{a3};..."`, one triple per phoneme token) so per-occurrence
+/// prosody travels with each sentence across batch and parallel synthesis; `speak_one_sentence` and
+/// `speak_batch` also accept plain untagged phoneme strings (defaulting prosody to zero).
 pub struct VitsModel {
     voice: Voice,
     input_slots: Vec<VitsInputSlot>,
@@ -91,9 +91,10 @@ impl VitsModel {
 impl DengjenModel for VitsModel {
     /// Phonemizes `text` into per-sentence strings.
     ///
-    /// For `openjtalk` voices whose ONNX graph declares `prosody_features`, each returned sentence
-    /// appends a tab-separated prosody trailer, one triple per phoneme (`"{phonemes}\t{a1},{a2},{a3};..."`);
-    /// voices without `prosody_features` emit plain phoneme strings.
+    /// For `openjtalk` and `multilingual` voices whose ONNX graph declares `prosody_features`, each
+    /// returned sentence appends a tab-separated prosody trailer, one triple per phoneme
+    /// (`"{phonemes}\t{a1},{a2},{a3};..."`); voices without `prosody_features` emit plain phoneme
+    /// strings.
     #[tracing::instrument(
         target = "dengjen_tts_piper::inference",
         skip(self, text),

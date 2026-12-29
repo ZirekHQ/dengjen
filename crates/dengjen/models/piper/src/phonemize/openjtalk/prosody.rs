@@ -48,8 +48,7 @@ fn parse_triplet(item: &str) -> Option<ProsodyRow> {
     Some([a1.parse().ok()?, a2.parse().ok()?, a3.parse().ok()?])
 }
 
-#[cfg(any(test, feature = "japanese"))]
-pub(super) fn format_sentence_output(
+pub(crate) fn format_sentence_output(
     sentence: String,
     prosody: &[ProsodyRow],
     records_prosody: bool,

@@ -43,7 +43,19 @@ fn rule216_phoneme_types_are_lowercase_names_and_default_to_espeak() {
     assert_eq!(PhonemeType::default(), PhonemeType::Espeak);
     assert_eq!(parse("openjtalk").unwrap(), PhonemeType::Openjtalk);
     assert_eq!(parse("kurmanji").unwrap(), PhonemeType::Kurmanji);
+    assert_eq!(parse("multilingual").unwrap(), PhonemeType::Multilingual);
     assert!(parse("Espeak").is_err());
+}
+
+#[test]
+fn multilingual_voice_without_language_or_espeak_reports_resolved_primary_language() {
+    let model = Voice::one_shot("echo_basic")
+        .set("phoneme_type", json!("multilingual"))
+        .set("espeak", json!({"voice": ""}))
+        .set("language_id_map", json!({"ja": 0, "en": 1, "pt": 5}))
+        .set("piper_plus", json!({"language_id": 5}))
+        .load();
+    assert_eq!(model.get_language().unwrap(), Some("pt".into()));
 }
 
 #[test]

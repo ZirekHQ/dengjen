@@ -21,6 +21,7 @@ Supported `phoneme_type` modes:
 - `pinyin` (requires the `pinyin` feature)
 - `kurmanji` (eDeng's Kurmanji pack through `dengjen-phonemizer`; requires the `kurmanji` feature). An `espeak` voice whose `espeak.voice` is `ku` uses it too, unless the config sets `"kurmanji_use_espeak": true`.
 - `openjtalk` (Japanese OpenJTalk fullcontext + Kurihara prosody via `jpreprocess`; requires the `japanese` feature and `DENGJEN_JA_DICT_DIR`. When the loaded ONNX graph declares `prosody_features`, `DengjenModel::phonemize_text` appends a tab-separated `a1,a2,a3;...` prosody trailer to each sentence string, while synthesis methods also accept plain untagged phoneme strings.)
+- `multilingual` (6-language `ja`/`en`/`zh`/`es`/`fr`/`pt` Piper-Plus G2P with Unicode script segmentation, canonical PUA `U+E000..=U+E064` + legacy raw IPA `ɔɪ`/`œ̃`/`ɐ̃` token mappings, `[BOS, PAD, p_1, PAD, ..., EOS]` framing, and aligned `[a1, a2, a3]` prosody trailers when `prosody_features` is declared; routes `ja` via `jpreprocess` (`japanese` feature + `DENGJEN_JA_DICT_DIR`), `zh` via `dengjen-pinyin-phonemizer` (`pinyin` feature + `pinyin_model_dir`), and `en`/`es`/`fr`/`pt` via `dengjen-phonemizer`.)
 
 ## Support
 

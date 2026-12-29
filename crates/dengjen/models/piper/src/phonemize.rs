@@ -12,15 +12,19 @@ use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 
 mod hebrew;
+mod multilingual;
 mod openjtalk;
 mod pinyin;
+pub(crate) mod pua;
 #[cfg(feature = "espeak")]
 mod tashkeel;
 
 use hebrew::Hebrew;
+use multilingual::Multilingual;
 use openjtalk::Openjtalk;
 pub(crate) use openjtalk::{split_inline_prosody, strip_inline_prosody};
 use pinyin::Pinyin;
+pub(crate) use pua::{pua_to_raw_ipa_alias, token_to_pua};
 #[cfg(feature = "espeak")]
 use tashkeel::Tashkeel;
 
@@ -38,6 +42,7 @@ pub(crate) struct PhonemeEngines {
     hebrew: Hebrew,
     pinyin: Pinyin,
     openjtalk: Openjtalk,
+    multilingual: Multilingual,
 }
 
 impl PhonemeEngines {
@@ -52,6 +57,7 @@ impl PhonemeEngines {
             hebrew: Hebrew::load(config, config_path)?,
             pinyin: Pinyin::load(config, config_path)?,
             openjtalk: Openjtalk::load(config, config_path, records_prosody)?,
+            multilingual: Multilingual::load(config, records_prosody)?,
         })
     }
 
@@ -78,6 +84,12 @@ pub(crate) fn phonemize_dispatch(
         PhonemeType::Hebrew => Some(engines.hebrew.phonemize(text)),
         PhonemeType::Pinyin => Some(engines.pinyin.phonemize(text)),
         PhonemeType::Openjtalk => Some(engines.openjtalk.phonemize(text, phoneme_id_map)),
+        PhonemeType::Multilingual => Some(engines.multilingual.phonemize(
+            text,
+            phoneme_id_map,
+            &engines.openjtalk,
+            &engines.pinyin,
+        )),
         #[cfg(feature = "kurmanji")]
         PhonemeType::Kurmanji => Some(dengjen_phonemizer::phonemize(Backend::Edeng, text, "ku")),
         #[cfg(not(feature = "kurmanji"))]
@@ -198,6 +210,7 @@ mod tests {
             hebrew: _,
             pinyin: _,
             openjtalk: _,
+            multilingual: _,
         } = engines;
     }
 
