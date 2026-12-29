@@ -303,7 +303,7 @@ fn installed() -> Result<&'static Installed, RuntimeSetupError> {
 }
 
 /// A session builder on the process-wide environment, with the automatic device policy set to
-/// prefer the CPU.
+/// prefer the CPU and with idle inference threads that sleep instead of spinning.
 ///
 /// It registers the providers given to [`initialize`], or [`execution_providers`] when the
 /// environment came from [`install_environment`] or was created on first use.
@@ -314,7 +314,8 @@ pub fn session_builder() -> Result<SessionBuilder, RuntimeSetupError> {
 fn configured_session_builder(installed: &Installed) -> ort::Result<SessionBuilder> {
     let builder = Session::builder(&installed.environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
-        .with_execution_providers(&installed.session_providers)?;
+        .with_execution_providers(&installed.session_providers)?
+        .with_intra_op_spinning(false)?;
     if installed.environment_has_session_providers {
         return Ok(builder.with_no_environment_execution_providers()?);
     }

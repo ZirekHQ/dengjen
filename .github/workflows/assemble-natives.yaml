@@ -37,8 +37,8 @@ jobs:
       matrix:
         platform: >-
           ${{ fromJSON(format('[{0}{1}]',
-          '{"name":"linux-x64","os":"linux","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"},
-          {"name":"windows-x64","os":"windows","runner":"windows-2022","target":"x86_64-pc-windows-msvc"}',
+          '{"name":"linux-x64","os":"linux","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu","server-features":",dengjen-tts-grpc/ort-dylib"},
+          {"name":"windows-x64","os":"windows","runner":"windows-2022","target":"x86_64-pc-windows-msvc","server-features":",dengjen-tts-grpc/ort-dylib"}',
           inputs.macos && ',{"name":"macos-arm64","os":"macos","runner":"macos-latest","target":"aarch64-apple-darwin"}' || '')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +47,7 @@ jobs:
       - uses: ./.github/actions/setup-native-build-deps # zizmor: ignore[self-repository] CI pins a zizmor that predates $/ syntax support
         timeout-minutes: 15
         with:
-          apt-packages: ${{ matrix.platform.os == 'linux' && 'llvm llvm-dev llvm-runtime libclang-dev cmake protobuf-compiler patchelf' || '' }}
+          apt-packages: ${{ matrix.platform.os == 'linux' && 'llvm llvm-dev llvm-runtime libclang-dev cmake protobuf-compiler patchelf qemu-user' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -73,10 +73,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
           rustup default stable
+      # ort's prebuilt x86_64 ONNX Runtime needs AVX2, so the x64 servers load sherpa-onnx's instead
       - name: Build the server and libdengjen-stt
         run: >-
           cargo build --release --locked --target ${{ matrix.platform.target }}
-          -p dengjen-tts-grpc --features dengjen-tts-grpc/japanese,dengjen-tts-grpc/stt
+          -p dengjen-tts-grpc --features dengjen-tts-grpc/japanese,dengjen-tts-grpc/stt${{ matrix.platform.server-features }}
           -p libdengjen-stt
       # ort's copy-dylibs can write its own onnxruntime beside sherpa's, so the gate and the
       # assembly read sherpa-onnx-sys's untouched download, never the shared target directory.
@@ -86,6 +87,7 @@ jobs:
         env:
           OUT: target/${{ matrix.platform.target }}/release
           NAME: ${{ matrix.platform.name }}
+          SERVER_FEATURES: ${{ matrix.platform.server-features }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -102,6 +104,10 @@ jobs:
           runtime="${runtimes[0]:?no ONNX Runtime in the sherpa-onnx download}"
           echo "sherpa runtime: $runtime"
           layout="$(bash scripts/ort-gate.sh "$runtime" 27)"
+          if [[ "$SERVER_FEATURES" == *ort-dylib* && "$layout" != shared ]]; then
+            echo "::error::the $NAME server loads the shared ONNX Runtime, but the layout is '$layout'; align the ort and sherpa-onnx versions" >&2
+            exit 1
+          fi
           echo "layout=$layout" >> "$GITHUB_OUTPUT"
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "::notice::ONNX Runtime layout on $NAME: $layout"
@@ -149,7 +155,7 @@ jobs:
           mkdir -p "$clean"
           cp -r "native/$NAME/." "$clean/"
           if [ "$OS" = linux ]; then
-            bash scripts/smoke-natives.sh "$clean" --recognize
+            bash scripts/smoke-natives.sh "$clean" --baseline-cpu --recognize
           else
             bash scripts/smoke-natives.sh "$clean"
           fi
