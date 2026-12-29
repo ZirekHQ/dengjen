@@ -317,7 +317,8 @@ fn configured_session_builder(installed: &Installed) -> ort::Result<SessionBuild
     let builder = Session::builder(&installed.environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
         .with_execution_providers(&installed.session_providers)?
-        .with_intra_op_spinning(false)?;
+        .with_intra_op_spinning(false)?
+        .with_inter_op_spinning(false)?;
     if installed.environment_has_session_providers {
         return Ok(builder.with_no_environment_execution_providers()?);
     }

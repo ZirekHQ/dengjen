@@ -8,8 +8,13 @@ fn a_session_does_not_spin_idle_threads() {
     let not_a_model = session_builder().unwrap().commit_from_memory(b"no model");
     assert!(not_a_model.is_err());
 
-    assert!(
-        logs_contain("session.intra_op.allow_spinning: 0"),
-        "the session options log does not turn spinning off"
-    );
+    for option in [
+        "session.intra_op.allow_spinning: 0",
+        "session.inter_op.allow_spinning: 0",
+    ] {
+        assert!(
+            logs_contain(option),
+            "the session options log does not contain `{option}`"
+        );
+    }
 }
