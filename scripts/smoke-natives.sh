@@ -36,8 +36,8 @@ PY
 
 server="$dir/dengjen-tts-grpc"
 if [ -e "$server.exe" ]; then server="$server.exe"; fi
-log="$(mktemp)"; pid=""; port=50999; token=smoke-token
-server_env=(PATH="$PATH" DENGJEN_GRPC_SERVER_PORT="$port" DENGJEN_GRPC_AUTH_TOKEN="$token")
+log="$(mktemp)"; pid=""; port=""; token=smoke-token
+server_env=(PATH="$PATH" DENGJEN_GRPC_SERVER_PORT=0 DENGJEN_GRPC_AUTH_TOKEN="$token")
 if [ "$speak" = true ]; then
   : "${DENGJEN_SMOKE_VOICE:?}"
   server_env+=(DENGJEN_ESPEAKNG_DATA_DIRECTORY="${DENGJEN_ESPEAKNG_DATA_DIRECTORY:?}")
@@ -49,17 +49,20 @@ trap 'stop_server; rm -f "$log"' EXIT
 
 fail() { cat "$log" >&2; echo "::error::$1" >&2; exit 1; }
 
-# Starts the server through the given command prefix and waits until it announces its port.
+announced_port() { sed -n 's/^DENGJEN_GRPC_LISTENING port=\([0-9][0-9]*\).*/\1/p' "$log"; }
+
+# Starts the server through the given command prefix and sets port to the one the server announces.
 start_server() {
-  : > "$log"
+  : > "$log"; port=""
   env -i "${server_env[@]}" "$@" "$server" > "$log" 2>&1 &
   pid=$!
   for _ in $(seq 1 30); do
-    if grep -q DENGJEN_GRPC_LISTENING "$log"; then break; fi
+    port="$(announced_port)"
+    if [ -n "$port" ]; then return; fi
     kill -0 "$pid" 2>/dev/null || fail "packaged server exited during startup"
     sleep 1
   done
-  grep -q DENGJEN_GRPC_LISTENING "$log" || fail "packaged server never announced its port"
+  fail "packaged server never announced its port"
 }
 
 # A server can exit after it announces its port, so check it again after a short wait.
