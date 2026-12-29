@@ -184,6 +184,10 @@ impl DengjenModel for KokoroModel {
         Ok(text_to_kokoro_phonemes(text, language)?.into())
     }
 
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
+        Ok(self.vocab.unknown_symbol(phonemes))
+    }
+
     #[tracing::instrument(
         target = "dengjen_tts_kokoro::inference",
         skip(self, phoneme_batches),

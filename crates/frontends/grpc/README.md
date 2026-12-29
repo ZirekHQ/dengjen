@@ -38,6 +38,15 @@ The server caps its resource use. Each cap reads an environment variable. An uns
 | --- | --- |
 | `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. Unset or blank allows any path. An entry that is not an existing directory stops the server at startup. |
 
+## Synthesis from phonemes
+
+`SynthesizeUtterance` and `SynthesizeUtteranceRealtime` take `phonemes` in place of `text`. The server then runs no text phonemizer. `phonemes` holds the phoneme symbols of one utterance in the sound set of the voice, with one space between words. A MeloTTS voice also reads one `phones:tone` group per line.
+
+- Set exactly one of a non-empty `text` and `phonemes`.
+- `synthesis_mode` and `batch_size` have no effect; the request is one utterance.
+- The `DENGJEN_GRPC_MAX_TEXT_BYTES` limit applies to `phonemes` too.
+- A character that is no part of a symbol of the voice fails with `INVALID_ARGUMENT`, and the message names it. A space is always accepted.
+
 ## Speech recognition
 
 `Recognize` takes mono 16-bit little-endian PCM (`pcm_s16le`) and its `sample_rate` and returns the transcript. It exists only in builds with the `stt` cargo feature; other builds answer `UNIMPLEMENTED`.

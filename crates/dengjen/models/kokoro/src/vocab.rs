@@ -81,6 +81,20 @@ impl Vocab {
         ids
     }
 
+    /// The first character that [`Self::tokenize`] drops, not counting spaces.
+    pub fn unknown_symbol(&self, phonemes: &str) -> Option<char> {
+        let mut rest = phonemes;
+        while let Some(first) = rest.chars().next() {
+            let matched_len = match self.longest_match(rest) {
+                Some((_, len)) => len,
+                None if first == ' ' => first.len_utf8(),
+                None => return Some(first),
+            };
+            rest = rest.split_at(matched_len).1;
+        }
+        None
+    }
+
     /// The id and the byte length of the longest symbol at the start of `text`.
     fn longest_match(&self, text: &str) -> Option<(i64, usize)> {
         let longest = text
@@ -136,6 +150,13 @@ mod tests {
         let vocab = vocab(r#""$":0,"t":1,"s":3"#);
         assert_eq!(vocab.tokenize("tz音s"), [1, 3]);
         assert!(vocab.tokenize("").is_empty());
+    }
+
+    #[test]
+    fn the_first_character_outside_the_vocab_is_reported_and_spaces_are_not() {
+        let vocab = vocab(r#""$":0,"t":1,"tʃ":2"#);
+        assert_eq!(vocab.unknown_symbol("t tʃt"), None);
+        assert_eq!(vocab.unknown_symbol("t ʃz"), Some('ʃ'));
     }
 
     #[test]

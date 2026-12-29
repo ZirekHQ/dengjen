@@ -5,7 +5,9 @@ use crate::error::{GrpcError, GrpcResult};
 use crate::grpc;
 use crate::service::DengjenGrpcService;
 use dengjen_tts::{default_batch_size, AudioOutputConfig, DengjenSpeechSynthesizer};
-use dengjen_tts_core::{CancellationToken, DengjenAudioResult, DengjenError, DengjenResult};
+use dengjen_tts_core::{
+    CancellationToken, DengjenAudioResult, DengjenError, DengjenModel, DengjenResult,
+};
 use std::num::NonZeroUsize;
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 use tokio_stream::wrappers::ReceiverStream;
@@ -42,14 +44,56 @@ impl Plan {
     fn start(
         self,
         synth: &DengjenSpeechSynthesizer,
-        text: String,
+        input: Input,
         output: Option<AudioOutputConfig>,
     ) -> DengjenResult<Box<dyn Iterator<Item = DengjenAudioResult>>> {
+        let text = match input {
+            Input::Text(text) => text,
+            Input::Phonemes(phonemes) => {
+                return Ok(Box::new(synth.synthesize_phonemes(phonemes, output)?))
+            }
+        };
         Ok(match self {
             Self::Lazy => Box::new(synth.synthesize_lazy(text, output)?),
             Self::Parallel => Box::new(synth.synthesize_parallel(text, output)?),
             Self::Batched(size) => Box::new(synth.synthesize_batched(text, output, size)?),
         })
+    }
+}
+
+/// What a request asks to speak.
+enum Input {
+    Text(String),
+    Phonemes(String),
+}
+
+impl Input {
+    /// Exactly one of a non-empty `text` and `phonemes` must be given.
+    fn of(text: String, phonemes: Option<String>) -> GrpcResult<Self> {
+        let refuse = |message: &str| Err(GrpcError::InvalidArgument(message.to_owned()));
+        match phonemes {
+            Some(_) if !text.is_empty() => refuse("Set either `text` or `phonemes`, not both"),
+            Some(phonemes) if !phonemes.trim().is_empty() => Ok(Self::Phonemes(phonemes)),
+            None if !text.is_empty() => Ok(Self::Text(text)),
+            _ => refuse("Set `text` or `phonemes`"),
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::Phonemes(phonemes) => phonemes,
+        }
+    }
+}
+
+fn check_phonemes(synth: &DengjenSpeechSynthesizer, phonemes: &str) -> GrpcResult<()> {
+    match synth.unknown_phoneme(phonemes)? {
+        None => Ok(()),
+        Some(symbol) => Err(GrpcError::InvalidArgument(format!(
+            "The voice has no phoneme `{symbol}` (U+{:04X})",
+            u32::from(symbol)
+        ))),
     }
 }
 
@@ -102,11 +146,15 @@ impl DengjenGrpcService {
         request: grpc::SynthesisRequest,
     ) -> Result<AudioStream<grpc::SynthesisChunk>, Status> {
         let output = output_config(request.prosody)?;
-        let plan = Plan::of(request.synthesis_mode, request.batch_size)?;
-        let (synth, permit) = self.admit(&request.text, &request.voice_key)?;
+        let input = Input::of(request.text, request.phonemes)?;
+        let plan = match input {
+            Input::Text(_) => Plan::of(request.synthesis_mode, request.batch_size)?,
+            Input::Phonemes(_) => Plan::Lazy,
+        };
+        let (synth, permit) = self.admit(&input, &request.voice_key)?;
         Ok(stream_audio(
             permit,
-            move || plan.start(&synth, request.text, output),
+            move || plan.start(&synth, input, output),
             |audio| grpc::SynthesisChunk {
                 audio_bytes: audio.as_wave_bytes(),
                 real_time_factor: audio.real_time_factor().unwrap_or_default(),
@@ -119,12 +167,19 @@ impl DengjenGrpcService {
         request: grpc::SynthesisRequest,
     ) -> Result<AudioStream<grpc::RealtimeAudioChunk>, Status> {
         let output = output_config(request.prosody)?;
-        let (synth, permit) = self.admit(&request.text, &request.voice_key)?;
+        let input = Input::of(request.text, request.phonemes)?;
+        let (synth, permit) = self.admit(&input, &request.voice_key)?;
         Ok(stream_audio(
             permit,
             move || {
-                synth.synthesize_streamed(
-                    request.text,
+                let start = match input {
+                    Input::Text(_) => DengjenSpeechSynthesizer::synthesize_streamed,
+                    Input::Phonemes(_) => DengjenSpeechSynthesizer::synthesize_phonemes_streamed,
+                };
+                let (Input::Text(speech) | Input::Phonemes(speech)) = input;
+                start(
+                    &synth,
+                    speech,
                     output,
                     REALTIME_CHUNK_SIZE,
                     REALTIME_CHUNK_PADDING,
@@ -137,17 +192,20 @@ impl DengjenGrpcService {
         ))
     }
 
-    /// Checks the text size and the voice, then takes a synthesis slot.
+    /// Checks the input size, the voice and any phonemes, then takes a synthesis slot.
     fn admit(
         &self,
-        text: &str,
+        input: &Input,
         voice_key: &str,
     ) -> GrpcResult<(
         std::sync::Arc<DengjenSpeechSynthesizer>,
         OwnedSemaphorePermit,
     )> {
-        self.admission.check_text(text)?;
+        self.admission.check_text(input.as_str())?;
         let synth = self.voice(voice_key)?;
+        if let Input::Phonemes(phonemes) = input {
+            check_phonemes(&synth, phonemes)?;
+        }
         Ok((synth, self.admission.synthesis_permit()?))
     }
 }

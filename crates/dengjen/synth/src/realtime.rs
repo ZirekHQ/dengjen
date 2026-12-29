@@ -13,7 +13,7 @@ use tracing::Span;
 use crate::chunk_trace::trace_chunk;
 use crate::output_config::AudioFormat;
 use crate::pool::synthesis_thread_pool;
-use crate::sentence_streams::Speaker;
+use crate::sentence_streams::{Input, Speaker};
 use crate::shaping::{appended_silence, SentenceShaper};
 
 const MAX_STREAM_CHUNK_SIZE: usize = 1_000_000;
@@ -41,10 +41,14 @@ pub(crate) struct Chunking {
 }
 
 impl RealtimeSpeechStream {
-    pub(crate) fn new(speaker: Speaker, text: &str, chunking: Chunking) -> DengjenResult<Self> {
+    pub(crate) fn new(
+        speaker: Speaker,
+        input: Input<'_>,
+        chunking: Chunking,
+    ) -> DengjenResult<Self> {
         let format = AudioFormat::from(&speaker.model.audio_output_info()?);
         let span = tracing::info_span!("synthesis_request", mode = "realtime");
-        let sentences = span.in_scope(|| speaker.sentences(text))?;
+        let sentences = span.in_scope(|| speaker.sentences(input))?;
         let (sender, items) = flume::unbounded();
         let cancel_token = chunking.cancel_token.clone();
         let producer = Producer {

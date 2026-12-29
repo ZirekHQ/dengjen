@@ -84,6 +84,33 @@ impl PhoneIds {
         sequence
     }
 
+    /// The first character of a phone or tone that [`Self::encode`] has no id for, not counting
+    /// spaces.
+    pub(crate) fn unknown_symbol(&self, text: &str) -> Option<char> {
+        text.split('\n').find_map(|line| {
+            let (phones, tone) = line.rsplit_once(':').unwrap_or((line, NO_TONE));
+            self.unknown_phone(phones)
+                .or_else(|| self.unknown_tone(tone))
+        })
+    }
+
+    fn unknown_phone(&self, phones: &str) -> Option<char> {
+        let mut rest = phones;
+        while let Some(first) = rest.chars().next() {
+            rest = match self.longest_prefix(rest) {
+                Some((_, tail)) => tail,
+                None if first == ' ' => rest.get(first.len_utf8()..).unwrap_or_default(),
+                None => return Some(first),
+            };
+        }
+        None
+    }
+
+    fn unknown_tone(&self, tone: &str) -> Option<char> {
+        let known = tone == NO_TONE || self.tones.contains_key(tone);
+        tone.chars().next().filter(|_| !known)
+    }
+
     fn reserved_id(&self, symbol: &str) -> i64 {
         self.phones
             .get(symbol)
@@ -124,5 +151,22 @@ impl PhoneIds {
             let (symbol, tail) = text.split_at_checked(end)?;
             Some((*self.phones.get(symbol)?, tail))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_outside_the_voice_is_reported_and_spaces_and_tones_are_not() {
+        let ids = PhoneIds::new(
+            HashMap::from([("a".to_string(), vec![1]), ("sh".to_string(), vec![2])]),
+            HashMap::from([("3".to_string(), 3)]),
+        );
+        assert_eq!(ids.unknown_symbol("a sha"), None);
+        assert_eq!(ids.unknown_symbol("sh:3\na:_"), None);
+        assert_eq!(ids.unknown_symbol("a shz"), Some('z'));
+        assert_eq!(ids.unknown_symbol("a:9"), Some('9'));
     }
 }

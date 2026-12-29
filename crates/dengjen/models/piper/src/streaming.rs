@@ -95,6 +95,10 @@ impl DengjenModel for VitsStreamingModel {
         self.voice.phonemize(text)
     }
 
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
+        Ok(self.voice.unknown_phoneme(phonemes))
+    }
+
     #[tracing::instrument(skip(self, phoneme_batches), fields(batch_len = phoneme_batches.len()), err)]
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
         let tokens = self.voice.token_ids()?;

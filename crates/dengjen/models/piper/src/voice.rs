@@ -74,6 +74,14 @@ impl Voice {
         )
     }
 
+    pub(crate) fn unknown_phoneme(&self, phonemes: &str) -> Option<char> {
+        encoding::unknown_symbol(
+            self.config.effective_phoneme_type(),
+            &self.config.phoneme_id_map,
+            phonemes,
+        )
+    }
+
     pub(crate) fn phonemize(&self, text: &str) -> DengjenResult<Phonemes> {
         phonemize_dispatch(
             self.config.effective_phoneme_type(),

@@ -106,6 +106,9 @@ message SynthesisRequest {
   // Only meaningful when synthesis_mode is MODE_BATCHED. Unset uses the
   // server's default; an explicit 0 is rejected as invalid_argument.
   optional uint32 batch_size = 5;
+  // The phoneme symbols of one utterance in the sound set of the voice, with one space between
+  // words. Set either this or a non-empty text. synthesis_mode and batch_size do not apply.
+  optional string phonemes = 6;
 }
 
 message SynthesisSettings {

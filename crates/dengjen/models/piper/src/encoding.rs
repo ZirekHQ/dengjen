@@ -109,6 +109,26 @@ fn encode_padded(
     ids
 }
 
+/// The first character that [`encode`] has no token for, not counting spaces.
+pub(crate) fn unknown_symbol(
+    phoneme_type: PhonemeType,
+    map: &PhonemeIdMap,
+    phonemes: &str,
+) -> Option<char> {
+    match phoneme_type {
+        PhonemeType::Openjtalk => unknown_openjtalk_symbol(map, phonemes),
+        _ => SymbolMatcher::new(map).first_unmatched(phonemes),
+    }
+}
+
+fn unknown_openjtalk_symbol(map: &PhonemeIdMap, phonemes: &str) -> Option<char> {
+    let phonemes = crate::phonemize::strip_inline_prosody(phonemes);
+    let body = phonemes.strip_prefix('^').unwrap_or(phonemes);
+    let body = split_sentence_end(body).map_or(body, |(body, _)| body);
+    body.chars()
+        .find(|&ch| ch != ' ' && resolve_openjtalk_symbol(map, ch).is_none())
+}
+
 /// Finds the longest symbol of a phoneme map at the start of a text.
 struct SymbolMatcher<'a> {
     map: &'a PhonemeIdMap,
@@ -129,6 +149,19 @@ impl<'a> SymbolMatcher<'a> {
             map,
             longest_by_first_char,
         }
+    }
+
+    fn first_unmatched(&self, text: &str) -> Option<char> {
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let width = match self.longest_match(rest) {
+                Some((symbol, _)) => symbol.len(),
+                None if first == ' ' => first.len_utf8(),
+                None => return Some(first),
+            };
+            rest = rest.get(width..).unwrap_or_default();
+        }
+        None
     }
 
     fn longest_match<'t>(&self, text: &'t str) -> Option<(&'t str, i64)> {
@@ -252,6 +285,22 @@ mod tests {
 
     fn single_char_phoneme_map() -> PhonemeIdMap {
         map_of(&[("^", 1), ("$", 2), ("_", 3), ("a", 4), ("b", 5)])
+    }
+
+    #[test]
+    fn a_symbol_outside_the_map_is_reported_and_spaces_are_not() {
+        let map = map_of(&[("a", 4), ("tʃ", 6)]);
+        let unknown = |phonemes| unknown_symbol(PhonemeType::Kurmanji, &map, phonemes);
+        assert_eq!(unknown("a tʃa"), None);
+        assert_eq!(unknown("a ʃa"), Some('ʃ'));
+    }
+
+    #[test]
+    fn openjtalk_markers_and_fallbacks_are_known() {
+        let map = map_of(&[("k", 20), ("o", 11), ("N", 17)]);
+        let unknown = |phonemes| unknown_symbol(PhonemeType::Openjtalk, &map, phonemes);
+        assert_eq!(unknown("^kO\u{E01B}$"), None);
+        assert_eq!(unknown("kz"), Some('z'));
     }
 
     #[test]

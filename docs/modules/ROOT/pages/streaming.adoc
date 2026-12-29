@@ -78,6 +78,10 @@ without parsing log output.
   same raw PCM (`audio_bytes` only) — this is the RPC `dengjen-nvda` vendors for live
   screen-reader playback.
 
+Both RPCs also take `SynthesisRequest.phonemes` in place of `text`. The server then speaks the
+phonemes as one utterance, runs no text phonemizer and ignores `synthesis_mode`. See the
+https://github.com/ZirekHQ/dengjen/blob/main/crates/frontends/grpc/README.md#synthesis-from-phonemes[gRPC README].
+
 [NOTE]
 ====
 `SynthesisRequest.synthesis_mode` (`MODE_LAZY`/`MODE_PARALLEL`/`MODE_BATCHED`) selects between

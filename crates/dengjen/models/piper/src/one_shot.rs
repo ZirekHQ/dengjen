@@ -104,6 +104,10 @@ impl DengjenModel for VitsModel {
         self.voice.phonemize(text)
     }
 
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<char>> {
+        Ok(self.voice.unknown_phoneme(phonemes))
+    }
+
     #[tracing::instrument(
         target = "dengjen_tts_piper::inference",
         skip(self, phoneme_batches),

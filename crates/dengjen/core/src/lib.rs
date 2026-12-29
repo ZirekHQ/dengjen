@@ -231,6 +231,14 @@ pub trait DengjenModel {
     /// output contract without per-model adaptation. See
     /// "Phonemization" in docs/modules/ROOT/pages/architecture.adoc.
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes>;
+    /// The first character of `phonemes` that the voice cannot speak, or `None` when it can speak
+    /// them all. A space separates words and is never reported. A model that cannot check
+    /// returns [`DengjenError::UnsupportedOperation`], which is the default.
+    fn unknown_phoneme(&self, _phonemes: &str) -> DengjenResult<Option<char>> {
+        Err(DengjenError::UnsupportedOperation(
+            "Synthesis from phonemes is not supported for this model".to_string(),
+        ))
+    }
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>>;
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult;
 
