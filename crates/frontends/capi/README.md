@@ -11,6 +11,10 @@ Exposes `extern "C"` functions such as `libdengjenLoadVoiceFromConfigPath`, `lib
 - A `struct_size` smaller than the first layout is reported as `INVALID_CONFIGURATION` in `out_error`.
 - A string argument that is not valid UTF-8 is reported as `INVALID_UTF8_SEQUENCE` in `out_error`.
 
+## Events
+
+`SynthesisEvent.data` is null when `len` is 0: in FINISHED and ERROR events, and in a SPEECH event with no samples. Pass every event, with or without bytes, to `libdengjenFreeSynthesisEvent`.
+
 ## Voice handles
 
 A `DengjenVoice *` is an opaque token, not an address: never dereference it. A call with a handle that was unloaded, or that the library never returned, reports `ErrorCode_INVALID_HANDLE` (-1000) in `out_error`. The library never reuses a handle.
