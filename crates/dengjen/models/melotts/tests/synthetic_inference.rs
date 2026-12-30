@@ -110,6 +110,18 @@ fn unknown_phoneme_checks_against_the_voice() {
 }
 
 #[test]
+fn unknown_phoneme_reports_start_end_and_blank_as_phones_but_not_the_empty_tone() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_reserved_symbol_test");
+    for reserved in ['^', '$', '_'] {
+        assert_eq!(
+            model.unknown_phoneme(&format!("t{reserved}t:_")).unwrap(),
+            Some(UnknownSymbol::Phoneme(reserved))
+        );
+    }
+    assert_eq!(model.unknown_phoneme("t:_").unwrap(), None);
+}
+
+#[test]
 fn sound_set_leaves_out_start_end_blank_and_tones() {
     let model = load_synthetic_model("dengjen_melotts_synthetic_sound_set_test");
 

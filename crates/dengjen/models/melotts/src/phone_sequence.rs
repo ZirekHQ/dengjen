@@ -9,6 +9,11 @@ pub(crate) const NO_TONE: &str = "_";
 const START: &str = "^";
 const END: &str = "$";
 const BLANK: &str = "_";
+const RESERVED: [&str; 3] = [START, END, BLANK];
+
+fn is_reserved(symbol: &str) -> bool {
+    RESERVED.contains(&symbol)
+}
 const MISSING_SYMBOL_ID: i64 = 0;
 
 /// A phone and its tone.
@@ -60,7 +65,7 @@ impl PhoneIds {
 
     /// The start, end and blank symbols that have no id.
     pub(crate) fn missing_symbols(&self) -> Vec<&'static str> {
-        [START, END, BLANK]
+        RESERVED
             .into_iter()
             .filter(|symbol| !self.phones.contains_key(*symbol))
             .collect()
@@ -86,20 +91,18 @@ impl PhoneIds {
     }
 
     /// The first phone character or whole tone that [`Self::encode`] has no id for, not counting
-    /// spaces between phones. A `:` without a tone after it, or without a phone that has an id
-    /// before it, is reported too.
+    /// spaces between phones. A start, end or blank symbol used as a phone is reported too, and so
+    /// is a `:` without a tone after it or without a phone that has an id before it.
     pub(crate) fn unknown_symbol(&self, text: &str) -> Option<UnknownSymbol> {
         text.split('\n').find_map(|line| self.unknown_in_line(line))
     }
 
-    /// The phones that [`Self::unknown_symbol`] accepts on their own, sorted, without the start,
-    /// end and blank symbols.
+    /// The phones that [`Self::unknown_symbol`] accepts on their own, sorted.
     pub(crate) fn sound_set(&self) -> Vec<String> {
         let mut symbols: Vec<String> = self
             .phones
             .keys()
-            .filter(|phone| !phone.is_empty() && ![START, END, BLANK].contains(&phone.as_str()))
-            .filter(|phone| self.unknown_symbol(phone).is_none())
+            .filter(|phone| !phone.is_empty() && self.unknown_symbol(phone).is_none())
             .cloned()
             .collect();
         symbols.sort_unstable();
@@ -121,9 +124,9 @@ impl PhoneIds {
         let mut rest = phones;
         while let Some(first) = rest.chars().next() {
             rest = match self.longest_prefix(rest) {
-                Some((_, tail)) => tail,
+                Some((_, tail)) if !is_reserved(rest.strip_suffix(tail).unwrap_or(rest)) => tail,
                 None if first == ' ' => rest.get(first.len_utf8()..).unwrap_or_default(),
-                None => return Some(first),
+                _ => return Some(first),
             };
         }
         None
@@ -251,6 +254,19 @@ mod tests {
         );
         let with = PhoneIds::new(HashMap::from([(" ".to_string(), vec![1])]), tones);
         assert_eq!(with.unknown_symbol(" :3"), None);
+    }
+
+    #[test]
+    fn a_longer_phone_that_starts_with_a_reserved_symbol_is_known() {
+        let ids = PhoneIds::new(
+            ["_", "_a"]
+                .map(|symbol| (symbol.to_string(), vec![1]))
+                .into(),
+            HashMap::new(),
+        );
+        assert_eq!(ids.unknown_symbol("_a _a"), None);
+        assert_eq!(ids.unknown_symbol("_a_"), Some(UnknownSymbol::Phoneme('_')));
+        assert_eq!(ids.sound_set(), ["_a"]);
     }
 
     #[test]

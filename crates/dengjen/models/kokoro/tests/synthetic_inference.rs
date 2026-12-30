@@ -91,6 +91,18 @@ fn unknown_phoneme_checks_against_the_voice() {
 }
 
 #[test]
+fn unknown_phoneme_reports_the_boundary_symbol() {
+    let (model, dir) = build_model_with_voices("boundary_symbol", &["test_voice"]);
+
+    assert_eq!(
+        model.unknown_phoneme("t$s").unwrap(),
+        Some(UnknownSymbol::Phoneme('$'))
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn sound_set_leaves_out_the_boundary_symbol() {
     let (model, dir) = build_model_with_voices("sound_set", &["test_voice"]);
 

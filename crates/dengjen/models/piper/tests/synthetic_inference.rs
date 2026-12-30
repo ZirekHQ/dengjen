@@ -108,6 +108,17 @@ fn unknown_phoneme_checks_against_a_streaming_voice() {
     );
 }
 
+#[test]
+fn unknown_phoneme_reports_padding_and_boundary_symbols() {
+    let model = load_synthetic_model("dengjen_piper_synthetic_reserved_symbol_test");
+    for reserved in ['_', '^', '$'] {
+        assert_eq!(
+            model.unknown_phoneme(&format!("t{reserved}s")).unwrap(),
+            Some(UnknownSymbol::Phoneme(reserved))
+        );
+    }
+}
+
 fn assert_sound_set(model: &dyn dengjen_tts_core::DengjenModel, expected: &[&str]) {
     let sound_set = model.sound_set().unwrap();
     assert_eq!(sound_set, expected);

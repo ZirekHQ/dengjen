@@ -10,6 +10,10 @@ const PAD: &str = "_";
 const BOS: &str = "^";
 const EOS: &str = "$";
 
+fn is_reserved(symbol: &str) -> bool {
+    [PAD, BOS, EOS].contains(&symbol)
+}
+
 /// The IDs of the tokens every voice needs around and between its phonemes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenIds {
@@ -109,8 +113,9 @@ fn encode_padded(
     ids
 }
 
-/// The first character that [`encode`] has no token for, not counting spaces. An OpenJTalk voice
-/// also refuses a tab, because its encoder reads the text after a tab as prosody.
+/// The first character of a phoneme request that the voice refuses, not counting spaces: one that
+/// [`encode`] has no token for, or a PAD, BOS or EOS symbol. An OpenJTalk voice reads those three
+/// as markers, and refuses a tab, because its encoder reads the text after a tab as prosody.
 pub(crate) fn unknown_symbol(
     phoneme_type: PhonemeType,
     map: &PhonemeIdMap,
@@ -142,7 +147,7 @@ pub(crate) fn sound_set(phoneme_type: PhonemeType, map: &PhonemeIdMap) -> Vec<St
     };
     symbols
         .into_iter()
-        .filter(|symbol| ![PAD, BOS, EOS].contains(&symbol.as_str()))
+        .filter(|symbol| !is_reserved(symbol))
         .collect()
 }
 
@@ -184,9 +189,9 @@ impl<'a> SymbolMatcher<'a> {
         let mut rest = text;
         while let Some(first) = rest.chars().next() {
             let width = match self.longest_match(rest) {
-                Some((symbol, _)) => symbol.len(),
+                Some((symbol, _)) if !is_reserved(symbol) => symbol.len(),
                 None if first == ' ' => first.len_utf8(),
-                None => return Some(first),
+                _ => return Some(first),
             };
             rest = rest.get(width..).unwrap_or_default();
         }
@@ -328,6 +333,15 @@ mod tests {
         let unknown = |phonemes| unknown_symbol(PhonemeType::Kurmanji, &map, phonemes);
         assert_eq!(unknown("a tʃa"), None);
         assert_eq!(unknown("a ʃa"), Some('ʃ'));
+    }
+
+    #[test]
+    fn a_longer_symbol_that_starts_with_a_reserved_one_is_known() {
+        let map = map_of(&[("_", 3), ("_a", 4)]);
+        let unknown = |phonemes| unknown_symbol(PhonemeType::Espeak, &map, phonemes);
+        assert_eq!(unknown("_a _a"), None);
+        assert_eq!(unknown("_a_"), Some('_'));
+        assert_eq!(sound_set(PhonemeType::Espeak, &map), ["_a"]);
     }
 
     #[test]
