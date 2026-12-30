@@ -20,9 +20,19 @@ pub(crate) struct Speaker {
     pub(crate) output_config: Option<AudioOutputConfig>,
 }
 
+pub(crate) enum Input<'a> {
+    /// Text that the model turns into sentences of phonemes.
+    Text(&'a str),
+    /// The phonemes of one sentence.
+    Phonemes(String),
+}
+
 impl Speaker {
-    pub(crate) fn sentences(&self, text: &str) -> DengjenResult<Vec<String>> {
-        Ok(self.model.phonemize_text(text)?.to_vec())
+    pub(crate) fn sentences(&self, input: Input<'_>) -> DengjenResult<Vec<String>> {
+        match input {
+            Input::Text(text) => Ok(self.model.phonemize_text(text)?.to_vec()),
+            Input::Phonemes(phonemes) => Ok(vec![phonemes]),
+        }
     }
 
     fn speak(&self, chunk_index: usize, phonemes: String) -> DengjenAudioResult {
@@ -54,9 +64,9 @@ pub struct DengjenSpeechStreamLazy {
 }
 
 impl DengjenSpeechStreamLazy {
-    pub(crate) fn new(speaker: Speaker, text: &str) -> DengjenResult<Self> {
+    pub(crate) fn new(speaker: Speaker, input: Input<'_>) -> DengjenResult<Self> {
         let span = tracing::info_span!("synthesis_request", mode = "lazy");
-        let sentences = span.in_scope(|| speaker.sentences(text))?;
+        let sentences = span.in_scope(|| speaker.sentences(input))?;
         Ok(Self {
             speaker,
             pending: sentences.into_iter().enumerate(),
@@ -86,7 +96,7 @@ pub struct DengjenSpeechStreamParallel {
 impl DengjenSpeechStreamParallel {
     pub(crate) fn new(speaker: &Speaker, text: &str) -> DengjenResult<Self> {
         let span = tracing::info_span!("synthesis_request", mode = "parallel");
-        let sentences = span.in_scope(|| speaker.sentences(text))?;
+        let sentences = span.in_scope(|| speaker.sentences(Input::Text(text)))?;
         let finished = speaker.speak_together(&span, 0, sentences)?;
         Ok(Self {
             finished: finished.into_iter(),
@@ -121,7 +131,7 @@ impl DengjenSpeechStreamBatched {
         batch_size: NonZeroUsize,
     ) -> DengjenResult<Self> {
         let span = tracing::info_span!("synthesis_request", mode = "batched");
-        let sentences = span.in_scope(|| speaker.sentences(text))?;
+        let sentences = span.in_scope(|| speaker.sentences(Input::Text(text)))?;
         Ok(Self {
             speaker,
             pending: sentences.into_iter(),

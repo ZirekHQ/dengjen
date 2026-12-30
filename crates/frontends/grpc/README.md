@@ -38,6 +38,19 @@ The server caps its resource use. Each cap reads an environment variable. An uns
 | --- | --- |
 | `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. Unset or blank allows any path. An entry that is not an existing directory stops the server at startup. |
 
+## Synthesis from phonemes
+
+`SynthesizeUtterance` and `SynthesizeUtteranceRealtime` take `phonemes` in place of `text`. The server then runs no text phonemizer. `phonemes` holds the phoneme symbols of one utterance in the sound set of the voice, with spaces between words. A MeloTTS voice also reads one `phones:tone` group per line.
+
+- `VoiceDescriptor.sound_set` lists the symbols that the voice accepts, sorted; an OpenJTalk voice lists single characters. It leaves out padding symbols, boundary symbols and MeloTTS tones. A space is always accepted between phonemes, listed or not.
+- Set exactly one of a non-empty `text` and a non-blank `phonemes`.
+- `synthesis_mode` and `batch_size` have no effect; the request is one utterance.
+- The `DENGJEN_GRPC_MAX_TEXT_BYTES` limit applies to `phonemes` too.
+- A character that is no part of a symbol of the voice, or a MeloTTS tone that the voice does not have, fails with `INVALID_ARGUMENT`, and the message names it. A space between phonemes is always accepted.
+- A padding or boundary symbol fails in the same way. An OpenJTalk voice is the exception: it reads them as markers.
+- On a MeloTTS voice, a `:` needs a phone before it and a tone after it.
+- A tab does not separate words. An OpenJTalk voice refuses a tab, and so does every voice that has no tab symbol.
+
 ## Speech recognition
 
 `Recognize` takes mono 16-bit little-endian PCM (`pcm_s16le`) and its `sample_rate` and returns the transcript. It exists only in builds with the `stt` cargo feature; other builds answer `UNIMPLEMENTED`.

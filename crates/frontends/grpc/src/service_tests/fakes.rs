@@ -1,7 +1,7 @@
 //! Fake models for the in-process service tests.
 use dengjen_tts_core::{
-    Audio, AudioInfo, DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes,
-    SynthesisConfig,
+    Audio, AudioInfo, AudioStreamIterator, CancellationToken, DengjenAudioResult, DengjenError,
+    DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use dengjen_tts_piper::PiperSynthesisConfig;
 use std::collections::HashMap;
@@ -201,6 +201,57 @@ pub struct ManySentences {
 
 impl ManySentences {
     pub const COUNT: usize = 200;
+}
+
+/// Knows the symbols `a`, `b` and space. Records every phoneme string it speaks and counts the
+/// texts it phonemizes.
+#[derive(Default)]
+pub struct PhonemeModel {
+    pub spoken: Arc<Mutex<Vec<String>>>,
+    pub phonemized: Arc<AtomicUsize>,
+}
+
+impl DengjenModel for PhonemeModel {
+    fn audio_output_info(&self) -> DengjenResult<AudioInfo> {
+        Ok(info(22050))
+    }
+    fn phonemize_text(&self, _text: &str) -> DengjenResult<Phonemes> {
+        self.phonemized.fetch_add(1, Ordering::SeqCst);
+        Ok(Phonemes::from(vec!["fake".to_string()]))
+    }
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        let unknown = phonemes.chars().find(|symbol| !"ab ".contains(*symbol));
+        Ok(unknown.map(UnknownSymbol::Phoneme))
+    }
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(vec!["a".to_string(), "b".to_string()])
+    }
+    fn speak_batch(&self, _batches: Vec<String>) -> DengjenResult<Vec<Audio>> {
+        Ok(Vec::new())
+    }
+    fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult {
+        self.spoken.lock().unwrap().push(phonemes);
+        Ok(Audio::new(vec![0.5; 4].into(), 22050, None))
+    }
+    fn stream_synthesis(
+        &self,
+        phonemes: String,
+        _chunk_size: usize,
+        _chunk_padding: usize,
+        _cancel_token: CancellationToken,
+    ) -> DengjenResult<AudioStreamIterator<'_>> {
+        self.spoken.lock().unwrap().push(phonemes);
+        Ok(Box::new(std::iter::once(Ok(vec![0.5; 4].into()))))
+    }
+    fn get_default_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
+        Ok(None)
+    }
+    fn get_fallback_synthesis_config(&self) -> DengjenResult<Option<SynthesisConfig>> {
+        Ok(None)
+    }
+    fn set_fallback_synthesis_config(&self, _c: &SynthesisConfig) -> DengjenResult<()> {
+        Ok(())
+    }
 }
 
 impl DengjenModel for ManySentences {

@@ -1,6 +1,6 @@
 #[cfg(feature = "japanese")]
 use dengjen_tts_core::DengjenError;
-use dengjen_tts_core::{DengjenModel, DengjenResult, SynthesisConfig};
+use dengjen_tts_core::{DengjenModel, DengjenResult, SynthesisConfig, UnknownSymbol};
 use dengjen_tts_kokoro::{KokoroModel, KokoroVoiceConfig};
 use std::collections::HashMap;
 use std::io::Write;
@@ -75,6 +75,44 @@ fn try_build_model_with_voices(
 ) -> DengjenResult<(KokoroModel, PathBuf)> {
     let scaled_voices: Vec<(&str, f32)> = voices.iter().map(|&v| (v, 1.0)).collect();
     try_build_model_with_scaled_voices(test_name, &scaled_voices)
+}
+
+#[test]
+fn unknown_phoneme_checks_against_the_voice() {
+    let (model, dir) = build_model_with_voices("unknown_phoneme", &["test_voice"]);
+
+    assert_eq!(model.unknown_phoneme("t\u{025b} st").unwrap(), None);
+    assert_eq!(
+        model.unknown_phoneme("tʘ").unwrap(),
+        Some(UnknownSymbol::Phoneme('ʘ'))
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn unknown_phoneme_reports_the_boundary_symbol() {
+    let (model, dir) = build_model_with_voices("boundary_symbol", &["test_voice"]);
+
+    assert_eq!(
+        model.unknown_phoneme("t$s").unwrap(),
+        Some(UnknownSymbol::Phoneme('$'))
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sound_set_leaves_out_the_boundary_symbol() {
+    let (model, dir) = build_model_with_voices("sound_set", &["test_voice"]);
+
+    let sound_set = model.sound_set().unwrap();
+
+    assert_eq!(sound_set, ["s", "t", "\u{025b}"]);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[traced_test]

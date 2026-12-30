@@ -11,6 +11,7 @@ use crate::voice::Voice;
 use dengjen_tts_core::{
     lock_ignoring_poison, Audio, AudioInfo, AudioSamples, AudioStreamIterator, CancellationToken,
     DengjenAudioResult, DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
+    UnknownSymbol,
 };
 use ndarray::{Array1, ArrayD, ArrayView, ArrayViewD, Axis};
 use ort::session::{Session, SessionInputValue, SessionOutputs};
@@ -93,6 +94,17 @@ impl DengjenModel for VitsStreamingModel {
     #[tracing::instrument(skip(self, text), fields(text_len = text.len()), err)]
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         self.voice.phonemize(text)
+    }
+
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        Ok(self
+            .voice
+            .unknown_phoneme(phonemes)
+            .map(UnknownSymbol::Phoneme))
+    }
+
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(self.voice.sound_set())
     }
 
     #[tracing::instrument(skip(self, phoneme_batches), fields(batch_len = phoneme_batches.len()), err)]

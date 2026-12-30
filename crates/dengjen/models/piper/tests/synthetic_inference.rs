@@ -1,3 +1,4 @@
+use dengjen_tts_core::UnknownSymbol;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -84,6 +85,58 @@ fn load_synthetic_streaming_model(
         .expect("failed to load synthetic streaming Piper model");
     std::fs::remove_dir_all(&dir).ok();
     model
+}
+
+#[test]
+fn unknown_phoneme_checks_against_a_one_shot_voice() {
+    let model = load_synthetic_model("dengjen_piper_synthetic_unknown_phoneme_test");
+    assert_eq!(model.unknown_phoneme("tɛ st").unwrap(), None);
+    assert_eq!(
+        model.unknown_phoneme("tʘ").unwrap(),
+        Some(UnknownSymbol::Phoneme('ʘ'))
+    );
+}
+
+#[test]
+fn unknown_phoneme_checks_against_a_streaming_voice() {
+    let model =
+        load_synthetic_streaming_model("dengjen_piper_synthetic_streaming_unknown_phoneme_test");
+    assert_eq!(model.unknown_phoneme("tɛ st").unwrap(), None);
+    assert_eq!(
+        model.unknown_phoneme("tʘ").unwrap(),
+        Some(UnknownSymbol::Phoneme('ʘ'))
+    );
+}
+
+#[test]
+fn unknown_phoneme_reports_padding_and_boundary_symbols() {
+    let model = load_synthetic_model("dengjen_piper_synthetic_reserved_symbol_test");
+    for reserved in ['_', '^', '$'] {
+        assert_eq!(
+            model.unknown_phoneme(&format!("t{reserved}s")).unwrap(),
+            Some(UnknownSymbol::Phoneme(reserved))
+        );
+    }
+}
+
+fn assert_sound_set(model: &dyn dengjen_tts_core::DengjenModel, expected: &[&str]) {
+    let sound_set = model.sound_set().unwrap();
+    assert_eq!(sound_set, expected);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
+}
+
+#[test]
+fn sound_set_of_a_one_shot_voice_leaves_out_padding_and_boundaries() {
+    let model = load_synthetic_model("dengjen_piper_synthetic_sound_set_test");
+    assert_sound_set(model.as_ref(), &["s", "t", "ɛ"]);
+}
+
+#[test]
+fn sound_set_of_a_streaming_voice_leaves_out_padding_and_boundaries() {
+    let model = load_synthetic_streaming_model("dengjen_piper_synthetic_streaming_sound_set_test");
+    assert_sound_set(model.as_ref(), &["s", "t", "ɛ"]);
 }
 
 /// `stream_synthesis` raises a small `chunk_padding` to the decoder context floor of 20 frames,

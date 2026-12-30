@@ -1008,6 +1008,7 @@ async fn rule039_rule042_rule227_real_voice_synthesis_in_every_mode_and_realtime
                 rate: Some(50),
                 ..Default::default()
             }),
+            ..Default::default()
         };
         let mut stream = client
             .rpc

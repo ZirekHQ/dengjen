@@ -223,6 +223,32 @@ impl fmt::Display for Phonemes {
     }
 }
 
+const MAX_NAMED_TONE_CHARS: usize = 16;
+
+/// A part of a phoneme string that a voice cannot speak. Its `Display` form names the part and
+/// cuts a long tone short.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnknownSymbol {
+    Phoneme(char),
+    Tone(String),
+}
+
+impl fmt::Display for UnknownSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Phoneme(phoneme) => {
+                write!(f, "phoneme `{phoneme}` (U+{:04X})", u32::from(*phoneme))
+            }
+            Self::Tone(tone) => {
+                let mut rest = tone.chars();
+                let named: String = rest.by_ref().take(MAX_NAMED_TONE_CHARS).collect();
+                let cut = rest.next().map_or("", |_| "...");
+                write!(f, "tone `{}{cut}`", named.escape_debug())
+            }
+        }
+    }
+}
+
 pub trait DengjenModel {
     fn audio_output_info(&self) -> DengjenResult<AudioInfo>;
     /// Deliberately not delegated to a standalone `Phonemizer` trait: each
@@ -231,6 +257,20 @@ pub trait DengjenModel {
     /// output contract without per-model adaptation. See
     /// "Phonemization" in docs/modules/ROOT/pages/architecture.adoc.
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes>;
+    /// The first phoneme or tone of `phonemes` that the voice cannot speak, or `None` when it can
+    /// speak them all. A space between phonemes is never reported. A model that cannot check
+    /// returns [`DengjenError::UnsupportedOperation`], which is the default.
+    fn unknown_phoneme(&self, _phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        Err(DengjenError::UnsupportedOperation(
+            "Synthesis from phonemes is not supported for this model".to_string(),
+        ))
+    }
+    /// The phoneme symbols the voice accepts, sorted and without duplicates, padding symbols or
+    /// boundary symbols. A space is accepted between phonemes even when the list omits it. The
+    /// default returns an empty list, for a model without a phoneme map.
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        Ok(Vec::new())
+    }
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>>;
     fn speak_one_sentence(&self, phonemes: String) -> DengjenAudioResult;
 
@@ -472,6 +512,21 @@ mod tests {
         assert_eq!(
             NullModel::default().speaker_name_to_id("foo").unwrap(),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod unknown_symbol_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_tone_is_truncated_in_its_name() {
+        let named = |tone: &str| UnknownSymbol::Tone(tone.to_string()).to_string();
+        assert_eq!(named(&"é".repeat(16)), format!("tone `{}`", "é".repeat(16)));
+        assert_eq!(
+            named(&"é".repeat(4000)),
+            format!("tone `{}...`", "é".repeat(16))
         );
     }
 }

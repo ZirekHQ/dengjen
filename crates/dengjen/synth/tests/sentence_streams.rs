@@ -2,6 +2,7 @@
 mod common;
 
 use common::*;
+use dengjen_tts_core::CancellationToken;
 use std::num::NonZeroUsize;
 
 const POOL_PREFIX: &str = "dengjen_synth_";
@@ -218,6 +219,34 @@ fn rule219_a_failing_first_sentence_does_not_stop_later_sentences_being_synthesi
         &shaped(&loud(20), 1000, 1)
     );
     assert_eq!(state.speaks(), vec!["s0", "s1"]);
+}
+
+#[test]
+fn a_phoneme_string_is_spoken_as_one_sentence_without_phonemizing() {
+    let (s, state) = fake(2).synth();
+    let items: Vec<_> = s
+        .synthesize_phonemes("s1".to_string(), None)
+        .expect("stream")
+        .map(|audio| audio.expect("audio").into_vec())
+        .collect();
+    assert_eq!(items, vec![expected(2)[1].clone()]);
+    assert_eq!(state.calls(), vec![Call::Speak("s1".to_string())]);
+}
+
+#[test]
+fn a_phoneme_string_streams_in_realtime_without_phonemizing() {
+    let (s, state) = fake(1).synth();
+    let samples: Vec<_> = s
+        .synthesize_phonemes_streamed("s0".to_string(), None, 55, 3, CancellationToken::new())
+        .expect("stream")
+        .collect();
+    assert!(!samples.is_empty());
+    assert!(samples.iter().all(Result::is_ok));
+    assert_eq!(state.streams(), vec![("s0".to_string(), 55, 3)]);
+    assert!(!state
+        .calls()
+        .iter()
+        .any(|call| matches!(call, Call::Phonemize(_))));
 }
 
 #[test]

@@ -8,13 +8,14 @@ use std::sync::Arc;
 use dengjen_audio_ops::write_wave_samples_to_file;
 use dengjen_tts_core::{
     Audio, AudioInfo, AudioSamples, AudioStreamIterator, CancellationToken, DengjenAudioResult,
-    DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig,
+    DengjenError, DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 
 use crate::output_config::AudioOutputConfig;
 use crate::realtime::{Chunking, RealtimeSpeechStream};
 use crate::sentence_streams::{
-    DengjenSpeechStreamBatched, DengjenSpeechStreamLazy, DengjenSpeechStreamParallel, Speaker,
+    DengjenSpeechStreamBatched, DengjenSpeechStreamLazy, DengjenSpeechStreamParallel, Input,
+    Speaker,
 };
 
 /// How [`DengjenSpeechSynthesizer::synthesize_samples`] spreads the work.
@@ -112,7 +113,47 @@ impl DengjenSpeechSynthesizer {
         text: String,
         output_config: Option<AudioOutputConfig>,
     ) -> DengjenResult<DengjenSpeechStreamLazy> {
-        DengjenSpeechStreamLazy::new(self.speaker(output_config), &text)
+        DengjenSpeechStreamLazy::new(self.speaker(output_config), Input::Text(&text))
+    }
+
+    /// Speaks the phonemes of one sentence, on demand, without phonemizing. It does not check
+    /// `phonemes`, and the voice drops or replaces a symbol that it does not know: check first
+    /// with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the stream cannot be built.
+    pub fn synthesize_phonemes(
+        &self,
+        phonemes: String,
+        output_config: Option<AudioOutputConfig>,
+    ) -> DengjenResult<DengjenSpeechStreamLazy> {
+        DengjenSpeechStreamLazy::new(self.speaker(output_config), Input::Phonemes(phonemes))
+    }
+
+    /// [`synthesize_streamed`](Self::synthesize_streamed) for the phonemes of one sentence. It
+    /// does not check `phonemes`, and the voice drops or replaces a symbol that it does not know:
+    /// check first with [`unknown_phoneme`](DengjenModel::unknown_phoneme).
+    ///
+    /// # Errors
+    ///
+    /// Returns the model's error when it cannot describe its audio, or the
+    /// [`synthesis_thread_pool`](crate::synthesis_thread_pool) error.
+    pub fn synthesize_phonemes_streamed(
+        &self,
+        phonemes: String,
+        output_config: Option<AudioOutputConfig>,
+        chunk_size: usize,
+        chunk_padding: usize,
+        cancel_token: CancellationToken,
+    ) -> DengjenResult<RealtimeSpeechStream> {
+        let chunking = Chunking {
+            chunk_size,
+            chunk_padding,
+            cancel_token,
+        };
+        let input = Input::Phonemes(phonemes);
+        RealtimeSpeechStream::new(self.speaker(output_config), input, chunking)
     }
 
     /// Speaks all sentences at once and returns when the last one is done.
@@ -163,7 +204,7 @@ impl DengjenSpeechSynthesizer {
             chunk_padding,
             cancel_token,
         };
-        RealtimeSpeechStream::new(self.speaker(output_config), &text, chunking)
+        RealtimeSpeechStream::new(self.speaker(output_config), Input::Text(&text), chunking)
     }
 
     /// Speaks `text` in the given mode and yields only the samples.
@@ -244,6 +285,14 @@ impl DengjenModel for DengjenSpeechSynthesizer {
 
     fn phonemize_text(&self, text: &str) -> DengjenResult<Phonemes> {
         self.model.phonemize_text(text)
+    }
+
+    fn unknown_phoneme(&self, phonemes: &str) -> DengjenResult<Option<UnknownSymbol>> {
+        self.model.unknown_phoneme(phonemes)
+    }
+
+    fn sound_set(&self) -> DengjenResult<Vec<String>> {
+        self.model.sound_set()
     }
 
     fn speak_batch(&self, phoneme_batches: Vec<String>) -> DengjenResult<Vec<Audio>> {

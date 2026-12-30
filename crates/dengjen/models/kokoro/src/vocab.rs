@@ -81,6 +81,33 @@ impl Vocab {
         ids
     }
 
+    /// The first character that [`Self::tokenize`] drops or that is the `$` symbol, not counting
+    /// spaces.
+    pub fn unknown_symbol(&self, phonemes: &str) -> Option<char> {
+        let mut rest = phonemes;
+        while let Some(first) = rest.chars().next() {
+            let matched_len = match self.longest_match(rest) {
+                Some((_, len)) if rest.split_at(len).0 != BOUNDARY_TOKEN => len,
+                None if first == ' ' => first.len_utf8(),
+                _ => return Some(first),
+            };
+            rest = rest.split_at(matched_len).1;
+        }
+        None
+    }
+
+    /// The symbols of the vocabulary, sorted, without the `$` that starts and ends a sequence.
+    pub fn sound_set(&self) -> Vec<String> {
+        let mut symbols: Vec<String> = self
+            .ids
+            .keys()
+            .filter(|token| !token.is_empty() && self.unknown_symbol(token).is_none())
+            .cloned()
+            .collect();
+        symbols.sort_unstable();
+        symbols
+    }
+
     /// The id and the byte length of the longest symbol at the start of `text`.
     fn longest_match(&self, text: &str) -> Option<(i64, usize)> {
         let longest = text
@@ -136,6 +163,21 @@ mod tests {
         let vocab = vocab(r#""$":0,"t":1,"s":3"#);
         assert_eq!(vocab.tokenize("tz音s"), [1, 3]);
         assert!(vocab.tokenize("").is_empty());
+    }
+
+    #[test]
+    fn the_first_character_outside_the_vocab_is_reported_and_spaces_are_not() {
+        let vocab = vocab(r#""$":0,"t":1,"tʃ":2"#);
+        assert_eq!(vocab.unknown_symbol("t tʃt"), None);
+        assert_eq!(vocab.unknown_symbol("t ʃz"), Some('ʃ'));
+    }
+
+    #[test]
+    fn a_longer_symbol_that_starts_with_the_boundary_is_known() {
+        let vocab = vocab(r#""$":0,"$a":1"#);
+        assert_eq!(vocab.unknown_symbol("$a $a"), None);
+        assert_eq!(vocab.unknown_symbol("$a$"), Some('$'));
+        assert_eq!(vocab.sound_set(), ["$a"]);
     }
 
     #[test]

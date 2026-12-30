@@ -1,3 +1,4 @@
+use dengjen_tts_core::UnknownSymbol;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -96,6 +97,40 @@ fn from_config_path_reports_a_load_error_for_a_missing_onnx_file() {
         "unexpected error message: {err}"
     );
     assert!(logs_contain("from_config_path"));
+}
+
+#[test]
+fn unknown_phoneme_checks_against_the_voice() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_unknown_phoneme_test");
+    assert_eq!(model.unknown_phoneme("t t:_").unwrap(), None);
+    assert_eq!(
+        model.unknown_phoneme("tʘ").unwrap(),
+        Some(UnknownSymbol::Phoneme('ʘ'))
+    );
+}
+
+#[test]
+fn unknown_phoneme_reports_start_end_and_blank_as_phones_but_not_the_empty_tone() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_reserved_symbol_test");
+    for reserved in ['^', '$', '_'] {
+        assert_eq!(
+            model.unknown_phoneme(&format!("t{reserved}t:_")).unwrap(),
+            Some(UnknownSymbol::Phoneme(reserved))
+        );
+    }
+    assert_eq!(model.unknown_phoneme("t:_").unwrap(), None);
+}
+
+#[test]
+fn sound_set_leaves_out_start_end_blank_and_tones() {
+    let model = load_synthetic_model("dengjen_melotts_synthetic_sound_set_test");
+
+    let sound_set = model.sound_set().unwrap();
+
+    assert_eq!(sound_set, ["t"]);
+    for symbol in &sound_set {
+        assert_eq!(model.unknown_phoneme(symbol).unwrap(), None, "{symbol:?}");
+    }
 }
 
 #[test]

@@ -278,6 +278,134 @@ async fn rule041_set_without_options_is_invalid_argument_and_unknown_voice_not_f
     );
 }
 
+// ---- synthesis from phonemes
+
+fn phonemes_req(text: &str, phonemes: &str) -> Request<grpc::SynthesisRequest> {
+    let mut request = synth_req("p", text);
+    request.get_mut().phonemes = Some(phonemes.into());
+    request
+}
+
+fn phoneme_service(limits: Limits) -> (DengjenGrpcService, PhonemeModel) {
+    let model = PhonemeModel::default();
+    let svc = service(limits);
+    register_model(
+        &svc,
+        "p",
+        Arc::new(PhonemeModel {
+            spoken: Arc::clone(&model.spoken),
+            phonemized: Arc::clone(&model.phonemized),
+        }),
+    )
+    .unwrap();
+    (svc, model)
+}
+
+#[tokio::test]
+async fn voice_descriptor_lists_the_sound_set() {
+    let svc = service(Limits::default());
+    let loaded = register_model(&svc, "p", Arc::new(PhonemeModel::default())).unwrap();
+    let request = Request::new(grpc::VoiceRef {
+        voice_key: "p".into(),
+    });
+    let info = svc.get_voice_info(request).await.unwrap().into_inner();
+    assert_eq!(loaded.sound_set, ["a", "b"]);
+    assert_eq!(info.sound_set, ["a", "b"]);
+}
+
+#[test]
+fn a_model_without_a_phoneme_map_has_an_empty_sound_set() {
+    let model = Arc::new(FakeModel {
+        speakers: speakers(),
+    });
+    let loaded = register_model(&service(Limits::default()), "k", model).unwrap();
+    assert!(loaded.sound_set.is_empty(), "{:?}", loaded.sound_set);
+}
+
+#[tokio::test]
+async fn phonemes_request_skips_the_phonemizer() {
+    let (svc, model) = phoneme_service(Limits::default());
+    let mut request = phonemes_req("", "ab ba");
+    request.get_mut().synthesis_mode = grpc::SynthesisMode::ModeBatched as i32;
+    request.get_mut().batch_size = Some(0);
+    let chunks: Vec<_> = svc
+        .synthesize_utterance(request)
+        .await
+        .unwrap()
+        .into_inner()
+        .collect()
+        .await;
+    assert_eq!(chunks.len(), 1);
+    assert!(!chunks[0].as_ref().unwrap().audio_bytes.is_empty());
+    let realtime: Vec<_> = svc
+        .synthesize_utterance_realtime(phonemes_req("", "ba"))
+        .await
+        .unwrap()
+        .into_inner()
+        .collect()
+        .await;
+    assert!(!realtime.is_empty());
+    assert!(realtime.iter().all(Result::is_ok), "{realtime:?}");
+    assert_eq!(*model.spoken.lock().unwrap(), ["ab ba", "ba"]);
+    assert_eq!(model.phonemized.load(Ordering::SeqCst), 0);
+}
+
+/// The status both synthesis RPCs refuse `request` with.
+async fn refusals(svc: &DengjenGrpcService, text: &str, phonemes: Option<&str>) -> [String; 2] {
+    let request = || {
+        let mut request = synth_req("p", text);
+        request.get_mut().phonemes = phonemes.map(str::to_owned);
+        request
+    };
+    let one_shot = svc.synthesize_utterance(request()).await.err().unwrap();
+    let realtime = svc
+        .synthesize_utterance_realtime(request())
+        .await
+        .err()
+        .unwrap();
+    [one_shot, realtime].map(|status| {
+        assert_eq!(status.code(), Code::InvalidArgument, "{status:?}");
+        status.message().to_owned()
+    })
+}
+
+#[tokio::test]
+async fn text_and_phonemes_together_are_rejected() {
+    let (svc, _) = phoneme_service(Limits::default());
+    let messages = refusals(&svc, "hi", Some("ab")).await;
+    assert_eq!(messages, ["Set either `text` or `phonemes`, not both"; 2]);
+}
+
+#[tokio::test]
+async fn neither_text_nor_phonemes_is_rejected() {
+    let (svc, _) = phoneme_service(Limits::default());
+    for phonemes in [None, Some(""), Some("  ")] {
+        let messages = refusals(&svc, "", phonemes).await;
+        assert_eq!(messages, ["Set `text` or `phonemes`"; 2], "{phonemes:?}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_phoneme_is_rejected_by_name() {
+    let (svc, model) = phoneme_service(Limits::default());
+    let messages = refusals(&svc, "", Some("ab ʘ")).await;
+    assert_eq!(messages, ["The voice has no phoneme `ʘ` (U+0298)"; 2]);
+    assert!(model.spoken.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn phonemes_over_the_text_limit_are_rejected() {
+    let (svc, _) = phoneme_service(Limits {
+        max_text_bytes: 4,
+        ..Limits::default()
+    });
+    let messages = refusals(&svc, "", Some("ab ab")).await;
+    assert_eq!(
+        messages,
+        ["Request text is 5 bytes; the limit is 4 bytes"; 2]
+    );
+}
+
 // ---- validation order and limits
 
 #[tokio::test]
