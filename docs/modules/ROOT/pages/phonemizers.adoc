@@ -22,8 +22,8 @@ A Piper voice's own config says which phonemes the voice was trained on:
   Kurmanji (`ku`), and only when the `kurmanji` feature is on. `"kurmanji_use_espeak": true` keeps
   such a `ku` voice on eSpeak-ng.
 
-These settings and the list apply to Piper only: Kokoro and MeloTTS always use eSpeak-ng, because
-their voices are trained on its phonemes.
+These settings and the list apply to Piper only. Kokoro and MeloTTS never use eDeng: they use
+eSpeak-ng, except for Kokoro's optional Japanese phonemizer and MeloTTS's `pinyin` phonemizer.
 
 To serve a new language from eDeng, load its language pack in `dengjen-phonemizer` and set
 `"phoneme_type": "edeng"` in the voices trained on eDeng's phonemes. Voices trained on eSpeak-ng's

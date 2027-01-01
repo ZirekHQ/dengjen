@@ -1,6 +1,6 @@
 # dengjen-phonemizer
 
-The one place in dengjen-tts that decides which engine turns a language's text into phonemes. Piper, Kokoro and MeloTTS call it for every IPA phonemization instead of calling eSpeak NG directly. A Piper voice pins the engine its config names, or else follows the routing table; Kokoro and MeloTTS pin `Backend::Espeak`, because their voices are trained on eSpeak NG's phonemes and their manifests have no way to choose another engine.
+The one place in dengjen-tts that decides which engine turns a language's text into phonemes. Piper, Kokoro and MeloTTS call it for every IPA phonemization instead of calling eSpeak NG directly. A Piper voice pins eDeng with `"phoneme_type": "edeng"` or `"kurmanji"`, and a `ku` voice pins eSpeak NG with `"kurmanji_use_espeak": true`; other `espeak` voices follow the routing table. Kokoro and MeloTTS pin `Backend::Espeak`, because their models expect phonemes converted from eSpeak NG's output and their manifests have no way to choose eDeng.
 
 - `backend_for(language)` reads the routing table and returns `Backend::Espeak` or `Backend::Edeng`.
 - `text_to_phonemes(text, language)` phonemizes through the backend the table picks.
