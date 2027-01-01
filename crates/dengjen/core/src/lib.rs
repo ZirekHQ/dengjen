@@ -19,7 +19,7 @@ pub mod japanese;
 mod network;
 mod synthesis_config;
 
-pub use config_path::{resolve_within, subfolder_within};
+pub use config_path::{config_path_in, resolve_within, subfolder_within};
 #[cfg(feature = "ort-providers")]
 pub use dengjen_core::{environment, execution_providers, install_environment, session_builder};
 pub use dengjen_core::{

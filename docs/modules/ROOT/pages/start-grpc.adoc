@@ -59,14 +59,15 @@ key once, in the folder you start the server from:
 
 [source,sh]
 ----
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
     -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
     -addext "basicConstraints=critical,CA:FALSE" -keyout dengjen-key.pem -out dengjen-cert.pem
 chmod 600 dengjen-key.pem
 ----
 
-On Windows, run the `openssl` command in Git Bash, which includes OpenSSL, and skip `chmod`. On Linux
-and macOS the server refuses a key file that its group or others can read. The client trusts
+On Windows, run the `openssl` command in Git Bash, which includes OpenSSL, and skip `chmod`.
+Without `MSYS_NO_PATHCONV=1`, Git Bash rewrites `/CN=localhost` as a file path.
+On Linux and macOS the server refuses a key file that its group or others can read. The client trusts
 `dengjen-cert.pem`; keep `dengjen-key.pem` private.
 
 IMPORTANT: Releases before 6.0.1 serve plaintext only and ignore the two TLS variables. The client steps

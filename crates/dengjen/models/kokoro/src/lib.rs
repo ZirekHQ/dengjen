@@ -17,7 +17,7 @@ mod vocab;
 mod voice_files;
 mod voice_style;
 
-use dengjen_tts_core::{ConfinedFolder, DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenModel, DengjenResult};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -55,7 +55,8 @@ pub fn from_config_path(config_path: &Path) -> DengjenResult<Arc<dyn DengjenMode
 ///
 /// # Errors
 ///
-/// Returns the same errors as [`from_config_path`].
+/// Returns the same errors as [`from_config_path`], and rejects a `config_name` that is not a single
+/// file name.
 #[tracing::instrument(
     target = "dengjen_tts_kokoro",
     skip_all,
@@ -67,7 +68,7 @@ pub fn from_config_bytes(
     config_name: &str,
     config: &[u8],
 ) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config_path = folder.path().join(config_name);
+    let config_path = config_path_in(folder, config_name)?;
     load_files(config::parse_config(&config_path, config)?, folder)
 }
 

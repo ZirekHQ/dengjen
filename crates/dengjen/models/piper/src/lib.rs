@@ -25,7 +25,7 @@ pub use one_shot::VitsModel;
 pub use streaming::VitsStreamingModel;
 pub use synth_config::PiperSynthesisConfig;
 
-use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
 use model_files::load_session_in;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,14 +51,15 @@ pub fn from_config_path(config_path: &Path) -> DengjenResult<Arc<dyn DengjenMode
 ///
 /// # Errors
 ///
-/// Returns the same errors as [`from_config_path`].
+/// Returns the same errors as [`from_config_path`], and rejects a `config_name` that is not a single
+/// file name.
 #[tracing::instrument(skip_all, fields(config_path = %folder.path().join(config_name).display()), err)]
 pub fn from_config_bytes(
     folder: &ConfinedFolder,
     config_name: &str,
     config: &[u8],
 ) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config_path = folder.path().join(config_name);
+    let config_path = config_path_in(folder, config_name)?;
     load_networks(
         ModelConfig::parse(&config_path, config)?,
         folder,

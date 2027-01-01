@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dengjen_tts::ModelType;
-use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
 
 /// Loads the voice described by the config at `config_path`.
 ///
@@ -39,13 +39,14 @@ pub fn load_voice(config_path: &Path) -> DengjenResult<Arc<dyn DengjenModel + Se
 ///
 /// # Errors
 ///
-/// Returns the same errors as [`load_voice`].
+/// Returns the same errors as [`load_voice`], and rejects a `config_name` that is not a single file
+/// name.
 pub fn load_voice_from_config(
     folder: &ConfinedFolder,
     config_name: &str,
     config: &[u8],
 ) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config_path = folder.path().join(config_name);
+    let config_path = config_path_in(folder, config_name)?;
     dengjen_tts::load_voice_from_config_with(&config_path, config, |model_type, _| {
         let load = match model_type {
             #[cfg(feature = "piper")]

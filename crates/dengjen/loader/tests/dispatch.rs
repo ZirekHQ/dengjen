@@ -104,6 +104,22 @@ fn the_given_config_bytes_are_loaded_not_the_file_on_disk() {
 }
 
 #[test]
+fn a_config_name_below_the_folder_is_rejected() {
+    let contents = r#"{"model_type": "piper"}"#;
+    let (dir, _path) = config(contents);
+    let folder = ConfinedFolder::new(dir.path());
+    let error = error_of(load_voice_from_config(
+        &folder,
+        "nested/config.json",
+        contents.as_bytes(),
+    ));
+    assert!(
+        error.contains("must be a single file name, got `nested/config.json`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_unknown_model_type_is_rejected_before_any_backend() {
     let (_dir, path) = config(r#"{"model_type": "bark"}"#);
     let error = error_of(load_voice(&path));

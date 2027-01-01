@@ -1,5 +1,6 @@
 use crate::{DengjenError, DengjenResult};
 use dengjen_core::{ConfinedFolder, ResolveWithinError};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// Joins `relative` onto `base_dir`, rejecting values that would leave it.
@@ -24,6 +25,21 @@ pub fn subfolder_within(
     folder
         .subfolder(relative)
         .map_err(|error| rejection(field, relative, ResolveWithinError::Escapes(error)))
+}
+
+/// The path of the config file `config_name` directly inside `folder`.
+///
+/// # Errors
+///
+/// Returns [`InvalidConfiguration`](DengjenError::InvalidConfiguration) if `config_name` is not a
+/// single file name.
+pub fn config_path_in(folder: &ConfinedFolder, config_name: &str) -> DengjenResult<PathBuf> {
+    if Path::new(config_name).file_name() != Some(OsStr::new(config_name)) {
+        return Err(DengjenError::InvalidConfiguration(format!(
+            "the config name must be a single file name, got `{config_name}`"
+        )));
+    }
+    Ok(folder.path().join(config_name))
 }
 
 fn rejection(field: &str, relative: &str, error: ResolveWithinError) -> DengjenError {
@@ -100,6 +116,28 @@ mod tests {
         }
         let folder = subfolder_within(&voice, "model_dir", "g2pw").unwrap();
         assert_eq!(folder.path(), Path::new("/v").join("g2pw"));
+    }
+
+    #[test]
+    fn a_config_name_is_one_file_name() {
+        let voice = ConfinedFolder::new("/v");
+        let path = config_path_in(&voice, "voice.onnx.json").unwrap();
+        assert_eq!(path, Path::new("/v").join("voice.onnx.json"));
+        for name in [
+            "a/voice.json",
+            "a/",
+            "./voice.json",
+            "/voice.json",
+            "..",
+            ".",
+        ] {
+            let error = config_path_in(&voice, name).unwrap_err();
+            assert_eq!(
+                error.message(),
+                format!("the config name must be a single file name, got `{name}`")
+            );
+        }
+        assert!(config_path_in(&voice, "").is_err());
     }
 
     #[cfg(unix)]
