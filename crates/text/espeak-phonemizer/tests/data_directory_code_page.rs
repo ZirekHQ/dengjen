@@ -25,7 +25,12 @@ fn a_directory_with_a_character_of_the_code_page_is_used() {
         println!("skipped: {DENGJEN_ESPEAKNG_DATA_DIRECTORY} is not set");
         return;
     };
-    let root = std::env::temp_dir().join(format!("dengjen-page-{}", std::process::id()));
+    let temporary = std::env::temp_dir();
+    if !temporary.as_os_str().is_ascii() {
+        println!("skipped: the code page may not hold the temporary directory {temporary:?}");
+        return;
+    }
+    let root = temporary.join(format!("dengjen-page-{}", std::process::id()));
     let directory = root.join("Dengê");
     copy_tree(
         &PathBuf::from(data).join("espeak-ng-data"),

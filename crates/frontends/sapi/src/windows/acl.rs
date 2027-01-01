@@ -68,7 +68,10 @@ unsafe fn grant(acl: *const ACL, index: u32) -> io::Result<Option<Grant>> {
     let mut entry = ptr::null_mut();
     // SAFETY: `acl` is valid per this function's contract and `entry` is a valid out-pointer.
     unsafe { GetAce(acl, index, &mut entry) }?;
-    // SAFETY: every entry `GetAce` returns starts with an `ACE_HEADER`.
+    if entry.is_null() {
+        return Err(io::Error::other("Windows returned no permission entry"));
+    }
+    // SAFETY: `entry` is not null, and every entry `GetAce` returns starts with an `ACE_HEADER`.
     let header = unsafe { *entry.cast::<ACE_HEADER>() };
     if DENIED.contains(&header.AceType) {
         return Ok(None);

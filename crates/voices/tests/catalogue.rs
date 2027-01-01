@@ -550,9 +550,7 @@ fn speech_models_have_no_phoneme_type() {
     let catalogue = Catalogue::speech_models(CATALOGUE).unwrap();
     let voices = catalogue.by_language(None);
     assert!(!voices.is_empty());
-    assert!(voices
-        .iter()
-        .all(|voice| voice.unsupported_phoneme_type().is_none()));
+    assert!(voices.iter().all(|voice| voice.phoneme_type.is_none()));
 }
 
 #[test]
