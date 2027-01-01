@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-audio-ops"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "libsonic",
  "riff-wave",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-core"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "ort",
  "rustix",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-hebrew-phonemizer"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-tts-core",
  "ndarray",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-core"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-core",
