@@ -466,14 +466,14 @@ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "dengjen-app"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "workspace-hack",
 ]
 
 [[package]]
 name = "dengjen-audio-ops"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "libsonic",
  "riff-wave",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-core"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "ort",
  "rustix",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-phonemizer"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-tts-core",
  "edeng",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-stt"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "sha2",
  "workspace-hack",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-tts-core",
@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-core"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-audio-ops",
  "dengjen-core",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-tts-piper"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-core",
  "dengjen-phonemizer",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-voice-loader"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "dengjen-tts",
  "dengjen-tts-core",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "dengjen-voices"
-version = "5.1.0"
+version = "6.0.0"
 dependencies = [
  "bzip2",
  "dengjen-stt",
