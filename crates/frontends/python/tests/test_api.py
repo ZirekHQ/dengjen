@@ -53,10 +53,12 @@ def defaults(callable_):
     return {p.name: p.default for p in parameters if p.default is not inspect.Parameter.empty}
 
 
-def data_directory_seen_by_a_fresh_interpreter(value):
+def data_directory_seen_by_a_fresh_interpreter(value, search_path=None):
     env = {k: v for k, v in os.environ.items() if k != DATA_ENV}
     if value is not None:
         env[DATA_ENV] = value
+    if search_path is not None:
+        env["PYTHONPATH"] = str(search_path)
     result = subprocess.run(
         [sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, check=True
     )
@@ -149,6 +151,18 @@ class EspeakDataTests(unittest.TestCase):
 
     def test_directory_defaults_to_the_package(self):
         self.assertEqual(data_directory_seen_by_a_fresh_interpreter(None), str(PACKAGE_DIR))
+
+    def test_directory_stays_unset_when_the_package_has_no_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copytree(
+                PACKAGE_DIR,
+                Path(directory) / "pydengjen",
+                ignore=shutil.ignore_patterns("espeak-ng-data"),
+            )
+            self.assertEqual(data_directory_seen_by_a_fresh_interpreter(None, directory), "")
+
+    def test_an_empty_directory_counts_as_unset(self):
+        self.assertEqual(data_directory_seen_by_a_fresh_interpreter(""), str(PACKAGE_DIR))
 
     def test_a_directory_the_user_set_is_kept(self):
         self.assertEqual(data_directory_seen_by_a_fresh_interpreter("/somewhere/else"), "/somewhere/else")

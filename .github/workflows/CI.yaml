@@ -263,6 +263,26 @@ jobs:
       - name: cargo test (dengjen-tts-core unit tests and network loader)
         run: cargo test -p dengjen-tts-core --features ort-providers --lib --test network --test network_working_directory
 
+  grpc-windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install LLVM and protoc
+        run: choco install llvm protoc -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      # Not bash: Git Bash finds its own link.exe before MSVC's.
+      - name: cargo test (dengjen-tts-grpc)
+        run: cargo test --locked -p dengjen-tts-grpc --no-fail-fast
+
   native-scripts:
     runs-on: ubuntu-latest
     timeout-minutes: 10

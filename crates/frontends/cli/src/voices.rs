@@ -168,26 +168,33 @@ fn render_json(voices: &[Voice], installed: &HashSet<String>) -> String {
             "speakers": voice.num_speakers,
             "bytes": voice.total_bytes(),
             "installed": installed.contains(&voice.key),
+            "supported": voice.unsupported_phoneme_type().is_none(),
         })
     });
     serde_json::Value::Array(rows.collect()).to_string()
+}
+
+fn table_marks(voice: &Voice, installed: &HashSet<String>) -> String {
+    [
+        (installed.contains(&voice.key), "\tinstalled"),
+        (voice.unsupported_phoneme_type().is_some(), "\tunsupported"),
+    ]
+    .into_iter()
+    .filter_map(|(applies, mark)| applies.then_some(mark))
+    .collect()
 }
 
 fn render_table(voices: &[Voice], installed: &HashSet<String>) -> String {
     voices
         .iter()
         .map(|voice| {
-            let mark = if installed.contains(&voice.key) {
-                "\tinstalled"
-            } else {
-                ""
-            };
             format!(
-                "{}\t{}\t{}\t{}{mark}",
+                "{}\t{}\t{}\t{}{}",
                 printable(&voice.key),
                 printable(&voice.language.code),
                 printable(&voice.quality),
-                size_label(voice.total_bytes())
+                size_label(voice.total_bytes()),
+                table_marks(voice, installed)
             )
         })
         .collect::<Vec<_>>()
@@ -426,12 +433,53 @@ mod tests {
             },
             quality: "low\nfake\trow".into(),
             num_speakers: 1,
+            phoneme_type: None,
             files: Vec::new(),
         };
         assert_eq!(
             render_table(&[voice], &HashSet::new()),
             "k\tku\\u{1b}[2J\tlow\\nfake\\trow\t0 KiB"
         );
+    }
+
+    fn listed(key: &str, phoneme_type: Option<&str>) -> Voice {
+        Voice {
+            key: key.into(),
+            name: "n".into(),
+            language: dengjen_voices::Language {
+                code: "st".into(),
+                family: String::new(),
+                name_english: String::new(),
+                name_native: String::new(),
+                country_english: String::new(),
+            },
+            quality: "low".into(),
+            num_speakers: 1,
+            phoneme_type: phoneme_type.map(str::to_owned),
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_unsupported_voice_is_marked_in_both_list_formats() {
+        let voices = [
+            listed("a", Some("rules")),
+            listed("b", None),
+            listed("c", Some("rules")),
+        ];
+        let installed = HashSet::from(["c".to_owned()]);
+
+        assert_eq!(
+            render_table(&voices, &installed),
+            "a\tst\tlow\t0 KiB\tunsupported\n\
+             b\tst\tlow\t0 KiB\n\
+             c\tst\tlow\t0 KiB\tinstalled\tunsupported"
+        );
+        let rows: serde_json::Value =
+            serde_json::from_str(&render_json(&voices, &installed)).unwrap();
+        assert_eq!(rows[0]["supported"], false);
+        assert_eq!(rows[1]["supported"], true);
+        assert_eq!(rows[2]["supported"], false);
     }
 
     #[test]

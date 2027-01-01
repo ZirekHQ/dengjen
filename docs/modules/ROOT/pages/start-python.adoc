@@ -144,8 +144,9 @@ exits 1. Messages from the example:
 
 * Missing manifest: `Failed to load resource: Failed to read model config: ...`
 * Unknown speaker: `no speaker named 'nope'`
-* eSpeak data not found, which happens when `DENGJEN_ESPEAKNG_DATA_DIRECTORY` points at a directory without
-  `espeak-ng-data`, or on 2.0.3 without the workaround:
+* `DENGJEN_ESPEAKNG_DATA_DIRECTORY` points at a directory without usable `espeak-ng-data`:
+  `... Failed to initialize eSpeak-ng: no usable data in ...`
+* eSpeak data not found, which happens on 2.0.3 without the workaround:
   `Failed to phonemize given text using espeak-ng ... Failed to initialize eSpeak-ng`
 
 == Next steps

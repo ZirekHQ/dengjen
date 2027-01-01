@@ -27,7 +27,7 @@ pub fn init_runtime(dll_dir: &Path) -> Result<(), String> {
     RUNTIME
         .get_or_init(|| {
             #[cfg(feature = "espeak")]
-            dengjen_espeak_phonemizer::set_data_directory(dll_dir.to_path_buf());
+            set_espeak_directory(dll_dir)?;
             let environment = ort_builder(dll_dir)?
                 .with_name("dengjen-sapi")
                 .with_execution_providers([ort::ep::CPU::default().build()])
@@ -36,6 +36,13 @@ pub fn init_runtime(dll_dir: &Path) -> Result<(), String> {
             dengjen_tts_core::install_environment(environment).map_err(|error| error.to_string())
         })
         .clone()
+}
+
+#[cfg(feature = "espeak")]
+fn set_espeak_directory(dll_dir: &Path) -> Result<(), String> {
+    dengjen_espeak_phonemizer::set_data_directory(dll_dir.to_path_buf())
+        .then_some(())
+        .ok_or_else(|| "eSpeak-ng started before its data directory was set".to_owned())
 }
 
 #[cfg(feature = "ort-dylib")]

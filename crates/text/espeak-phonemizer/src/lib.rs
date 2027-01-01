@@ -4,15 +4,17 @@
 )]
 
 mod espeakng;
+mod narrow_path;
 
 use ffi_support::FfiStr;
+use narrow_path::narrow_path;
 use once_cell::sync::Lazy;
 use std::env;
 use std::error::Error;
 use std::ffi;
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub type ESpeakResult<T> = Result<T, ESpeakError>;
@@ -25,17 +27,16 @@ const CLAUSE_TYPE_SENTENCE: i32 = 0x00080000;
 
 const DENGJEN_ESPEAKNG_DATA_DIRECTORY: &str = "DENGJEN_ESPEAKNG_DATA_DIRECTORY";
 
-/// Prefix of the error message [`init_espeakng`] produces when eSpeak-ng's own
-/// initialization call fails. Callers that need to detect "eSpeak-ng data is
-/// unavailable" match on this constant, not on a copy of the string.
+/// Prefix of each error message returned when the data directory is refused
+/// or eSpeak-ng's own initialization call fails. Callers that need to detect
+/// these errors match on this constant, not on a copy of the string.
 pub const ESPEAKNG_INIT_FAILURE_MARKER: &str = "Failed to initialize eSpeak-ng";
 
 /// Returns whether a test that failed with `message` may skip: eSpeak-ng failed to initialize
-/// and `DENGJEN_ESPEAKNG_DATA_DIRECTORY` is unset.
+/// and `DENGJEN_ESPEAKNG_DATA_DIRECTORY` is unset or empty.
 #[doc(hidden)]
 pub fn test_may_skip_without_data(message: &str) -> bool {
-    message.contains(ESPEAKNG_INIT_FAILURE_MARKER)
-        && env::var_os(DENGJEN_ESPEAKNG_DATA_DIRECTORY).is_none()
+    message.contains(ESPEAKNG_INIT_FAILURE_MARKER) && data_directory_variable().is_none()
 }
 
 #[derive(Debug, Clone)]
@@ -55,7 +56,8 @@ static ESPEAK_LOCK: Mutex<()> = Mutex::new(());
 
 static ESPEAKNG_DATA_PATH: Mutex<Option<CString>> = Mutex::new(None);
 
-static DATA_DIRECTORY_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+/// Initialization stores `None` here when nothing was set, so a later set fails.
+static DATA_DIRECTORY_OVERRIDE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Sets the directory that holds `espeak-ng-data`, ahead of the environment variable and the
 /// executable's directory.
@@ -63,9 +65,14 @@ static DATA_DIRECTORY_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 /// A library loaded into someone else's process, such as a SAPI5 voice DLL, cannot rely on
 /// either: the executable is the host application and setting an environment variable would leak
 /// into the host. Call this before the first phonemization; eSpeak-ng reads the path once.
-/// Returns `false` when a directory was already set.
+/// Initialization fails when eSpeak-ng would read its data from anywhere else.
+/// That check does not cover files that eSpeak-ng opens later: on Windows, a later switch of the
+/// C runtime to a UTF-8 locale can make a non-ASCII `path` name a different directory.
+/// Returns `false`, and changes nothing, when a directory was already set or initialization has
+/// started.
+#[must_use = "`false` means eSpeak-ng does not use this directory"]
 pub fn set_data_directory(path: PathBuf) -> bool {
-    DATA_DIRECTORY_OVERRIDE.set(path).is_ok()
+    DATA_DIRECTORY_OVERRIDE.set(Some(path)).is_ok()
 }
 
 /// Returns the version of the linked eSpeak NG library. Needs no data directory and does not
@@ -83,26 +90,96 @@ pub fn library_version() -> Option<String> {
 
 type ESpeakLock<'a> = std::sync::MutexGuard<'a, ()>;
 
-fn resolve_data_directory() -> Option<CString> {
-    let base = match (
-        DATA_DIRECTORY_OVERRIDE.get(),
-        env::var(DENGJEN_ESPEAKNG_DATA_DIRECTORY),
-    ) {
-        (Some(set), _) => set.clone(),
-        (None, Ok(configured)) => PathBuf::from(configured),
-        (None, Err(_)) => env::current_exe().ok()?.parent()?.to_path_buf(),
-    };
-    if !base.join("espeak-ng-data").exists() {
-        return None;
+/// Where eSpeak NG gets its data from, in order of precedence.
+enum DataSource {
+    Set(PathBuf),
+    Variable(PathBuf),
+    Automatic,
+}
+
+impl DataSource {
+    fn select(set_directory: Option<&Path>) -> Self {
+        match (set_directory, data_directory_variable()) {
+            (Some(directory), _) => Self::Set(directory.to_path_buf()),
+            (None, Some(directory)) => Self::Variable(directory.into()),
+            (None, None) => Self::Automatic,
+        }
     }
-    CString::new(base.display().to_string()).ok()
+
+    /// The path to start eSpeak NG with; `None` leaves the lookup to eSpeak NG. Fails when a
+    /// directory that the caller or the user chose cannot be used, or when eSpeak NG cannot read
+    /// the path of the data beside the executable.
+    fn data_path(&self) -> ESpeakResult<Option<CString>> {
+        match self {
+            Self::Set(directory) => require_data_in(directory, "set_data_directory").map(Some),
+            Self::Variable(directory) => {
+                require_data_in(directory, DENGJEN_ESPEAKNG_DATA_DIRECTORY).map(Some)
+            }
+            Self::Automatic => executable_data_directory(),
+        }
+    }
+}
+
+/// The value of `DENGJEN_ESPEAKNG_DATA_DIRECTORY`; an empty value counts as unset.
+fn data_directory_variable() -> Option<OsString> {
+    env::var_os(DENGJEN_ESPEAKNG_DATA_DIRECTORY).filter(|value| !value.is_empty())
+}
+
+/// The executable's directory when it holds `espeak-ng-data`. Fails when eSpeak NG cannot read
+/// that directory's path.
+fn executable_data_directory() -> ESpeakResult<Option<CString>> {
+    env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|directory| directory.join("espeak-ng-data").exists())
+        .map(|directory| readable_path(directory, "the executable's directory"))
+        .transpose()
+}
+
+/// `directory` as eSpeak NG reads it. The error names `origin`, which says where it comes from.
+fn readable_path(directory: &Path, origin: &str) -> ESpeakResult<CString> {
+    narrow_path(directory).map_err(|reason| {
+        let shown = directory.display();
+        ESpeakError(format!(
+            "{ESPEAKNG_INIT_FAILURE_MARKER}: the path `{shown}` {reason} ({origin})"
+        ))
+    })
+}
+
+/// The data directory eSpeak NG selects for `data_path`. Loads nothing.
+fn selected_data_path(data_path: &ffi::CStr) -> Option<CString> {
+    let mut selected: *const ffi::c_char = std::ptr::null();
+    // SAFETY: `data_path` is NUL-terminated and is copied into eSpeak NG's own buffer.
+    // Only the `ESPEAKNG_INIT` `Lazy`, which runs once, writes that buffer.
+    unsafe { espeakng::espeak_ng_InitializePath(data_path.as_ptr()) };
+    // SAFETY: `selected` is a valid out-pointer for the address of that NUL-terminated buffer.
+    unsafe { espeakng::espeak_Info(&mut selected) };
+    // SAFETY: the buffer is static, and `espeak_Initialize` rewrites it only after this copy.
+    (!selected.is_null()).then(|| unsafe { ffi::CStr::from_ptr(selected) }.to_owned())
+}
+
+/// `directory`, which `source` names, as eSpeak NG reads it. Fails when eSpeak NG would select
+/// data outside it, or when it holds no phoneme table. Loads nothing.
+fn require_data_in(directory: &Path, source: &str) -> ESpeakResult<CString> {
+    let shown = directory.display();
+    let data_path = readable_path(directory, &format!("set by `{source}`"))?;
+    let expected = [data_path.to_bytes(), b"/espeak-ng-data"].concat();
+    let selected = selected_data_path(&data_path).is_some_and(|path| path.to_bytes() == expected);
+    if selected && directory.join("espeak-ng-data/phontab").is_file() {
+        return Ok(data_path);
+    }
+    Err(ESpeakError(format!(
+        "{ESPEAKNG_INIT_FAILURE_MARKER}: no usable data in `{shown}` (set by `{source}`)"
+    )))
 }
 
 fn init_espeakng() -> ESpeakResult<()> {
     let mut data_path = ESPEAKNG_DATA_PATH
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *data_path = resolve_data_directory();
+    let set_directory = DATA_DIRECTORY_OVERRIDE.get_or_init(|| None).as_deref();
+    *data_path = DataSource::select(set_directory).data_path()?;
     let data_path_ptr = data_path
         .as_ref()
         .map_or(std::ptr::null(), |path| path.as_ptr());

@@ -10,8 +10,8 @@ export using the same 3/4-input tensor convention (phoneme ids, lengths, scales,
 speaker id) can be loaded by writing a matching `.onnx.json` manifest with
 `"model_type": "vits"`. The minimal required fields are `audio` (sample rate), `inference`
 (`noise_scale`/`length_scale`/`noise_w`), and `phoneme_id_map` (the symbol vocabulary);
-`phoneme_type` selects the phonemizer (`espeak` is the default if omitted, and needs an
-`espeak.voice` entry — `text`, `hebrew`, and `pinyin` don't).
+`phoneme_type` selects the phonemizer (`espeak` is the default if omitted; `espeak` and `edeng` need
+an `espeak.voice` entry — `text`, `hebrew`, and `pinyin` don't).
 
 A https://github.com/myshell-ai/MeloTTS[MeloTTS] voice — its own VITS-derived ONNX export, with
 a `tones` tensor alongside phone ids — is loaded with `"model_type": "melotts"`. The required
@@ -80,7 +80,10 @@ dengjen voices remove ku_TR-berfin_renas-medium
 dengjen voices refresh                # re-download the catalogue, print the voice count
 ----
 
-Results go to stdout, with installed voices marked (`installed` in the table, `"installed": true` in JSON); progress and errors go to stderr. Exit codes: `0` success, `1` error, `2`
+Results go to stdout, with installed voices marked (`installed` in the table, `"installed": true` in JSON); progress and errors go to stderr. A voice whose
+xref:phonemizers.adoc#unsupported-types[phoneme type] Dengjen does not support is marked too
+(`unsupported` in the table, `"supported": false` in JSON), and its install fails before any
+download. The mark needs a catalogue that names the type. Exit codes: `0` success, `1` error, `2`
 another install or removal of the same voice is running. Override the locations with
 `--voices-dir`, `--catalogue-url` and `--files-base-url` (accepted before or after the subcommand; `speak` also takes `--voices-dir`), or the `DENGJEN_VOICES_DIR`,
 `DENGJEN_CATALOGUE_URL` and `DENGJEN_FILES_BASE_URL` environment variables. Ctrl-C stops an

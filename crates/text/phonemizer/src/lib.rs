@@ -16,7 +16,8 @@ pub use dengjen_espeak_phonemizer as espeak;
 /// Languages that eDeng phonemizes instead of eSpeak NG, named by eSpeak NG voice code. Each one
 /// needs its eDeng pack loaded in `edeng_phonemes`. Adding a language changes the phonemes of
 /// every voice that follows this table, so a voice trained on eSpeak NG's phonemes must be
-/// retrained first.
+/// retrained first. A caller that passes [`Backend::Edeng`] to [`phonemize`] needs the pack but no
+/// entry here.
 pub const EDENG_LANGUAGES: &[&str] = &[
     #[cfg(feature = "kurmanji")]
     "ku",

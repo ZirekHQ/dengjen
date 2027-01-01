@@ -462,11 +462,11 @@ jobs:
           	if !ok {
           		return ""
           	}
-          	dir := filepath.Join(filepath.Dir(file), "espeak-ng-data")
+          	dir := filepath.Dir(file)
           	if !filepath.IsAbs(dir) {
           		return ""
           	}
-          	if _, err := os.Stat(dir); err != nil {
+          	if _, err := os.Stat(filepath.Join(dir, "espeak-ng-data", "phontab")); err != nil {
           		return ""
           	}
           	return dir
@@ -479,7 +479,7 @@ jobs:
           import "os"
 
           func init() {
-          	if _, set := os.LookupEnv("DENGJEN_ESPEAKNG_DATA_DIRECTORY"); set {
+          	if os.Getenv("DENGJEN_ESPEAKNG_DATA_DIRECTORY") != "" {
           		return
           	}
           	if dir := defaultEspeakDataDir(); dir != "" {
@@ -653,10 +653,19 @@ jobs:
           package main
 
           import (
+          	"os"
+          	"path/filepath"
           	"testing"
 
           	dengjen "${NEEDS_ASSEMBLE_AND_PUSH_OUTPUTS_MODULE_PATH}"
           )
+
+          func TestModuleSelectsItsData(t *testing.T) {
+          	dir := os.Getenv("DENGJEN_ESPEAKNG_DATA_DIRECTORY")
+          	if _, err := os.Stat(filepath.Join(dir, "espeak-ng-data", "phontab")); dir == "" || err != nil {
+          		t.Fatalf("no eSpeak NG data in %q: %v", dir, err)
+          	}
+          }
 
           func TestModuleResolves(t *testing.T) {
           	params := dengjen.SynthesisParams{Mode: dengjen.SynthModeLazy, Rate: 10, Volume: 100, Pitch: 50}

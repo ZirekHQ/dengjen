@@ -58,6 +58,14 @@ voices/piper/<key>/<key>.onnx
 voices/piper/<key>/<key>.onnx.json
 ```
 
+The voice reads eSpeak-ng data only from the `espeak-ng-data` folder beside the DLL. When that
+folder has no usable data, the voice does not use the data of an eSpeak-ng installation.
+A voice in a language that eSpeak-ng phonemizes needs a DLL folder path whose
+characters all exist in the system code page, such as `ê` in the Western one. An application that
+sets a UTF-8 C runtime locale shared with the DLL needs a path with only ASCII characters, unless
+the system code page is UTF-8. The voice checks the locale only when eSpeak-ng starts. It does not
+detect a later switch to a UTF-8 locale, which can make eSpeak-ng open a different directory.
+
 ## Registering
 
 - `regsvr32 dengjen_sapi.dll` from an elevated prompt registers every voice under `voices` for all
@@ -68,6 +76,24 @@ voices/piper/<key>/<key>.onnx.json
   voices directory, and `kurdish=<policy>`.
 
 Use the 64-bit `regsvr32` in `C:\Windows\System32`.
+
+Every account loads a machine-wide voice, so only administrators may be able to change it.
+Registration for all accounts fails unless the DLL's folder and the voices folder meet this rule:
+
+- Administrators (local, or the domain or enterprise administrators of any domain), SYSTEM or TrustedInstaller own them and everything inside.
+- No other account can change them, or rename or replace a folder above them.
+- No other account gets write access to files or folders that are added to them later.
+- They contain no links, such as junctions or symbolic links.
+- They are on a fixed drive of this computer, not a network, removable or disc drive. Windows
+  reports many external USB disks as fixed, so do not register from one.
+
+The DLL folder itself, or a `voices=` folder outside it, can be a link: registration stores the folder it
+points to. A link at `voices` inside the DLL folder is refused.
+
+A folder under `C:\Program Files` normally meets the rule. Use `/n /i:user` for other folders.
+A refused registration fails with `0x80070005`. To see the folder and account that cause it,
+set `DENGJEN_SAPI_LOG` to a file path before you run `regsvr32`.
+If an earlier version registered the voice from another folder, run `regsvr32 /u` and register again.
 
 ### The Kurdish language ID
 

@@ -47,6 +47,26 @@ fn rule216_phoneme_types_are_lowercase_names_and_default_to_espeak() {
 }
 
 #[test]
+fn an_unsupported_phoneme_type_is_named_in_the_error() {
+    let mut value = minimal();
+    value["phoneme_type"] = json!("rules");
+    let error = serde_json::from_value::<ModelConfig>(value).err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "the voice needs the phoneme type `rules`, which Dengjen does not support"
+    );
+}
+
+#[test]
+fn every_listed_phoneme_type_name_parses_to_a_different_type() {
+    let parsed: Vec<PhonemeType> = PhonemeType::names()
+        .map(|name| serde_json::from_value(json!(name)).unwrap())
+        .collect();
+    assert_eq!(parsed.len(), 7);
+    assert!((1..parsed.len()).all(|i| !parsed[..i].contains(&parsed[i])));
+}
+
+#[test]
 fn rule033_the_synthesis_constant_names_and_type_defaults() {
     assert_eq!(
         [NOISE_SCALE, LENGTH_SCALE, NOISE_W],

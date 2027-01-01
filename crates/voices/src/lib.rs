@@ -23,7 +23,7 @@ mod store;
 pub mod transport;
 mod validate;
 
-pub use catalogue::{Catalogue, Language, Voice, VoiceFile};
+pub use catalogue::{Catalogue, Language, Voice, VoiceFile, PIPER_PHONEME_TYPES};
 pub use digest::Digest;
 pub use error::{VoiceError, VoiceResult};
 pub use layout::{

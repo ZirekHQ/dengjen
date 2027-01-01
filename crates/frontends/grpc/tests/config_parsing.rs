@@ -530,6 +530,14 @@ fn rule245_voice_store_errors_map_to_client_categories() {
             "The voice catalogue is older than the one already downloaded",
         ),
         (
+            VoiceError::UnsupportedPhonemeType {
+                key: "k".into(),
+                phoneme_type: "rules".into(),
+            },
+            Code::FailedPrecondition,
+            "Voice k needs the phoneme type `rules`, which Dengjen does not support",
+        ),
+        (
             VoiceError::Network("/secret".into()),
             Code::Unavailable,
             "Could not reach the voice server",

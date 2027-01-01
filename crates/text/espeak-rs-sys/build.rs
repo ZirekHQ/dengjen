@@ -90,7 +90,7 @@ pub(crate) fn parse_source_lock(text: &str) -> Result<SourceLock, String> {
 }
 
 pub(crate) fn source_url(commit: &str) -> String {
-    format!("https://github.com/espeak-ng/espeak-ng/archive/{commit}.tar.gz")
+    format!("https://github.com/austek/espeak-ng/archive/{commit}.tar.gz")
 }
 
 /// Checks the tar stream inside a gzip archive. GitHub does not promise stable gzip bytes for
@@ -385,9 +385,52 @@ pub(crate) fn is_below_a_symlink(relative: &Path, symlinks: &HashSet<PathBuf>) -
         .any(|ancestor| symlinks.contains(ancestor))
 }
 
-fn unpack_stripped(archive: &[u8], dst: &Path) -> std::io::Result<()> {
-    let invalid = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+/// Copies the file that the symlink at `relative` points to into the place of the symlink.
+/// `link` resolves against the directory of `relative` and must have passed `entry_is_safe`.
+/// Errors if `link` does not lead to an existing regular file.
+pub(crate) fn copy_link_target(root: &Path, relative: &Path, link: &Path) -> std::io::Result<()> {
+    let copy = root.join(relative);
+    let dir = copy.parent().unwrap_or(root);
+    std::fs::create_dir_all(dir)?;
+    let source = dir.join(link);
+    if !source.is_file() {
+        return Err(invalid_archive(format!(
+            "symlink {} does not point to a file in the archive: {}",
+            relative.display(),
+            link.display()
+        )));
+    }
+    std::fs::copy(source, copy).map(drop)
+}
+
+fn invalid_archive(message: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SymlinkMode {
+    Create,
+    Copy,
+}
+
+impl SymlinkMode {
+    /// Windows lets only administrators and Developer Mode users create a symlink.
+    fn for_host() -> Self {
+        if cfg!(windows) {
+            Self::Copy
+        } else {
+            Self::Create
+        }
+    }
+}
+
+pub(crate) fn unpack_stripped(
+    archive: &[u8],
+    dst: &Path,
+    symlink_mode: SymlinkMode,
+) -> std::io::Result<()> {
     let mut symlinks = HashSet::new();
+    let mut links_to_copy = Vec::new();
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     for entry in tar.entries()? {
         let mut entry = entry?;
@@ -396,15 +439,19 @@ fn unpack_stripped(archive: &[u8], dst: &Path) -> std::io::Result<()> {
         };
         let kind = entry.header().entry_type();
         let link = entry.link_name()?.map(|l| l.into_owned());
-        entry_is_safe(kind, &relative, link.as_deref()).map_err(invalid)?;
+        entry_is_safe(kind, &relative, link.as_deref()).map_err(invalid_archive)?;
         if is_below_a_symlink(&relative, &symlinks) {
-            return Err(invalid(format!(
+            return Err(invalid_archive(format!(
                 "{} is below a symlink in the archive",
                 relative.display()
             )));
         }
-        if kind.is_symlink() {
+        if let Some(link) = link.filter(|_| kind.is_symlink()) {
             symlinks.insert(relative.clone());
+            if symlink_mode == SymlinkMode::Copy {
+                links_to_copy.push((relative, link));
+                continue;
+            }
         }
         let target = dst.join(relative);
         if let Some(dir) = target.parent() {
@@ -415,7 +462,9 @@ fn unpack_stripped(archive: &[u8], dst: &Path) -> std::io::Result<()> {
         entry.set_preserve_mtime(false);
         entry.unpack(&target)?;
     }
-    Ok(())
+    links_to_copy
+        .iter()
+        .try_for_each(|(relative, link)| copy_link_target(dst, relative, link))
 }
 
 pub(crate) fn extract_tar_gz(archive: &[u8], dst: &Path) {
@@ -438,7 +487,7 @@ pub(crate) fn extract_tar_gz(archive: &[u8], dst: &Path) {
     );
 
     std::fs::create_dir_all(&tmp_dst).expect("Failed to create extraction temp directory");
-    if let Err(e) = unpack_stripped(archive, &tmp_dst) {
+    if let Err(e) = unpack_stripped(archive, &tmp_dst, SymlinkMode::for_host()) {
         let _ = std::fs::remove_dir_all(&tmp_dst);
         panic!("failed to unpack the espeak-ng archive: {e}");
     }

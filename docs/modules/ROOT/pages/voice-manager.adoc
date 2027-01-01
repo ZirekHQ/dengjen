@@ -66,6 +66,23 @@ A catalogue is rejected whole when a file has no digest or a malformed one, when
 files, or when a path is unsafe or has a segment over 255 bytes. The same holds when two files of one
 voice share a name, or when a file is named `voice.json` or like the partial download of another file.
 
+[#unsupported-voices]
+== Unsupported voices
+
+A catalogue entry can name the `phoneme_type` of its voice. From version 6.0.1, a voice whose type
+Dengjen does not support is listed, but its install fails before any download. The error names the
+type: `VoiceError::UnsupportedPhonemeType` in Rust, `VOICES_ERR_UNSUPPORTED_PHONEME_TYPE` in C and
+`FAILED_PRECONDITION` over gRPC. An earlier version downloads the voice and fails when it loads it.
+
+The check knows only the phoneme types of Piper voices, whatever the model type of the catalogue. In a
+catalogue for another model type, leave `phoneme_type` out.
+
+The check does not apply to an entry without `phoneme_type`; an unsupported voice then fails when it
+is loaded.
+The check also does not look at the Cargo features of the build. A catalogue is rejected whole when
+a `phoneme_type` is not 1 to 32 characters from `a-z`, `0-9`, `_` and `-`. See
+xref:phonemizers.adoc#unsupported-types[the unsupported types].
+
 == Interrupted installs
 
 A cancelled or interrupted install keeps its partial and already verified files under

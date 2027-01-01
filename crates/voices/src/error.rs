@@ -19,6 +19,11 @@ pub enum VoiceError {
     Cancelled,
     Busy(String),
     NotInstalled(String),
+    /// The catalogue names a phoneme type that Dengjen cannot produce for this voice.
+    UnsupportedPhonemeType {
+        key: String,
+        phoneme_type: String,
+    },
     Io(PathBuf, io::ErrorKind),
 }
 
@@ -63,6 +68,10 @@ impl fmt::Display for VoiceError {
             Self::Cancelled => f.write_str("cancelled"),
             Self::Busy(key) => write!(f, "voice {key} is being changed by another call"),
             Self::NotInstalled(key) => write!(f, "voice not installed: {key}"),
+            Self::UnsupportedPhonemeType { key, phoneme_type } => write!(
+                f,
+                "voice {key} needs the phoneme type `{phoneme_type}`, which Dengjen does not support"
+            ),
             Self::Io(path, kind) => write!(f, "{kind} on {}", path.display()),
         }
     }
@@ -110,6 +119,13 @@ mod tests {
             (
                 VoiceError::NotInstalled("ku".into()),
                 "voice not installed: ku",
+            ),
+            (
+                VoiceError::UnsupportedPhonemeType {
+                    key: "st".into(),
+                    phoneme_type: "rules".into(),
+                },
+                "voice st needs the phoneme type `rules`, which Dengjen does not support",
             ),
             (
                 VoiceError::Io(path, io::ErrorKind::NotFound),

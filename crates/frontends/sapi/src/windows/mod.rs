@@ -5,6 +5,7 @@
 //! frames. `DllMain`, `DllGetClassObject` and `DllCanUnloadNow` do only trivial work and are not
 //! guarded.
 
+mod acl;
 mod factory;
 mod registry;
 mod site;
@@ -37,7 +38,13 @@ pub(crate) fn guard<T>(body: impl FnOnce() -> windows_core::Result<T>) -> window
 }
 
 fn hresult(result: windows_core::Result<()>) -> HRESULT {
-    result.map_or_else(|error| error.code(), |()| S_OK)
+    result.map_or_else(
+        |error| {
+            crate::log::line(|| format!("failed: {error}"));
+            error.code()
+        },
+        |()| S_OK,
+    )
 }
 
 /// The full path of this DLL, wherever the host loaded it from.

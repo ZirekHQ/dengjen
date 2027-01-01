@@ -1,6 +1,7 @@
 //! Catalogue parsing and validation (RULE-101, RULE-103, RULE-083) and `Digest` (RULE-102).
 mod common;
 
+use dengjen_stt::catalogue::CATALOGUE;
 use dengjen_voices::{Catalogue, Digest, Language, Voice, VoiceError, VoiceFile};
 use serde_json::{json, Value};
 use std::io::ErrorKind;
@@ -501,9 +502,57 @@ fn rule085_total_bytes_saturates_instead_of_overflowing() {
         },
         quality: "low".into(),
         num_speakers: 0,
+        phoneme_type: None,
         files: vec![file(u64::MAX), file(5)],
     };
     assert_eq!(voice.total_bytes(), u64::MAX);
+}
+
+fn with_phoneme_type(phoneme_type: Value) -> Vec<u8> {
+    let mut list = voice_json("v", "v", json!({"a/b.onnx": sha_entry(1)}));
+    list["v"]["phoneme_type"] = phoneme_type;
+    bytes(&list)
+}
+
+#[test]
+fn the_phoneme_type_is_left_out_of_json_when_the_list_has_none() {
+    let json_of = |list: &[u8]| {
+        let catalogue = Catalogue::from_slice(list).unwrap();
+        serde_json::to_value(catalogue.get("v").unwrap()).unwrap()
+    };
+    let without = json_of(&with_file("a/b.onnx", sha_entry(1)));
+    assert!(without.get("phoneme_type").is_none());
+    assert_eq!(
+        json_of(&with_phoneme_type(json!("rules")))["phoneme_type"],
+        "rules"
+    );
+}
+
+#[test]
+fn an_invalid_phoneme_type_refuses_the_list() {
+    let too_long = "a".repeat(33);
+    for value in [
+        json!(5),
+        json!(""),
+        json!("Rules"),
+        json!("a\u{1b}[2J"),
+        json!(too_long),
+    ] {
+        let error = parse_err(&with_phoneme_type(value.clone()));
+        assert!(matches!(error, VoiceError::CatalogueParse(_)), "{value}");
+    }
+    let longest = json!("az09_-".repeat(6)[..32]);
+    assert!(Catalogue::from_slice(&with_phoneme_type(longest)).is_ok());
+}
+
+#[test]
+fn speech_models_have_no_phoneme_type() {
+    let catalogue = Catalogue::speech_models(CATALOGUE).unwrap();
+    let voices = catalogue.by_language(None);
+    assert!(!voices.is_empty());
+    assert!(voices
+        .iter()
+        .all(|voice| voice.unsupported_phoneme_type().is_none()));
 }
 
 #[test]
