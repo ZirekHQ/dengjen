@@ -4,7 +4,7 @@ use std::ffi::{c_void, OsStr, OsString};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL};
 use windows::Win32::Security::Authorization::{
@@ -50,9 +50,15 @@ impl Drop for Local {
     }
 }
 
-fn sid_string(sid: PSID) -> io::Result<String> {
+/// The text form of `sid`; a null one is an error.
+///
+/// # Safety
+///
+/// `sid` must be null or point to a valid security identifier.
+unsafe fn sid_string(sid: PSID) -> io::Result<String> {
     let mut text = PWSTR::null();
-    // SAFETY: `sid` points into a live security descriptor and `text` is a valid out-pointer.
+    // SAFETY: `sid` is null, which Windows refuses, or valid per this function's contract, and
+    // `text` is a valid out-pointer.
     unsafe { ConvertSidToStringSidW(sid, &mut text) }?;
     let _owned = Local(text.0.cast());
     // SAFETY: on success `text` is a NUL-terminated string that `_owned` keeps alive.
@@ -68,11 +74,11 @@ unsafe fn grant(acl: *const ACL, index: u32) -> io::Result<Option<Grant>> {
     let mut entry = ptr::null_mut();
     // SAFETY: `acl` is valid per this function's contract and `entry` is a valid out-pointer.
     unsafe { GetAce(acl, index, &mut entry) }?;
-    if entry.is_null() {
-        return Err(io::Error::other("Windows returned no permission entry"));
-    }
-    // SAFETY: `entry` is not null, and every entry `GetAce` returns starts with an `ACE_HEADER`.
-    let header = unsafe { *entry.cast::<ACE_HEADER>() };
+    let entry = NonNull::new(entry)
+        .ok_or_else(|| io::Error::other("Windows returned no permission entry"))?;
+    // SAFETY: on success `entry` is a DWORD-aligned entry inside the valid `acl`, and every entry
+    // starts with an `ACE_HEADER`.
+    let header = unsafe { entry.cast::<ACE_HEADER>().read() };
     if DENIED.contains(&header.AceType) {
         return Ok(None);
     }
@@ -80,10 +86,11 @@ unsafe fn grant(acl: *const ACL, index: u32) -> io::Result<Option<Grant>> {
         let kind = header.AceType;
         return Err(io::Error::other(format!("unknown permission type {kind}")));
     }
-    let allowed = entry.cast::<ACCESS_ALLOWED_ACE>();
+    let allowed = entry.cast::<ACCESS_ALLOWED_ACE>().as_ptr();
     // SAFETY: both allow types share `ACCESS_ALLOWED_ACE`'s layout, with the SID at `SidStart`.
     let (mask, sid) = unsafe { ((*allowed).Mask, ptr::addr_of_mut!((*allowed).SidStart)) };
-    let sid = sid_string(PSID(sid.cast()))?;
+    // SAFETY: an allow entry of the valid `acl` holds a valid security identifier at `SidStart`.
+    let sid = unsafe { sid_string(PSID(sid.cast())) }?;
     let inherit_only = header.AceFlags & INHERIT_ONLY != 0;
     Ok(Some(Grant {
         sid,
@@ -137,6 +144,7 @@ pub(super) fn read(path: &Path) -> io::Result<Permissions> {
     let _owned = Local(descriptor.0);
     // SAFETY: on success `acl` is null or points into `descriptor`, which `_owned` keeps alive.
     let grants = unsafe { grants(acl) }?;
-    let owner = sid_string(owner)?;
+    // SAFETY: on success `owner` is null or points into `descriptor`, which `_owned` keeps alive.
+    let owner = unsafe { sid_string(owner) }?;
     Ok(Permissions { owner, grants })
 }
