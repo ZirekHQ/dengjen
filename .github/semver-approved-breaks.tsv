@@ -3,3 +3,6 @@
 # crate	lint	item	pull request
 # In the release baseline, the C header declared neither the _internal_* symbols nor DengjenFFIError, whose fields and constructors were private. The v5.1.0 library still exported the _internal_* symbols; no binding used them.
 dengjen-tts-grpc	enum_variant_added	variant AuthConfigError:TooShort	#933
+dengjen-espeak-phonemizer	function_must_use_added	function dengjen_espeak_phonemizer::set_data_directory	#934
+dengjen-voices	constructible_struct_adds_field	field Voice.phoneme_type	#934
+dengjen-voices	enum_variant_added	variant VoiceError:UnsupportedPhonemeType	#934
