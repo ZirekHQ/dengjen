@@ -6,11 +6,10 @@ use crate::phone_sequence::{sentence_to_text, PhoneIds};
 use crate::phonemize::Phonemizer;
 use crate::synth_config::MeloSynthesisConfig;
 use dengjen_tts_core::{
-    lock_ignoring_poison, Audio, AudioInfo, DengjenAudioResult, DengjenError, DengjenModel,
-    DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
+    lock_ignoring_poison, Audio, AudioInfo, ConfinedFolder, DengjenAudioResult, DengjenError,
+    DengjenModel, DengjenResult, Phonemes, SynthesisConfig, UnknownSymbol,
 };
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Mutex;
 
 pub(crate) struct MeloTtsModel {
@@ -25,8 +24,8 @@ pub(crate) struct MeloTtsModel {
 
 impl MeloTtsModel {
     /// Loads the files of `config`, which must be inside `folder`.
-    pub(crate) fn load(config: MeloVoiceConfig, folder: &Path) -> DengjenResult<Self> {
-        let phonemizer = Phonemizer::load(config.phonemizer)?;
+    pub(crate) fn load(config: MeloVoiceConfig, folder: &ConfinedFolder) -> DengjenResult<Self> {
+        let phonemizer = Phonemizer::load(config.phonemizer, folder)?;
         let network = MeloNetwork::load(folder, &config.model_path)?;
         let phone_ids = PhoneIds::new(config.phone_id_map, config.tone_id_map);
         warn_about_missing_symbols(&phone_ids);

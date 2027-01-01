@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dengjen_tts_core::{DengjenModel, DengjenResult};
+use dengjen_tts_core::{ConfinedFolder, DengjenModel, DengjenResult};
 #[cfg(feature = "piper")]
 use dengjen_voice_loader::load_piper_voice;
-use dengjen_voice_loader::load_voice;
+use dengjen_voice_loader::{load_voice, load_voice_from_config};
 
 type Loaded = DengjenResult<Arc<dyn DengjenModel + Send + Sync>>;
 
@@ -88,6 +88,35 @@ fn the_piper_only_loader_rejects_other_backends_even_when_they_are_built_in() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn the_given_config_bytes_are_loaded_not_the_file_on_disk() {
+    for model_type in ["piper", "kokoro", "melotts", "bark"] {
+        let contents = format!(r#"{{"model_type": "{model_type}"}}"#);
+        let (_dir, path) = config(&contents);
+        let from_file = error_of(load_voice(&path));
+        std::fs::write(&path, "replaced after the check").unwrap();
+        let folder = ConfinedFolder::containing(&path);
+        let from_bytes = load_voice_from_config(&folder, "config.json", contents.as_bytes());
+        assert_eq!(error_of(from_bytes), from_file);
+    }
+}
+
+#[test]
+fn a_config_name_below_the_folder_is_rejected() {
+    let contents = r#"{"model_type": "piper"}"#;
+    let (dir, _path) = config(contents);
+    let folder = ConfinedFolder::new(dir.path());
+    let error = error_of(load_voice_from_config(
+        &folder,
+        "nested/config.json",
+        contents.as_bytes(),
+    ));
+    assert!(
+        error.contains("must be a single file name, got `nested/config.json`"),
+        "{error}"
+    );
 }
 
 #[test]

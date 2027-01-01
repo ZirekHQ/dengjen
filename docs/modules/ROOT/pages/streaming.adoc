@@ -49,10 +49,13 @@ modes, because the rate and pitch processor depends on how its input is split.
 
 `dengjen-tts-grpc` serves `DengjenGrpc` (`crates/frontends/grpc/proto/dengjen_grpc.proto`) over
 `tonic`. It refuses to start without a bearer token in `DENGJEN_GRPC_AUTH_TOKEN`, which every call
-must send as `authorization: Bearer <token>`. Start it with:
+must send as `authorization: Bearer <token>`. A token needs TLS: set `DENGJEN_GRPC_TLS_CERT` and
+`DENGJEN_GRPC_TLS_KEY` to a key pair, created as on xref:start-grpc.adoc[the gRPC page]. Start it with:
 
 [source,sh]
 ----
+export DENGJEN_GRPC_TLS_CERT=/path/to/dengjen-cert.pem
+export DENGJEN_GRPC_TLS_KEY=/path/to/dengjen-key.pem
 export DENGJEN_GRPC_AUTH_TOKEN="$(openssl rand -hex 32)"
 cargo run --release -p dengjen-tts-grpc
 ----
@@ -70,7 +73,9 @@ without parsing log output.
   again with the same path returns the already-loaded voice's descriptor instead of reloading.
 . `GetVoiceInfo(VoiceRef\{voice_key})` / `GetSynthesisOptions` / `SetSynthesisOptions` inspect or
   adjust a loaded voice's default synthesis settings (`speaker`, `length_scale`, `noise_scale`,
-  `noise_w`, plus a free-form `parameters` map for backend-specific knobs).
+  `noise_w`, plus a free-form `parameters` map for backend-specific knobs). `length_scale` must be
+  greater than 0 and at most 10, the noise scales (also `noise_scale_w`) 0 to 10, and every value
+  finite; otherwise the call returns `INVALID_ARGUMENT` and changes nothing.
 . `SynthesizeUtterance(SynthesisRequest)` returns a `stream SynthesisChunk` of raw 16-bit
   little-endian PCM at the voice's sample rate, mono, with no header (`audio_bytes` plus a
   computed `real_time_factor`).
@@ -104,7 +109,7 @@ environment, so the token stays out of the process list:
 [source,sh]
 ----
 cd crates/frontends/grpc/proto
-grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+grpcurl -cacert "$DENGJEN_GRPC_TLS_CERT" -import-path . -proto dengjen_grpc.proto \
     -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{}' 127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetDengjenVersion
 ----
@@ -122,7 +127,7 @@ Calling any RPC that needs a loaded voice before one exists returns a clear `Not
 
 [source,sh]
 ----
-grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+grpcurl -cacert "$DENGJEN_GRPC_TLS_CERT" -import-path . -proto dengjen_grpc.proto \
     -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"voice_key": "missing"}' 127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetVoiceInfo
 ----
@@ -135,16 +140,17 @@ ERROR:
 ----
 
 Loading a real voice and synthesizing needs a Piper/Kokoro/MeloTTS voice manifest on disk (see
-xref:usage.adoc[Usage] for where to get one), then follows the same shape:
+xref:usage.adoc[Usage] for where to get one), in a directory the server allows (see
+xref:start-grpc.adoc[the gRPC page] on `DENGJEN_GRPC_VOICE_ROOTS`), then follows the same shape:
 
 [source,sh]
 ----
-grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+grpcurl -cacert "$DENGJEN_GRPC_TLS_CERT" -import-path . -proto dengjen_grpc.proto \
     -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"path": "/path/to/en_US-lessac-medium.onnx.json"}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/LoadVoice
 
-grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+grpcurl -cacert "$DENGJEN_GRPC_TLS_CERT" -import-path . -proto dengjen_grpc.proto \
     -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' \
     -d '{"voice_key": "<voice_key from LoadVoice>", "text": "Hello world"}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/SynthesizeUtterance

@@ -255,6 +255,70 @@ async fn rule041_unknown_speaker_is_ignored_and_known_speaker_is_applied() {
 }
 
 #[tokio::test]
+async fn a_non_finite_or_out_of_range_value_is_refused_and_nothing_changes() {
+    let svc = service(Limits::default());
+    register_model(&svc, "k", Arc::new(configurable())).unwrap();
+    let range = |name: &str| format!("`{name}` must be greater than 0 and at most 10");
+    let noise = |name: &str| format!("`{name}` must be between 0 and 10");
+    let cases = [
+        ("length_scale", 0.0, range("length_scale")),
+        ("length_scale", 10.5, range("length_scale")),
+        ("noise_scale", -0.1, noise("noise_scale")),
+        ("noise_w", 1e6, noise("noise_w")),
+        ("noise_scale_w", f32::INFINITY, noise("noise_scale_w")),
+        (
+            "custom",
+            f32::NAN,
+            "`custom` must be a finite number".to_string(),
+        ),
+    ];
+    for (name, value, message) in cases {
+        let options = grpc::SynthesisSettings {
+            parameters: HashMap::from([(name.to_string(), value)]),
+            ..Default::default()
+        };
+        let status = svc
+            .set_synthesis_options(set_req("k", Some(options)))
+            .await
+            .unwrap_err();
+        assert_eq!(status.code(), Code::InvalidArgument, "{name}={value}");
+        assert!(status.message().ends_with(&message), "{}", status.message());
+    }
+    let named = grpc::SynthesisSettings {
+        length_scale: Some(f32::INFINITY),
+        ..Default::default()
+    };
+    let status = svc
+        .set_synthesis_options(set_req("k", Some(named)))
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::InvalidArgument);
+    let current = svc.voice("k").unwrap().get_fallback_synthesis_config();
+    assert!(current.unwrap().unwrap().parameters.is_empty());
+}
+
+#[tokio::test]
+async fn scales_on_their_limits_are_accepted() {
+    let svc = service(Limits::default());
+    register_model(&svc, "k", Arc::new(configurable())).unwrap();
+    let options = grpc::SynthesisSettings {
+        length_scale: Some(10.0),
+        noise_scale: Some(0.0),
+        noise_w: Some(10.0),
+        ..Default::default()
+    };
+    let out = svc
+        .set_synthesis_options(set_req("k", Some(options)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        (out.length_scale, out.noise_scale, out.noise_w),
+        (Some(10.0), Some(0.0), Some(10.0))
+    );
+}
+
+#[tokio::test]
 async fn rule041_set_without_options_is_invalid_argument_and_unknown_voice_not_found() {
     let svc = service(Limits::default());
     let status = svc

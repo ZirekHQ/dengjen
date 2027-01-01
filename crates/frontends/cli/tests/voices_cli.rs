@@ -123,6 +123,21 @@ fn dengjen(dir: &std::path::Path, base: &str) -> Command {
 }
 
 #[test]
+fn help_does_not_print_the_urls_from_the_environment() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    let help = dengjen(tmp.path(), "http://user:hunter2@127.0.0.1")
+        .arg("--help")
+        .output()
+        .unwrap();
+
+    let shown = String::from_utf8_lossy(&help.stdout);
+    assert!(shown.contains("DENGJEN_CATALOGUE_URL"), "{shown}");
+    assert!(shown.contains("DENGJEN_FILES_BASE_URL"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+#[test]
 fn install_list_json_and_remove_round_trip() {
     let base = serve_fixture();
     let tmp = tempfile::tempdir().unwrap();

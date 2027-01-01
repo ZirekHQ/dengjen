@@ -181,9 +181,9 @@ fn run(
         let ended = match step {
             Step::Speak(utterance) => {
                 crate::log::line(|| {
-                    let text: String = utterance.text.chars().take(40).collect();
                     format!(
-                        "step: speak {text:?} ({} chars)",
+                        "step: speak {:?} ({} chars)",
+                        preview(&utterance.text),
                         utterance.text.chars().count()
                     )
                 });
@@ -195,7 +195,7 @@ fn run(
                 output.write(&vec![0; samples])?
             }
             Step::Bookmark { name } => {
-                crate::log::line(|| format!("step: bookmark {name:?}"));
+                crate::log::line(|| format!("step: bookmark {:?}", preview(name)));
                 site.add_events(&[Event::Bookmark {
                     audio_offset: output.written,
                     name: name.clone(),
@@ -210,6 +210,11 @@ fn run(
         };
     }
     Ok(Outcome::Completed)
+}
+
+/// The part of a caller's text that the log may hold.
+fn preview(text: &str) -> String {
+    text.chars().take(40).collect()
 }
 
 /// Synthesizes one sentence, queues its word and sentence events, and writes its audio.
@@ -231,7 +236,7 @@ fn speak_utterance(
         crate::english::Respelled::unchanged(&utterance.text)
     };
     if *spoken.text != *utterance.text {
-        crate::log::line(|| format!("respelled: {:?}", spoken.text));
+        crate::log::line(|| format!("respelled: {:?}", preview(&spoken.text)));
     }
     let samples = match synthesize(&spoken.text, prosody, synth, site)? {
         Synthesized::Audio(samples) => samples,
@@ -396,6 +401,12 @@ pub fn bytes_taken(offered: u32, reported: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_preview_of_a_text_stops_at_40_characters() {
+        assert_eq!(preview(&"î".repeat(41)), "î".repeat(40));
+        assert_eq!(preview("short"), "short");
+    }
 
     #[test]
     fn a_successful_write_with_no_count_took_the_whole_buffer() {

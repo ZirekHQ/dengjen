@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use crate::backend::{Audio, Backend, Chunks};
 use crate::input::Input;
+use crate::log_text::escaped;
 use crate::protocol::Interrupt;
 use crate::reply::{self, Replies};
 use crate::settings::Settings;
@@ -57,7 +58,7 @@ impl<'a, W: Write> Player<'a, W> {
     /// Reports the message as begun and stopped. Speech Dispatcher drops a refused message without
     /// telling the client, and a client that waits for the end would then wait forever.
     pub(crate) fn fail(mut self, error: &str) -> io::Result<()> {
-        eprintln!("sd_dengjen: {error}");
+        eprintln!("sd_dengjen: {}", escaped(error));
         self.begin()?;
         self.replies.line(reply::STOPPED)
     }

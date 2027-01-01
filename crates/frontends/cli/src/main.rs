@@ -5,6 +5,7 @@
 )]
 
 mod speak;
+mod terminal;
 mod voices;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
         Command::Speak(args) => match speak::run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("error: {error:#}");
+                eprintln!("error: {}", terminal::printable(&format!("{error:#}")));
                 ExitCode::from(1)
             }
         },

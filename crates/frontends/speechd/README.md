@@ -15,6 +15,8 @@ Build, install and configure it with the Speech Dispatcher module guide in the d
   `dengjen voices install ku_TR-berfin_renas-medium`; the next message uses it without a restart.
 - `DENGJEN_VOICES_DIR` names the voices directory. Without it, the module uses the dengjen
   directory in the user's data directory.
+- A voice directory is used only when its name is a valid voice key, such as
+  `ku_TR-berfin_renas-medium`. A name with a space or a line break is skipped.
 - One message, or one block of settings, can hold 1 MiB. A longer message is reported as stopped.
 - A message that fails partway is reported as stopped, and the reason goes to the module's log.
 

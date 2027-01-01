@@ -8,11 +8,11 @@ use crate::phonemize::{phonemize_dispatch, PhonemeEngines};
 use crate::synth_config::PiperSynthesisConfig;
 use dengjen_phonemizer::Backend;
 use dengjen_tts_core::{
-    read_ignoring_poison, write_ignoring_poison, AudioInfo, DengjenError, DengjenResult, Phonemes,
+    read_ignoring_poison, write_ignoring_poison, AudioInfo, ConfinedFolder, DengjenError,
+    DengjenResult, Phonemes,
 };
 use ort::session::SessionInputValue;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::RwLock;
 
 pub(crate) struct Voice {
@@ -23,13 +23,13 @@ pub(crate) struct Voice {
 }
 
 impl Voice {
-    /// Loads the phonemizer engines that `config` needs; paths in it are relative to `config_path`.
+    /// Loads the phonemizer engines that `config` needs; paths in it are relative to `folder`.
     pub(crate) fn load(
         config: ModelConfig,
-        config_path: &Path,
+        folder: &ConfinedFolder,
         records_prosody: bool,
     ) -> DengjenResult<Self> {
-        let engines = PhonemeEngines::load(&config, config_path, records_prosody)?;
+        let engines = PhonemeEngines::load(&config, folder, records_prosody)?;
         Ok(Self::with_engines(config, engines))
     }
 

@@ -192,23 +192,24 @@ fn rule203_plain_http_to_a_remote_host_is_refused_before_connecting() {
 
 #[test]
 fn rule203_lookalike_and_non_http_urls_are_refused_with_the_exact_message() {
+    // Each URL with the form the message shows, which leaves out any user information.
     let urls = [
-        "http://127.0.0.1.evil.com/x",
-        "http://127.0.0.1@evil.com/x",
-        "http://localhost.evil.com/x",
-        "http://[::1]evil.com/x",
-        "http://[::1/x",
-        "http://evil.com\\@127.0.0.1/x",
-        "ftp://localhost/x",
-        "file:///etc/passwd",
-        "",
+        ("http://127.0.0.1.evil.com/x", "http://127.0.0.1.evil.com/x"),
+        ("http://127.0.0.1@evil.com/x", "http://evil.com/x"),
+        ("http://localhost.evil.com/x", "http://localhost.evil.com/x"),
+        ("http://[::1]evil.com/x", "http://[::1]evil.com/x"),
+        ("http://[::1/x", "http://[::1/x"),
+        ("http://evil.com\\@127.0.0.1/x", "http://127.0.0.1/x"),
+        ("ftp://localhost/x", "ftp://localhost/x"),
+        ("file:///etc/passwd", "file:///etc/passwd"),
+        ("", ""),
     ];
-    for url in urls {
+    for (url, shown) in urls {
         let result = UreqTransport::new().get(url, None).map(|_| ());
         assert_eq!(
             result,
             Err(VoiceError::Network(format!(
-                "refusing non-HTTPS URL: {url}"
+                "refusing non-HTTPS URL: {shown}"
             ))),
             "{url}"
         );

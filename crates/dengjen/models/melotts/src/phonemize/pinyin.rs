@@ -9,16 +9,15 @@ pub(super) use enabled::PinyinPhonemizer;
 mod enabled {
     use crate::phone_sequence::{PhoneTone, NO_TONE};
     use dengjen_pinyin_phonemizer::{
-        create_pinyin_engine, text_to_pinyin_tokens, PinyinEngine, PinyinToken,
+        create_pinyin_engine_in, text_to_pinyin_tokens, PinyinEngine, PinyinToken,
     };
-    use dengjen_tts_core::DengjenResult;
-    use std::path::Path;
+    use dengjen_tts_core::{ConfinedFolder, DengjenResult};
 
     pub(crate) struct PinyinPhonemizer(PinyinEngine);
 
     impl PinyinPhonemizer {
-        pub(crate) fn load(model_dir: &Path) -> DengjenResult<Self> {
-            create_pinyin_engine(model_dir).map(Self)
+        pub(crate) fn load(folder: &ConfinedFolder) -> DengjenResult<Self> {
+            create_pinyin_engine_in(folder).map(Self)
         }
 
         pub(crate) fn sentences(&self, text: &str) -> DengjenResult<Vec<Vec<PhoneTone>>> {
@@ -52,15 +51,14 @@ mod enabled {
 #[cfg(not(feature = "pinyin"))]
 mod disabled {
     use crate::phone_sequence::PhoneTone;
-    use dengjen_tts_core::{DengjenError, DengjenResult};
+    use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenResult};
     use std::convert::Infallible;
-    use std::path::Path;
 
     /// Cannot be created without the `pinyin` feature.
     pub(crate) struct PinyinPhonemizer(Infallible);
 
     impl PinyinPhonemizer {
-        pub(crate) fn load(_model_dir: &Path) -> DengjenResult<Self> {
+        pub(crate) fn load(_folder: &ConfinedFolder) -> DengjenResult<Self> {
             Err(DengjenError::PhonemizationError(
                 "MeloTTS pinyin phonemization requires the `pinyin` feature, but it is disabled"
                     .to_string(),

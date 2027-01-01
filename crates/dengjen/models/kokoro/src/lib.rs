@@ -17,7 +17,7 @@ mod vocab;
 mod voice_files;
 mod voice_style;
 
-use dengjen_tts_core::{DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenModel, DengjenResult};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -46,7 +46,35 @@ pub use voice_style::VoiceStyles;
     err
 )]
 pub fn from_config_path(config_path: &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config = load_config(config_path)?;
-    let folder = config::voice_folder(config_path);
+    let folder = ConfinedFolder::containing(config_path);
+    load_files(load_config(config_path)?, &folder)
+}
+
+/// [`from_config_path`] for the config file `config_name` in `folder`, already read into `config`.
+/// The config is not opened again, and every other file of the voice is read through `folder`.
+///
+/// # Errors
+///
+/// Returns the same errors as [`from_config_path`], and rejects a `config_name` that is not a single
+/// file name.
+#[tracing::instrument(
+    target = "dengjen_tts_kokoro",
+    skip_all,
+    fields(config_path = %folder.path().join(config_name).display()),
+    err
+)]
+pub fn from_config_bytes(
+    folder: &ConfinedFolder,
+    config_name: &str,
+    config: &[u8],
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
+    let config_path = config_path_in(folder, config_name)?;
+    load_files(config::parse_config(&config_path, config)?, folder)
+}
+
+fn load_files(
+    config: KokoroVoiceConfig,
+    folder: &ConfinedFolder,
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
     Ok(Arc::new(KokoroModel::from_voice_folder(config, folder)?))
 }

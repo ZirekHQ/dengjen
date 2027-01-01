@@ -6,9 +6,8 @@ use crate::config::{ModelConfig, PhonemeType};
 use dengjen_phonemizer::Backend;
 #[cfg(any(test, not(feature = "kurmanji")))]
 use dengjen_tts_core::DengjenError;
-use dengjen_tts_core::{DengjenResult, Phonemes};
+use dengjen_tts_core::{ConfinedFolder, DengjenResult, Phonemes};
 use std::collections::HashMap;
-use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 
 mod hebrew;
@@ -43,15 +42,15 @@ pub(crate) struct PhonemeEngines {
 impl PhonemeEngines {
     pub(crate) fn load(
         config: &ModelConfig,
-        config_path: &Path,
+        folder: &ConfinedFolder,
         records_prosody: bool,
     ) -> DengjenResult<Self> {
         Ok(Self {
             #[cfg(feature = "espeak")]
             tashkeel: Tashkeel::load(config)?,
-            hebrew: Hebrew::load(config, config_path)?,
-            pinyin: Pinyin::load(config, config_path)?,
-            openjtalk: Openjtalk::load(config, config_path, records_prosody)?,
+            hebrew: Hebrew::load(config, folder)?,
+            pinyin: Pinyin::load(config, folder)?,
+            openjtalk: Openjtalk::load(config, records_prosody)?,
         })
     }
 
@@ -192,7 +191,7 @@ mod tests {
             espeak: crate::config::ESpeakConfig { voice: "ar".into() },
             ..Default::default()
         };
-        let engines = PhonemeEngines::load(&config, Path::new("voice.onnx.json"), false).unwrap();
+        let engines = PhonemeEngines::load(&config, &ConfinedFolder::new(""), false).unwrap();
         // The pattern is exhaustive, so a diacritizer field breaks the build.
         let PhonemeEngines {
             hebrew: _,

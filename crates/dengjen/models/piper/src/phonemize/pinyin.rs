@@ -9,14 +9,15 @@ pub(super) use enabled::Pinyin;
 mod enabled {
     use crate::config::{ModelConfig, PhonemeType};
     use dengjen_pinyin_phonemizer::PinyinEngine;
-    use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
-    use std::path::Path;
+    use dengjen_tts_core::{
+        subfolder_within, ConfinedFolder, DengjenError, DengjenResult, Phonemes,
+    };
 
     #[derive(Default)]
     pub(crate) struct Pinyin(Option<PinyinEngine>);
 
     impl Pinyin {
-        pub(crate) fn load(config: &ModelConfig, config_path: &Path) -> DengjenResult<Self> {
+        pub(crate) fn load(config: &ModelConfig, folder: &ConfinedFolder) -> DengjenResult<Self> {
             if config.phoneme_type != Some(PhonemeType::Pinyin) {
                 return Ok(Self(None));
             }
@@ -32,10 +33,8 @@ mod enabled {
                     "`pinyin_model_dir` is not valid UTF-8".to_string(),
                 )
             })?;
-            let voice_directory = config_path.parent().unwrap_or_else(|| Path::new(""));
-            let resolved_model_dir =
-                dengjen_tts_core::resolve_within(voice_directory, "pinyin_model_dir", relative)?;
-            dengjen_pinyin_phonemizer::create_pinyin_engine(&resolved_model_dir)
+            let model_folder = subfolder_within(folder, "pinyin_model_dir", relative)?;
+            dengjen_pinyin_phonemizer::create_pinyin_engine_in(&model_folder)
                 .map(|engine| Self(Some(engine)))
         }
 
@@ -55,7 +54,7 @@ mod enabled {
 mod tests {
     use super::Pinyin;
     use crate::config::ModelConfig;
-    use dengjen_tts_core::DengjenError;
+    use dengjen_tts_core::{ConfinedFolder, DengjenError};
     use std::path::Path;
 
     fn config(model_dir: &str) -> ModelConfig {
@@ -77,7 +76,7 @@ mod tests {
     #[test]
     fn a_model_dir_outside_the_voice_directory_is_rejected() {
         for value in ["/models/g2pw", "../g2pw"] {
-            let error = Pinyin::load(&config(value), Path::new("voice/config.json"))
+            let error = Pinyin::load(&config(value), &ConfinedFolder::new("voice"))
                 .err()
                 .unwrap();
             assert!(
@@ -89,7 +88,7 @@ mod tests {
 
     #[test]
     fn a_model_dir_inside_the_voice_directory_is_opened() {
-        let error = Pinyin::load(&config("g2pw"), Path::new("voice/config.json"))
+        let error = Pinyin::load(&config("g2pw"), &ConfinedFolder::new("voice"))
             .err()
             .unwrap();
         let first_table = Path::new("voice").join("g2pw").join("MONOPHONIC_CHARS.txt");
@@ -103,14 +102,13 @@ mod tests {
 #[cfg(not(feature = "pinyin"))]
 mod disabled {
     use crate::config::ModelConfig;
-    use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
-    use std::path::Path;
+    use dengjen_tts_core::{ConfinedFolder, DengjenError, DengjenResult, Phonemes};
 
     #[derive(Default)]
     pub(crate) struct Pinyin;
 
     impl Pinyin {
-        pub(crate) fn load(_config: &ModelConfig, _config_path: &Path) -> DengjenResult<Self> {
+        pub(crate) fn load(_config: &ModelConfig, _folder: &ConfinedFolder) -> DengjenResult<Self> {
             Ok(Self)
         }
 

@@ -8,6 +8,9 @@ use tonic::{Request, Status};
 pub const AUTH_TOKEN_VAR: &str = "DENGJEN_GRPC_AUTH_TOKEN";
 pub const ALLOW_UNAUTHENTICATED_VAR: &str = "DENGJEN_GRPC_ALLOW_UNAUTHENTICATED";
 
+/// The shortest token the server accepts.
+const MIN_TOKEN_CHARS: usize = 32;
+
 /// Requires `authorization: Bearer <token>` on every request unless the operator opted out.
 #[derive(Clone)]
 pub struct Authenticator {
@@ -27,6 +30,7 @@ impl fmt::Debug for Authenticator {
 pub enum AuthConfigError {
     NotUtf8(&'static str),
     NotVisibleAscii,
+    TooShort,
     MissingToken,
     InvalidOptOut,
 }
@@ -38,6 +42,10 @@ impl fmt::Display for AuthConfigError {
             Self::NotVisibleAscii => write!(
                 f,
                 "{AUTH_TOKEN_VAR} must contain only visible ASCII characters"
+            ),
+            Self::TooShort => write!(
+                f,
+                "{AUTH_TOKEN_VAR} must be at least {MIN_TOKEN_CHARS} characters"
             ),
             Self::MissingToken => write!(
                 f,
@@ -115,11 +123,18 @@ fn trimmed_value(
 
 fn configured_token(lookup: &Lookup<'_>) -> Result<Option<Arc<[u8]>>, AuthConfigError> {
     trimmed_value(lookup, AUTH_TOKEN_VAR)?
-        .map(|token| match token.bytes().all(|b| b.is_ascii_graphic()) {
-            true => Ok(Arc::from(token.into_bytes())),
-            false => Err(AuthConfigError::NotVisibleAscii),
-        })
+        .map(checked_token)
         .transpose()
+}
+
+fn checked_token(token: String) -> Result<Arc<[u8]>, AuthConfigError> {
+    if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(AuthConfigError::NotVisibleAscii);
+    }
+    if token.len() < MIN_TOKEN_CHARS {
+        return Err(AuthConfigError::TooShort);
+    }
+    Ok(Arc::from(token.into_bytes()))
 }
 
 fn opted_out(lookup: &Lookup<'_>) -> Result<bool, AuthConfigError> {

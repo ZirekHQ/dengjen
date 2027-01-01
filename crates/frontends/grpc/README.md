@@ -6,9 +6,26 @@ Serves the `DengjenGrpc` service defined in `proto/dengjen_grpc.proto` over `ton
 
 ## Authentication
 
-The server listens on `127.0.0.1` only, but any local process can reach that port, so it requires `authorization: Bearer <token>` metadata on every call, where the token is the value of `DENGJEN_GRPC_AUTH_TOKEN`. A missing or wrong token returns `UNAUTHENTICATED` with one fixed message. A client that spawns the server should generate a random token per launch, pass it in the server's environment and send it on every call. The check does not cover the `DENGJEN_GRPC_LISTENING` announcement line on stdout, which carries only the port.
+The server listens on `127.0.0.1` only, but any local process can reach that port, so it requires `authorization: Bearer <token>` metadata on every call, where the token is the value of `DENGJEN_GRPC_AUTH_TOKEN`. A missing or wrong token returns `UNAUTHENTICATED` with one fixed message. The token must have at least 32 characters; a shorter one is a startup error. A client that spawns the server should generate a random token per launch, pass it in the server's environment and send it on every call. The check does not cover the `DENGJEN_GRPC_LISTENING` announcement line on stdout, which carries only the port.
 
 With `DENGJEN_GRPC_AUTH_TOKEN` unset or blank the server refuses to start. Set `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1` to run it without authentication; it then logs a warning at startup. Any other non-blank value of that variable is a startup error, and a set token always wins over it.
+
+## TLS
+
+The token travels only over TLS. `DENGJEN_GRPC_TLS_CERT` and `DENGJEN_GRPC_TLS_KEY` name the server's certificate and private key, as PEM files. With both set, the server accepts TLS connections only. The client trusts that certificate, so give a self-signed one the names `localhost` and `127.0.0.1`. [The gRPC page](https://zirekhq.github.io/dengjen/next/start-grpc.html) shows how to create the pair.
+
+The server stops at startup when:
+
+- A token is set without the pair and without `DENGJEN_GRPC_TLS_EPHEMERAL=1`.
+- Only one of the two variables is set.
+- A file is unreadable or is not valid PEM, or the key does not match the certificate.
+- On Unix, the group or others can read the key file.
+
+With no token (`DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1`) and no TLS variable, the server serves plaintext.
+
+The server closes a connection that does not finish the TLS handshake within 10 seconds. It does not limit an idle connection after the handshake, or a plaintext one.
+
+A program that starts the server itself can set `DENGJEN_GRPC_TLS_EPHEMERAL=1` in place of the two files. The server then creates a self-signed certificate for `localhost` and `127.0.0.1` and keeps the private key in memory. Before the `DENGJEN_GRPC_LISTENING port=<port>` line, it prints `DENGJEN_GRPC_TLS_CERT_DER=<base64>` on stdout. The client trusts that certificate for this run only. The server accepts TLS connections only. It stops at startup when the value is not `1`, or when either file variable is also set.
 
 ## Startup
 
@@ -36,7 +53,7 @@ The server caps its resource use. Each cap reads an environment variable. An uns
 
 | Variable | Effect |
 | --- | --- |
-| `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. Unset or blank allows any path. An entry that is not an existing directory stops the server at startup. |
+| `DENGJEN_GRPC_VOICE_ROOTS` | Directories `LoadVoice` may read configs from, separated like `PATH` (`:` on Unix, `;` on Windows). A config outside them, or a symlink or `..` path that resolves outside them, is refused. On Windows, a device path, or a network path (`\\server\share`) on a share that holds none of them, is refused without contacting the server; a mapped drive or a local link to a share is resolved first. Name the server and share as in this list: an alias or IP address of the same server is refused. A path that contains a reserved device name, such as `NUL`, is refused too. Unset or blank allows only the voices directory: `DENGJEN_GRPC_VOICES_DIR` (unless `DENGJEN_GRPC_VOICES_MODEL_TYPE` is `stt`), else `DENGJEN_VOICES_DIR`, else `dengjen/voices` under the platform data directory. Setting this variable replaces that default; list the voices directory too to keep it. An entry that is not an existing directory stops the server at startup. |
 
 ## Synthesis from phonemes
 

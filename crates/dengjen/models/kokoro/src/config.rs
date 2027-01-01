@@ -37,7 +37,17 @@ pub struct KokoroVoiceConfig {
 /// - [`DengjenError::InvalidConfiguration`] if a path is empty or absolute, leaves the folder, or
 ///   cannot be inspected.
 pub fn load_config(config_path: &Path) -> DengjenResult<KokoroVoiceConfig> {
-    let manifest = read_manifest(config_path)?;
+    confine(read_manifest(config_path)?, config_path)
+}
+
+/// [`load_config`] for the already read contents of the config file at `config_path`.
+pub(crate) fn parse_config(config_path: &Path, config: &[u8]) -> DengjenResult<KokoroVoiceConfig> {
+    let manifest =
+        serde_json::from_slice(config).map_err(|cause| failure("parse", config_path, cause))?;
+    confine(manifest, config_path)
+}
+
+fn confine(manifest: RawKokoroVoiceConfig, config_path: &Path) -> DengjenResult<KokoroVoiceConfig> {
     if manifest.model_type != MODEL_TYPE {
         return Err(DengjenError::FailedToLoadResource(format!(
             "Expected model_type \"{MODEL_TYPE}\", got \"{}\"",

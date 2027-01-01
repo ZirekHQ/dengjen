@@ -48,6 +48,45 @@ fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
+/// `url` without its user information, query and fragment, which can hold credentials. User
+/// information that has no `:` and holds an unencoded `/`, `?` or `#` is not recognised: the part
+/// before that character stays, and so does the rest after a `/`.
+pub(crate) fn redacted(url: &str) -> String {
+    let separator = url
+        .find("://")
+        .filter(|&at| !url[..at].contains(['/', '?', '#', '@']));
+    let (scheme, rest) = match separator {
+        Some(at) => url.split_at(at + 3),
+        None => ("", url),
+    };
+    if password_holds_a_delimiter(rest) {
+        return format!("{scheme}[redacted]");
+    }
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    format!("{scheme}{host}{path}")
+}
+
+/// An unencoded `/`, `?` or `#` in a password ends the authority early, which leaves a `:` or `@`
+/// before it and the real `@` after it.
+fn password_holds_a_delimiter(rest: &str) -> bool {
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    authority.contains([':', '@']) && tail.contains('@')
+}
+
+fn redacted_urls(message: &str) -> String {
+    message
+        .split(' ')
+        .map(|word| match word.contains("://") {
+            true => redacted(word),
+            false => word.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Accepts HTTPS anywhere and plain HTTP only to this machine.
 fn check_url(url: &str) -> VoiceResult<()> {
     let allowed = url.starts_with("https://")
@@ -57,7 +96,7 @@ fn check_url(url: &str) -> VoiceResult<()> {
             .is_some_and(is_loopback);
     allowed
         .then_some(())
-        .ok_or_else(|| VoiceError::Network(format!("refusing non-HTTPS URL: {url}")))
+        .ok_or_else(|| VoiceError::Network(format!("refusing non-HTTPS URL: {}", redacted(url))))
 }
 
 /// The first byte and the total size of `bytes <first>-<last>/<total>`, each when it is a number.
@@ -175,7 +214,7 @@ impl Transport for UreqTransport {
     fn get(&self, url: &str, range_from: Option<u64>) -> VoiceResult<Response> {
         check_url(url)?;
         let response = request(self.agent_for(url), url, range_from)
-            .map_err(|error| VoiceError::Network(error.to_string()))?;
+            .map_err(|error| VoiceError::Network(redacted_urls(&error.to_string())))?;
         let status = response.status();
         let first = match status {
             StatusCode::OK => Some(0),
@@ -228,6 +267,54 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn a_redacted_url_keeps_only_the_scheme_host_and_path() {
+        for (url, shown) in [
+            (
+                "https://u:secret@host:8/a/b?token=secret#f",
+                "https://host:8/a/b",
+            ),
+            ("http://secret@host", "http://host"),
+            ("u:secret@host/a?secret", "host/a"),
+            ("u:secret@host/a?r=http://x", "host/a"),
+            ("https://host/a@b", "https://host/a@b"),
+        ] {
+            assert_eq!(redacted(url), shown, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_password_holding_a_url_delimiter_is_not_shown() {
+        for url in [
+            "https://u:pa/ss@host/a",
+            "https://u:pa?ss@host/a",
+            "https://u:pa#ss@host/a",
+            "https://u:p@ss/word@host/a",
+            "https://u:12/ss@host/a",
+        ] {
+            assert_eq!(redacted(url), "https://[redacted]", "{url}");
+        }
+    }
+
+    #[test]
+    fn every_url_in_a_message_is_redacted() {
+        assert_eq!(
+            redacted_urls("redirect to https://u:secret@cdn/x?sig=secret failed"),
+            "redirect to https://cdn/x failed"
+        );
+        assert_eq!(redacted_urls("io:  timed out"), "io:  timed out");
+    }
+
+    #[test]
+    fn a_refused_url_is_reported_without_its_credentials() {
+        assert_eq!(
+            check_url("http://u:secret@example.com/a?token=secret"),
+            Err(VoiceError::Network(
+                "refusing non-HTTPS URL: http://example.com/a".into()
+            ))
+        );
     }
 
     #[test]

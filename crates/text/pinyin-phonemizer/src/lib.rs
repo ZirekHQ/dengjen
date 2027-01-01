@@ -16,7 +16,7 @@ mod tokenize;
 pub use numbers::normalize_numbers;
 pub use syllable::PinyinToken;
 
-use dengjen_tts_core::{DengjenResult, Phonemes};
+use dengjen_tts_core::{ConfinedFolder, DengjenResult, Phonemes};
 use dictionary::Dictionary;
 use g2pw::G2pw;
 use std::path::Path;
@@ -31,6 +31,12 @@ pub struct PinyinEngine {
 
 /// Loads an engine from a directory of dictionary, tokenizer and model files.
 pub fn create_pinyin_engine(model_dir: &Path) -> DengjenResult<PinyinEngine> {
+    create_pinyin_engine_in(&ConfinedFolder::new(model_dir))
+}
+
+/// [`create_pinyin_engine`] for a directory that someone else can replace: every file is read
+/// through `model_dir`, which refuses links out of its folders.
+pub fn create_pinyin_engine_in(model_dir: &ConfinedFolder) -> DengjenResult<PinyinEngine> {
     let dictionary = Dictionary::load(model_dir)?;
     let model = G2pw::load(model_dir, dictionary.polyphonic_readings())?;
     let syllables = Syllables::load(model_dir)?;

@@ -10,7 +10,6 @@ use dengjen_tts_core::japanese::{
 };
 use dengjen_tts_core::{DengjenError, DengjenResult, Phonemes};
 use std::collections::HashMap;
-use std::path::Path;
 
 const SUBJECT: &str = "Japanese OpenJTalk voices";
 
@@ -28,11 +27,7 @@ pub(crate) struct Openjtalk {
 }
 
 impl Openjtalk {
-    pub(crate) fn load(
-        config: &ModelConfig,
-        _config_path: &Path,
-        records_prosody: bool,
-    ) -> DengjenResult<Self> {
+    pub(crate) fn load(config: &ModelConfig, records_prosody: bool) -> DengjenResult<Self> {
         if config.effective_phoneme_type() != PhonemeType::Openjtalk {
             return Ok(Self::default());
         }
@@ -129,9 +124,9 @@ mod tests {
             phoneme_id_map: vocab.clone(),
             ..Default::default()
         };
-        let plain_engine = Openjtalk::load(&config, Path::new("model.onnx.json"), false)
+        let plain_engine = Openjtalk::load(&config, false)
             .expect("DENGJEN_JA_DICT_DIR is set but Openjtalk::load failed");
-        let prosody_engine = Openjtalk::load(&config, Path::new("model.onnx.json"), true)
+        let prosody_engine = Openjtalk::load(&config, true)
             .expect("DENGJEN_JA_DICT_DIR is set but Openjtalk::load(records_prosody) failed");
 
         let strip_marks = |s: &str| -> String {

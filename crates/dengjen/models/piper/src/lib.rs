@@ -25,7 +25,8 @@ pub use one_shot::VitsModel;
 pub use streaming::VitsStreamingModel;
 pub use synth_config::PiperSynthesisConfig;
 
-use dengjen_tts_core::{DengjenError, DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenError, DengjenModel, DengjenResult};
+use model_files::load_session_in;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,18 +42,41 @@ use std::sync::Arc;
 /// not a supported VITS signature, or if a phonemizer the voice needs is not available.
 #[tracing::instrument(skip_all, fields(config_path = %config_path.display()), err)]
 pub fn from_config_path(config_path: &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config = ModelConfig::load(config_path)?;
+    let folder = ConfinedFolder::containing(config_path);
+    load_networks(ModelConfig::load(config_path)?, &folder, config_path)
+}
+
+/// [`from_config_path`] for the config file `config_name` in `folder`, already read into `config`.
+/// The config is not opened again, and every other file of the voice is read through `folder`.
+///
+/// # Errors
+///
+/// Returns the same errors as [`from_config_path`], and rejects a `config_name` that is not a single
+/// file name.
+#[tracing::instrument(skip_all, fields(config_path = %folder.path().join(config_name).display()), err)]
+pub fn from_config_bytes(
+    folder: &ConfinedFolder,
+    config_name: &str,
+    config: &[u8],
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
+    let config_path = config_path_in(folder, config_name)?;
+    load_networks(
+        ModelConfig::parse(&config_path, config)?,
+        folder,
+        &config_path,
+    )
+}
+
+fn load_networks(
+    config: ModelConfig,
+    folder: &ConfinedFolder,
+    config_path: &Path,
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
     if config.streaming.unwrap_or_default() {
-        return Ok(Arc::new(VitsStreamingModel::from_config(
-            config,
-            config_path,
-            &config_path.with_file_name("encoder.onnx"),
-            &config_path.with_file_name("decoder.onnx"),
-        )?));
+        return Ok(Arc::new(VitsStreamingModel::from_config(config, folder)?));
     }
-    let onnx_path = one_shot_network_path(config_path)?;
-    let model = VitsModel::from_config(config, config_path, &onnx_path)?;
-    Ok(Arc::new(model))
+    let session = load_session_in(folder, &one_shot_network_path(config_path)?)?;
+    Ok(Arc::new(VitsModel::from_config(config, folder, session)?))
 }
 
 fn one_shot_network_path(config_path: &Path) -> DengjenResult<PathBuf> {

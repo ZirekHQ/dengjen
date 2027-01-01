@@ -1,3 +1,4 @@
+use crate::terminal::{drives_terminal, printable};
 use clap::{Args, Subcommand};
 use dengjen_voices::{
     language_matches, resolve_voices_dir, Config, InstalledVoice, Progress, UreqTransport, Voice,
@@ -21,11 +22,21 @@ pub struct Location {
     #[arg(long, global = true)]
     speech_models: bool,
     /// Catalogue URL (default: the Piper catalogue; unused with --speech-models)
-    #[arg(long, env = "DENGJEN_CATALOGUE_URL", global = true)]
+    #[arg(
+        long,
+        env = "DENGJEN_CATALOGUE_URL",
+        hide_env_values = true,
+        global = true
+    )]
     catalogue_url: Option<String>,
     /// Base URL the catalogue's file paths resolve against
     /// (default: the Piper voices, or the speech model release)
-    #[arg(long, env = "DENGJEN_FILES_BASE_URL", global = true)]
+    #[arg(
+        long,
+        env = "DENGJEN_FILES_BASE_URL",
+        hide_env_values = true,
+        global = true
+    )]
     files_base_url: Option<String>,
 }
 
@@ -102,7 +113,26 @@ fn manager(location: &Location) -> Result<Manager, String> {
         .map_err(|error| error.to_string())
 }
 
+/// `json` with the characters that can drive the terminal written as JSON escapes, so the value it
+/// holds is unchanged.
+fn terminal_json(json: &str) -> String {
+    json.chars()
+        .map(|c| match drives_terminal(c) {
+            true => json_escape(c),
+            false => c.to_string(),
+        })
+        .collect()
+}
+
+fn json_escape(c: char) -> String {
+    c.encode_utf16(&mut [0; 2])
+        .iter()
+        .map(|unit| format!("\\u{unit:04x}"))
+        .collect()
+}
+
 fn damaged_line(key: &str, speech_models: bool) -> String {
+    let key = printable(key);
     let flag = if speech_models {
         "--speech-models "
     } else {
@@ -154,10 +184,25 @@ fn render_table(voices: &[Voice], installed: &HashSet<String>) -> String {
             };
             format!(
                 "{}\t{}\t{}\t{}{mark}",
-                voice.key,
-                voice.language.code,
-                voice.quality,
+                printable(&voice.key),
+                printable(&voice.language.code),
+                printable(&voice.quality),
                 size_label(voice.total_bytes())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_installed_table(voices: &[InstalledVoice]) -> String {
+    voices
+        .iter()
+        .map(|voice| {
+            format!(
+                "{}\t{}\t{}",
+                printable(&voice.key),
+                printable(&voice.language),
+                printable(&voice.description)
             )
         })
         .collect::<Vec<_>>()
@@ -201,7 +246,7 @@ fn install(manager: &Manager, key: &str) -> Result<(), VoiceError> {
 
 fn print_rows(json: bool, json_text: String, table_text: String) {
     match (json, table_text.is_empty()) {
-        (true, _) => println!("{json_text}"),
+        (true, _) => println!("{}", terminal_json(&json_text)),
         (false, false) => println!("{table_text}"),
         (false, true) => {}
     }
@@ -230,15 +275,10 @@ fn list_installed(
             "description": voice.description,
         })
     });
-    let table = voices
-        .iter()
-        .map(|voice| format!("{}\t{}\t{}", voice.key, voice.language, voice.description))
-        .collect::<Vec<_>>()
-        .join("\n");
     print_rows(
         json,
         serde_json::Value::Array(rows.collect()).to_string(),
-        table,
+        render_installed_table(&voices),
     );
     Ok(())
 }
@@ -284,7 +324,7 @@ fn dispatch(
 }
 
 fn fail(message: impl std::fmt::Display, code: u8) -> ExitCode {
-    eprintln!("error: {message}");
+    eprintln!("error: {}", printable(&message.to_string()));
     ExitCode::from(code)
 }
 
@@ -370,6 +410,88 @@ mod tests {
             damaged_line("m", true),
             "m: damaged (files missing); run `voices --speech-models install m` to repair it"
         );
+    }
+
+    #[test]
+    fn control_characters_in_catalogue_text_are_printed_escaped() {
+        let voice = Voice {
+            key: "k".into(),
+            name: "n".into(),
+            language: dengjen_voices::Language {
+                code: "ku\x1b[2J".into(),
+                family: String::new(),
+                name_english: String::new(),
+                name_native: String::new(),
+                country_english: String::new(),
+            },
+            quality: "low\nfake\trow".into(),
+            num_speakers: 1,
+            files: Vec::new(),
+        };
+        assert_eq!(
+            render_table(&[voice], &HashSet::new()),
+            "k\tku\\u{1b}[2J\tlow\\nfake\\trow\t0 KiB"
+        );
+    }
+
+    #[test]
+    fn control_characters_in_installed_voice_text_are_printed_escaped() {
+        let voice = InstalledVoice {
+            key: "k\r".into(),
+            model_type: "piper".into(),
+            name: "n".into(),
+            language: "ku".into(),
+            description: "\u{9b}31m Kurdî".into(),
+        };
+        assert_eq!(
+            render_installed_table(&[voice]),
+            "k\\r\tku\t\\u{9b}31m Kurdî"
+        );
+    }
+
+    #[test]
+    fn bidirectional_controls_are_printed_escaped() {
+        assert_eq!(
+            printable("a\u{202e}b\u{2066}c\u{200f}"),
+            "a\\u{202e}b\\u{2066}c\\u{200f}"
+        );
+    }
+
+    #[test]
+    fn invisible_characters_are_printed_escaped() {
+        let text = "a\u{ad}\u{180e}\u{200b}\u{2028}\u{2060}\u{feff}\u{fff9}\u{e0041}b";
+        assert_eq!(
+            printable(text),
+            r"a\u{ad}\u{180e}\u{200b}\u{2028}\u{2060}\u{feff}\u{fff9}\u{e0041}b"
+        );
+    }
+
+    #[test]
+    fn the_joiners_that_spelling_needs_are_printed_as_they_are() {
+        let text = "می\u{200c}خواهم क्\u{200d}ष";
+        assert_eq!(printable(text), text);
+    }
+
+    #[test]
+    fn json_escapes_a_character_above_ffff_as_a_surrogate_pair() {
+        let text = serde_json::json!(["a\u{e0041}"]).to_string();
+        let printed = terminal_json(&text);
+        assert_eq!(printed, r#"["a\udb40\udc41"]"#);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&printed).unwrap(),
+            ["a\u{e0041}"]
+        );
+    }
+
+    #[test]
+    fn json_escapes_the_characters_that_drive_a_terminal() {
+        let text = serde_json::json!(["a\u{7f}\u{9b}\u{202e}ê"]).to_string();
+        assert_eq!(terminal_json(&text), "[\"a\\u007f\\u009b\\u202eê\"]");
+    }
+
+    #[test]
+    fn a_damaged_key_is_printed_escaped() {
+        assert!(damaged_line("m\x07", false).starts_with("m\\u{7}: damaged"));
     }
 
     #[test]

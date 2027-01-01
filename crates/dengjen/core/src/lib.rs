@@ -19,15 +19,15 @@ pub mod japanese;
 mod network;
 mod synthesis_config;
 
-pub use config_path::resolve_within;
+pub use config_path::{config_path_in, resolve_within, subfolder_within};
 #[cfg(feature = "ort-providers")]
 pub use dengjen_core::{environment, execution_providers, install_environment, session_builder};
 pub use dengjen_core::{
-    lock_ignoring_poison, panic_message, read_ignoring_poison, write_ignoring_poison,
-    CancellationToken,
+    lock_ignoring_poison, panic_message, read_ignoring_poison, read_within, write_ignoring_poison,
+    CancellationToken, ConfinedFolder, ConfinedReadError,
 };
 #[cfg(feature = "ort-providers")]
-pub use network::{load_network, NetworkLoadError};
+pub use network::{load_network, load_network_in, NetworkLoadError};
 pub use synthesis_config::SynthesisConfig;
 
 pub type DengjenResult<T> = Result<T, DengjenError>;

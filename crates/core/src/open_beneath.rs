@@ -1,6 +1,6 @@
-//! Opening a file beneath a base directory (SEC-005). On Unix no symlink, swapped at any moment,
-//! leads the open outside it; elsewhere a narrow window remains. `Ok(None)` means the path
-//! leaves the base directory.
+//! Opening a file beneath a root directory and a chain of folders (SEC-005). On Unix no symlink,
+//! swapped at any moment, leads a folder out of the one before it, or the file out of the last
+//! folder; elsewhere a narrow window remains. `Ok(None)` means that a path leaves its directory.
 
 #[cfg(unix)]
 pub(crate) use unix::open_beneath;
@@ -26,6 +26,10 @@ mod unix {
     const PARENT: &str = "..";
     const CURRENT: &str = ".";
 
+    /// Lost swap races that one walk retries; one more fails the walk with `ELOOP`. A retry
+    /// follows no link, so it does not count towards [`MAX_LINK_HOPS`].
+    const MAX_RACE_RETRIES: u16 = 1000;
+
     /// The access a walk needs on a directory: search permission on Linux and Android,
     /// read permission elsewhere.
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -33,19 +37,23 @@ mod unix {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     const DIRECTORY_ACCESS: OFlags = OFlags::RDONLY;
 
-    /// Walks `relative` one component at a time from an open handle on `base_dir`, never letting
-    /// the kernel follow a symlink. A symlink is read and followed only while its target stays
-    /// beneath `base_dir`; an absolute target counts as beneath when one of its leading
-    /// directories is `base_dir` itself, under any name. The opened file must be a regular file.
-    pub(crate) fn open_beneath(base_dir: &Path, relative: &str) -> io::Result<Option<File>> {
-        let base_flags = DIRECTORY_ACCESS | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let base = openat(CWD, base_dir, base_flags, Mode::empty())?;
-        let mut walk = Walk {
-            base,
-            dirs: Vec::new(),
-            pending: VecDeque::new(),
-            hops: MAX_LINK_HOPS,
-        };
+    /// Walks each folder and then `relative`, one component at a time from an open handle on the
+    /// directory before it, never letting the kernel follow a symlink. A symlink is read and
+    /// followed only while its target stays beneath that directory; an absolute target counts as
+    /// beneath when one of its leading directories is the directory itself, under any name. The
+    /// opened file must be a regular file.
+    pub(crate) fn open_beneath(
+        root: &Path,
+        folders: &[String],
+        relative: &str,
+    ) -> io::Result<Option<File>> {
+        let mut walk = Walk::new(root)?;
+        for folder in folders {
+            match walk.into_directory(Path::new(folder))? {
+                Some(directory) => walk = Walk::beneath(directory),
+                None => return Ok(None),
+            }
+        }
         let relative = Path::new(relative);
         walk.push_front(relative, names_directory(relative));
         walk.run()
@@ -56,6 +64,7 @@ mod unix {
         dirs: Vec<OwnedFd>,
         pending: VecDeque<OsString>,
         hops: u8,
+        retries: u16,
     }
 
     enum Step {
@@ -65,15 +74,49 @@ mod unix {
     }
 
     impl Walk {
+        fn new(base_dir: &Path) -> io::Result<Self> {
+            let base_flags = DIRECTORY_ACCESS | OFlags::DIRECTORY | OFlags::CLOEXEC;
+            let base = openat(CWD, base_dir, base_flags, Mode::empty())?;
+            Ok(Self::beneath(base))
+        }
+
+        fn beneath(base: OwnedFd) -> Self {
+            Self {
+                base,
+                dirs: Vec::new(),
+                pending: VecDeque::new(),
+                hops: MAX_LINK_HOPS,
+                retries: MAX_RACE_RETRIES,
+            }
+        }
+
         fn run(&mut self) -> io::Result<Option<File>> {
+            match self.advance()? {
+                Step::Continue => Err(io::Error::from(Errno::ISDIR)),
+                Step::Escapes => Ok(None),
+                Step::Opened(fd) => regular_file(fd).map(Some),
+            }
+        }
+
+        /// Walks to the directory at `relative` and gives its handle.
+        fn into_directory(mut self, relative: &Path) -> io::Result<Option<OwnedFd>> {
+            self.push_front(relative, true);
+            match self.advance()? {
+                Step::Continue => Ok(Some(self.dirs.pop().unwrap_or(self.base))),
+                Step::Escapes => Ok(None),
+                Step::Opened(_) => Err(io::Error::from(Errno::NOTDIR)),
+            }
+        }
+
+        /// Steps until the walk ends. `Step::Continue` means that it ended at a directory.
+        fn advance(&mut self) -> io::Result<Step> {
             while let Some(name) = self.pending.pop_front() {
                 match self.step(&name)? {
                     Step::Continue => {}
-                    Step::Escapes => return Ok(None),
-                    Step::Opened(fd) => return regular_file(fd).map(Some),
+                    end => return Ok(end),
                 }
             }
-            Err(io::Error::from(Errno::ISDIR))
+            Ok(Step::Continue)
         }
 
         fn step(&mut self, name: &OsStr) -> io::Result<Step> {
@@ -113,7 +156,7 @@ mod unix {
                 Err(Errno::INVAL) if self.was_swapped(name, open_error) => return self.retry(name),
                 Err(_) => return Err(open_error.into()),
             };
-            self.use_hop()?;
+            self.hops = self.hops.checked_sub(1).ok_or(Errno::LOOP)?;
             let target = PathBuf::from(OsString::from_vec(target.into_bytes()));
             let as_directory = names_directory(&target);
             if !target.is_absolute() {
@@ -141,14 +184,9 @@ mod unix {
 
         /// Opens `name` again after it stopped being a symlink between the open and the link read.
         fn retry(&mut self, name: &OsStr) -> io::Result<Step> {
-            self.use_hop()?;
+            self.retries = self.retries.checked_sub(1).ok_or(Errno::LOOP)?;
             self.pending.push_front(name.to_os_string());
             Ok(Step::Continue)
-        }
-
-        fn use_hop(&mut self) -> io::Result<()> {
-            self.hops = self.hops.checked_sub(1).ok_or(Errno::LOOP)?;
-            Ok(())
         }
 
         fn below_base<'a>(&self, target: &'a Path) -> io::Result<Option<&'a Path>> {
@@ -211,6 +249,57 @@ mod unix {
             ))
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{Errno, Walk, MAX_LINK_HOPS};
+        use std::ffi::OsStr;
+        use std::fs;
+        use std::io::{self, Read};
+        use std::os::unix::fs::symlink;
+        use std::path::Path;
+
+        fn lose_races(walk: &mut Walk, name: &OsStr, count: u32) -> io::Result<()> {
+            (0..count).try_for_each(|_| {
+                walk.retry(name)?;
+                walk.pending.clear();
+                Ok(())
+            })
+        }
+
+        #[test]
+        fn sec005_lost_races_leave_every_link_hop_available() {
+            let base = tempfile::tempdir().unwrap();
+            fs::write(base.path().join("link0"), b"INSIDE").unwrap();
+            for hop in 1..=MAX_LINK_HOPS {
+                symlink(
+                    format!("link{}", hop - 1),
+                    base.path().join(format!("link{hop}")),
+                )
+                .unwrap();
+            }
+            let last = format!("link{MAX_LINK_HOPS}");
+            let mut walk = Walk::new(base.path()).unwrap();
+
+            lose_races(&mut walk, OsStr::new(&last), u32::from(MAX_LINK_HOPS) + 1).unwrap();
+            walk.push_front(Path::new(&last), false);
+
+            let mut content = Vec::new();
+            let mut file = walk.run().unwrap().unwrap();
+            file.read_to_end(&mut content).unwrap();
+            assert_eq!(content, b"INSIDE");
+        }
+
+        #[test]
+        fn sec005_races_that_never_end_stop_with_an_error() {
+            let base = tempfile::tempdir().unwrap();
+            let mut walk = Walk::new(base.path()).unwrap();
+
+            let error = lose_races(&mut walk, OsStr::new("model.bin"), 100_000).unwrap_err();
+
+            assert_eq!(Errno::from_io_error(&error), Some(Errno::LOOP));
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -219,21 +308,49 @@ mod portable {
     use same_file::Handle;
     use std::fs::{self, File};
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// Opens the file once, then accepts it only when the opened file is the file at the
-    /// canonical path beneath the canonical base. A swap between the canonical lookup and its
-    /// identity check is not ruled out on this platform.
-    pub(crate) fn open_beneath(base_dir: &Path, relative: &str) -> io::Result<Option<File>> {
-        let joined = match resolve_within(base_dir, relative) {
+    /// canonical path beneath the canonical chain of folders. A swap between the canonical
+    /// lookup and its identity check is not ruled out on this platform.
+    pub(crate) fn open_beneath(
+        root: &Path,
+        folders: &[String],
+        relative: &str,
+    ) -> io::Result<Option<File>> {
+        let Some(base) = canonical_folder(root, folders)? else {
+            return Ok(None);
+        };
+        let joined = match resolve_within(&base, relative) {
             Ok(joined) => joined,
             Err(ResolveWithinError::Unresolvable { source, .. }) => return Err(source),
             Err(ResolveWithinError::Escapes(_)) => return Ok(None),
         };
         let opened = Handle::from_file(File::open(joined)?)?;
-        if !opened_file_is_inside(base_dir, relative, &opened)? {
-            return Ok(None);
+        match canonical_folder(root, folders)? {
+            Some(base) if opened_file_is_inside(&base, relative, &opened)? => regular_file(&opened),
+            _ => Ok(None),
         }
+    }
+
+    /// The canonical path of the last folder, or `None` when a folder leaves the one before it.
+    fn canonical_folder(root: &Path, folders: &[String]) -> io::Result<Option<PathBuf>> {
+        let mut base = fs::canonicalize(root)?;
+        for folder in folders {
+            let next = canonical_beneath(&base, folder)?;
+            if !next.starts_with(&base) {
+                return Ok(None);
+            }
+            base = next;
+        }
+        Ok(Some(base))
+    }
+
+    fn canonical_beneath(base: &Path, relative: &str) -> io::Result<PathBuf> {
+        fs::canonicalize(lexically_confined(base, relative).map_err(io::Error::other)?)
+    }
+
+    fn regular_file(opened: &Handle) -> io::Result<Option<File>> {
         let file = opened.as_file().try_clone()?;
         if file.metadata()?.is_file() {
             Ok(Some(file))
@@ -245,10 +362,8 @@ mod portable {
         }
     }
 
-    fn opened_file_is_inside(base_dir: &Path, relative: &str, opened: &Handle) -> io::Result<bool> {
-        let base = fs::canonicalize(base_dir)?;
-        let joined = lexically_confined(&base, relative).map_err(io::Error::other)?;
-        let canonical = fs::canonicalize(joined)?;
-        Ok(canonical.starts_with(&base) && Handle::from_path(&canonical)? == *opened)
+    fn opened_file_is_inside(base: &Path, relative: &str, opened: &Handle) -> io::Result<bool> {
+        let canonical = canonical_beneath(base, relative)?;
+        Ok(canonical.starts_with(base) && Handle::from_path(&canonical)? == *opened)
     }
 }

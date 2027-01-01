@@ -2,7 +2,7 @@
 
 use crate::error::GrpcResult;
 use crate::grpc;
-use dengjen_tts_core::{DengjenModel, SynthesisConfig};
+use dengjen_tts_core::{DengjenError, DengjenModel, SynthesisConfig};
 use dengjen_tts_piper::synth_config::{LENGTH_SCALE, NOISE_SCALE, NOISE_W};
 use dengjen_tts_piper::PiperSynthesisConfig;
 use std::collections::HashMap;
@@ -11,6 +11,12 @@ use std::collections::HashMap;
 const DEFAULT_SPEAKER: &str = "Default";
 
 const NAMED_SCALES: [&str; 3] = [LENGTH_SCALE, NOISE_SCALE, NOISE_W];
+
+/// The duration noise scale of MeloTTS voices; it has no named field.
+const NOISE_SCALE_W: &str = "noise_scale_w";
+
+/// The largest scale a client may set.
+const MAX_SCALE: f32 = 10.0;
 
 pub(crate) fn descriptor(
     voice_key: String,
@@ -53,7 +59,7 @@ pub(crate) fn current_settings(model: &dyn DengjenModel) -> GrpcResult<grpc::Syn
 
 /// Merges `requested` into the voice's current settings, for every client of the voice. A speaker
 /// name the voice does not know is ignored, and a named scale wins over the same key in
-/// `parameters`.
+/// `parameters`. A value out of range refuses the whole request.
 pub(crate) fn apply_settings(
     model: &dyn DengjenModel,
     requested: grpc::SynthesisSettings,
@@ -64,19 +70,46 @@ pub(crate) fn apply_settings(
             config.speaker = Some(speaker);
         }
     }
-    config.parameters.extend(requested.parameters);
+    config.parameters.extend(checked_parameters(requested)?);
+    model.set_fallback_synthesis_config(&config)?;
+    current_settings(model)
+}
+
+fn checked_parameters(requested: grpc::SynthesisSettings) -> GrpcResult<HashMap<String, f32>> {
+    let mut parameters = requested.parameters;
     let scales = [
         (LENGTH_SCALE, requested.length_scale),
         (NOISE_SCALE, requested.noise_scale),
         (NOISE_W, requested.noise_w),
     ];
-    config.parameters.extend(
+    parameters.extend(
         scales
             .into_iter()
             .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value))),
     );
-    model.set_fallback_synthesis_config(&config)?;
-    current_settings(model)
+    match parameters
+        .iter()
+        .find_map(|(key, value)| refusal(key, *value))
+    {
+        Some(reason) => Err(DengjenError::InvalidConfiguration(reason).into()),
+        None => Ok(parameters),
+    }
+}
+
+/// Why a client may not set `name` to `value`, if it may not.
+fn refusal(name: &str, value: f32) -> Option<String> {
+    let (allowed, rule) = match name {
+        LENGTH_SCALE => (
+            value > 0.0 && value <= MAX_SCALE,
+            format!("be greater than 0 and at most {MAX_SCALE}"),
+        ),
+        NOISE_SCALE | NOISE_W | NOISE_SCALE_W => (
+            (0.0..=MAX_SCALE).contains(&value),
+            format!("be between 0 and {MAX_SCALE}"),
+        ),
+        _ => (value.is_finite(), "be a finite number".to_owned()),
+    };
+    (!allowed).then(|| format!("`{name}` must {rule}"))
 }
 
 /// A backend without a config reports no scales and no parameters. `unset_speaker` runs only when

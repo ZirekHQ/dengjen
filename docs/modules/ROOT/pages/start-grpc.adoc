@@ -52,14 +52,39 @@ curl -LO https://github.com/ZirekHQ/dengjen/releases/download/v5.1.0/dengjen-esp
 tar -xzf dengjen-espeak-ng-data-5.1.0.tar.gz -C dengjen-tts-grpc
 ----
 
+== Create a key pair
+
+The server accepts the token only over TLS. Create a self-signed certificate and its private
+key once, in the folder you start the server from:
+
+[source,sh]
+----
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+    -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+    -addext "basicConstraints=critical,CA:FALSE" -keyout dengjen-key.pem -out dengjen-cert.pem
+chmod 600 dengjen-key.pem
+----
+
+On Windows, run the `openssl` command in Git Bash, which includes OpenSSL, and skip `chmod`.
+Without `MSYS_NO_PATHCONV=1`, Git Bash rewrites `/CN=localhost` as a file path.
+On Linux and macOS the server refuses a key file that its group or others can read. The client trusts
+`dengjen-cert.pem`; keep `dengjen-key.pem` private.
+
+IMPORTANT: Releases before 6.0.1 serve plaintext only and ignore the two TLS variables. The client steps
+on this page need 6.0.1 or later. For an older release, follow the documentation of that release.
+
 == Start the server
 
-The server needs a token in `DENGJEN_GRPC_AUTH_TOKEN`. In PowerShell:
+The server needs a token in `DENGJEN_GRPC_AUTH_TOKEN`, and the key pair in `DENGJEN_GRPC_TLS_CERT`
+and `DENGJEN_GRPC_TLS_KEY`. In PowerShell:
 
 [source,powershell]
 ----
+$env:DENGJEN_GRPC_TLS_CERT = "dengjen-cert.pem"
+$env:DENGJEN_GRPC_TLS_KEY = "dengjen-key.pem"
 $env:DENGJEN_GRPC_AUTH_TOKEN = [guid]::NewGuid().ToString('N')
 $env:DENGJEN_GRPC_AUTH_TOKEN
+$env:DENGJEN_GRPC_VOICE_ROOTS = "C:\path\to\the\voice\folder"
 .\dengjen-tts-grpc\dengjen-tts-grpc.exe
 ----
 
@@ -67,12 +92,17 @@ On Linux and macOS:
 
 [source,sh]
 ----
+export DENGJEN_GRPC_TLS_CERT=dengjen-cert.pem
+export DENGJEN_GRPC_TLS_KEY=dengjen-key.pem
 export DENGJEN_GRPC_AUTH_TOKEN="$(openssl rand -hex 32)"
 echo "$DENGJEN_GRPC_AUTH_TOKEN"
+export DENGJEN_GRPC_VOICE_ROOTS=/path/to/the/voice/folder
 ./dengjen-tts-grpc/dengjen-tts-grpc
 ----
 
 Each block prints the token before it starts the server. The client needs the same value.
+`DENGJEN_GRPC_VOICE_ROOTS` names the folder that holds the downloaded voice; `LoadVoice` refuses
+paths outside it.
 
 The server binds `127.0.0.1` only. It prints `DENGJEN_GRPC_LISTENING port=<port>` on stdout
 after it binds its port, and writes its log to stderr. Three environment variables change its behavior:
@@ -101,6 +131,22 @@ IMPORTANT: From version 5.0.0 the server refuses to start unless `DENGJEN_GRPC_A
 and every call must send `authorization: Bearer <token>`. `call_sequence.sh` and `client.py` send the token
 from `DENGJEN_GRPC_AUTH_TOKEN` when it is set. With the token unset or blank,
 `DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1` starts the server without authentication; a set token still applies.
+A token shorter than 32 characters is a startup error.
+
+IMPORTANT: From version 6.0.1 a token also needs TLS. With `DENGJEN_GRPC_TLS_CERT` and
+`DENGJEN_GRPC_TLS_KEY` both set, the server accepts TLS connections only. A token without the pair (or the
+ephemeral option below), only one of the two variables, an unreadable or invalid file, or a key that does not match the
+certificate stops the server at startup. A server without authentication needs no pair.
+
+With TLS, the server closes a connection that does not finish the TLS handshake within 10 seconds.
+It does not limit an idle connection after the handshake, or a plaintext one.
+
+A program that starts the server itself can set `DENGJEN_GRPC_TLS_EPHEMERAL=1` in place of the pair.
+The server then creates a self-signed certificate for `localhost` and `127.0.0.1` and keeps the private
+key in memory. Before the port line, it prints `DENGJEN_GRPC_TLS_CERT_DER=<base64>` on stdout: the
+certificate the client trusts for this run. The server accepts TLS connections only. It stops at startup
+when the value is not `1`, or when either of the pair's variables is also set. Releases before 6.0.1
+ignore this variable.
 
 == Check that it works
 
@@ -115,8 +161,9 @@ a second one and run the following, with `<token>` replaced by the printed token
 [source,sh]
 ----
 export DENGJEN_GRPC_AUTH_TOKEN=<token>
+export DENGJEN_GRPC_TLS_CERT=/path/to/dengjen-cert.pem
 curl -LO https://raw.githubusercontent.com/ZirekHQ/dengjen/main/crates/frontends/grpc/proto/dengjen_grpc.proto
-grpcurl -plaintext -import-path . -proto dengjen_grpc.proto \
+grpcurl -cacert "$DENGJEN_GRPC_TLS_CERT" -import-path . -proto dengjen_grpc.proto \
     -expand-headers -H 'authorization: Bearer ${DENGJEN_GRPC_AUTH_TOKEN}' -d '{}' \
     127.0.0.1:49314 dengjen_grpc.DengjenGrpc/GetDengjenVersion
 ----
@@ -200,8 +247,8 @@ python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. dengjen_grpc.
 python client.py /path/to/en_US-lessac-low.onnx.json
 ----
 
-The script imports the generated modules, opens a channel that sends `DENGJEN_GRPC_AUTH_TOKEN` when it is
-set, loads the voice and collects the chunks:
+The script imports the generated modules, opens a TLS channel that trusts `DENGJEN_GRPC_TLS_CERT` and
+sends `DENGJEN_GRPC_AUTH_TOKEN` when they are set, loads the voice and collects the chunks:
 
 [source,python]
 ----
@@ -254,7 +301,7 @@ fails with `UNIMPLEMENTED: Streaming synthesis is not supported for this model`.
 |Returns a loaded voice's default synthesis settings.
 
 |`SetSynthesisOptions`
-|Changes those defaults: `speaker`, `length_scale`, `noise_scale`, `noise_w` and a `parameters` map.
+|Changes those defaults: `speaker`, `length_scale`, `noise_scale`, `noise_w` and a `parameters` map. `length_scale` must be greater than 0 and at most 10; the noise scales must be 0 to 10; every value must be finite.
 
 |`SynthesizeUtterance`
 |Streams `SynthesisChunk` messages of PCM with a `real_time_factor`, one per sentence in `MODE_LAZY`.
@@ -298,10 +345,17 @@ An RPC that names a voice that is not loaded returns `NotFound`. For that case, 
 xref:streaming.adoc[Streaming synthesis and the gRPC frontend].
 
 `LoadVoice` returns `NotFound` with the same message, `The voice could not be loaded`, for every
-failure of the manifest: a path that does not exist, is outside the directories in
-`DENGJEN_GRPC_VOICE_ROOTS`, is not a regular file, is larger than 1 MiB, is invalid, or whose voice
-fails to load. The server log has the cause. While every synthesis slot is busy, a call for an uncached config that passes the path checks returns `ResourceExhausted` and one for a missing file returns `NotFound`, so a caller can still tell them apart under load. Set `DENGJEN_GRPC_VOICE_ROOTS` to a `PATH`-style list of
-directories to confine `LoadVoice` to them; unset allows any path.
+failure of the manifest: a path that does not exist, is outside the allowed directories, is not a regular file, is larger than 1 MiB, is invalid, or whose voice
+fails to load. The server log has the cause. While every synthesis slot is busy, a call for an uncached config that passes the path checks returns `ResourceExhausted` and one for a missing file returns `NotFound`, so a caller can still tell them apart under load.
+
+`LoadVoice` reads configs only from the voices directory: `DENGJEN_GRPC_VOICES_DIR` (unless
+`DENGJEN_GRPC_VOICES_MODEL_TYPE` is `stt`), else `DENGJEN_VOICES_DIR`, else `dengjen/voices` under the
+platform data directory. Set `DENGJEN_GRPC_VOICE_ROOTS` to a `PATH`-style list of directories to
+allow those instead; list the voices directory too to keep it. On Windows, `LoadVoice` refuses a
+device path, or a network path on a share that holds no allowed directory, without contacting the
+server. It resolves a mapped drive or a local link to a share before it checks the path. Name the
+server and share as in the allowed directory: an alias or IP address of the same server is refused.
+A path that contains a reserved device name, such as `NUL`, is refused too.
 
 `Recognize` returns `InvalidArgument` for empty audio, audio shorter than 25 ms, an odd byte count or a sample rate that is zero or above `i32::MAX`. It returns `FailedPrecondition` when no model is configured, `ResourceExhausted` while all recognition slots (`DENGJEN_GRPC_MAX_CONCURRENT_RECOGNITION`) are busy, and `Internal` when decoding fails.
 

@@ -37,12 +37,15 @@ dengjen-tts-melotts.workspace = true
 dengjen-voice-loader = { workspace = true, features = ["piper", "kokoro", "melotts"] }
 dengjen-stt = { workspace = true, optional = true }
 dengjen-voices.workspace = true
+dirs = "7"
 prost = "0.14.0"
 subtle = "2.6.1"
 tokio = { version = "1.41.1", features = ["macros", "rt-multi-thread", "sync", "net"] }
 tokio-stream = { version = "0.1.16", features = ["net"] }
-tonic = "0.14.0"
+tonic = { version = "0.14.0", features = ["tls-aws-lc"] }
 tonic-prost = "0.14.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 xxhash-rust = { version = "0.8.12", features = ["xxh3"] }
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

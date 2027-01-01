@@ -30,6 +30,9 @@ fn rule229_installed_keys_are_the_sorted_directories_with_a_config_file() {
     std::fs::create_dir_all(dir.path().join("piper/de_DE-empty")).unwrap();
     std::fs::create_dir_all(dir.path().join("piper/fr_FR-dir/fr_FR-dir.onnx.json")).unwrap();
     assert_eq!(installed_keys(dir.path()), ["en_GB-a", "ku_TR-b"]);
+    // A name that could break a line of the speech-dispatcher protocol is not a voice key.
+    install(dir.path(), "en_US bad");
+    assert_eq!(installed_keys(dir.path()), ["en_GB-a", "ku_TR-b"]);
 }
 
 #[test]

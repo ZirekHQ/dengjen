@@ -41,6 +41,11 @@ pub(crate) fn validate_key(key: &str) -> VoiceResult<&str> {
         .ok_or_else(|| VoiceError::InvalidKey(key.to_owned()))
 }
 
+/// Whether `key` is a voice key that [`crate::VoiceManager`] can install.
+pub fn is_valid_key(key: &str) -> bool {
+    validate_key(key).is_ok()
+}
+
 /// The last segment of `path`, when every segment is safe to use as a file name.
 pub(crate) fn file_name(path: &str) -> VoiceResult<&str> {
     (path.len() <= MAX_PATH_LEN && path.split('/').all(segment_ok))

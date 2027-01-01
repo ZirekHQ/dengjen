@@ -1,5 +1,5 @@
 //! Pins RULE-089 and SEC-005 for `read_within`, the single-open confined read.
-use dengjen_core::{read_within, ConfinedReadError};
+use dengjen_core::{read_prefix_within, read_within, ConfinedReadError};
 use std::error::Error;
 use std::fs;
 
@@ -29,6 +29,17 @@ fn rule089_sec005_reads_nested_and_dot_prefixed_paths() {
     assert_eq!(
         read_within(&base, "./onnx/m.bin").unwrap(),
         vec![0, 255, 1, 254]
+    );
+}
+
+#[test]
+fn read_prefix_within_returns_at_most_the_limit() {
+    let (_tmp, base) = base_dir();
+    fs::write(base.join("model.onnx"), b"hello").unwrap();
+    assert_eq!(read_prefix_within(&base, "model.onnx", 3).unwrap(), b"hel");
+    assert_eq!(
+        read_prefix_within(&base, "model.onnx", 9).unwrap(),
+        b"hello"
     );
 }
 

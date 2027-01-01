@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use dengjen_voices::{config_path, resolve_voices_dir, PIPER_MODEL_TYPE, VOICES_DIR_ENV};
+use dengjen_voices::{
+    config_path, is_valid_key, resolve_voices_dir, PIPER_MODEL_TYPE, VOICES_DIR_ENV,
+};
 
 use crate::settings::Settings;
 
@@ -13,8 +15,8 @@ pub fn voices_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("cannot locate a data directory; set {VOICES_DIR_ENV}"))
 }
 
-/// The keys of the voices with a config file under `voices_dir`, sorted. Empty when the directory
-/// cannot be read.
+/// The keys of the voices with a config file under `voices_dir`, sorted. A directory whose name is
+/// not a valid voice key is skipped. Empty when the directory cannot be read.
 pub fn installed_keys(voices_dir: &Path) -> Vec<String> {
     let entries = std::fs::read_dir(voices_dir.join(PIPER_MODEL_TYPE));
     let mut keys: Vec<String> = entries
@@ -22,6 +24,7 @@ pub fn installed_keys(voices_dir: &Path) -> Vec<String> {
         .flatten()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|key| is_valid_key(key))
         .filter(|key| config_path(voices_dir, PIPER_MODEL_TYPE, key).is_file())
         .collect();
     keys.sort();

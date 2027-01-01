@@ -6,6 +6,7 @@
 mod backend;
 pub mod engine;
 mod input;
+pub mod log_text;
 mod playback;
 mod protocol;
 mod reply;

@@ -121,12 +121,20 @@ impl ModelConfig {
                 path.display()
             ))
         })?;
-        serde_json::from_reader(BufReader::new(file)).map_err(|cause| {
-            DengjenError::FailedToLoadResource(format!(
-                "Failed to parse model config from file: `{}`. Caused by: `{cause}`",
-                path.display()
-            ))
-        })
+        serde_json::from_reader(BufReader::new(file))
+            .map_err(|cause| Self::parse_failure(path, &cause))
+    }
+
+    /// Parses `config`, the already read contents of the voice config at `path`.
+    pub(crate) fn parse(path: &Path, config: &[u8]) -> DengjenResult<Self> {
+        serde_json::from_slice(config).map_err(|cause| Self::parse_failure(path, &cause))
+    }
+
+    fn parse_failure(path: &Path, cause: &serde_json::Error) -> DengjenError {
+        DengjenError::FailedToLoadResource(format!(
+            "Failed to parse model config from file: `{}`. Caused by: `{cause}`",
+            path.display()
+        ))
     }
 
     /// The voice's own scales, with no speaker selected.

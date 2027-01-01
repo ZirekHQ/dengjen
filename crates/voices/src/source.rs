@@ -5,7 +5,7 @@ use crate::catalogue::MAX_CATALOGUE_BYTES;
 use crate::error::{VoiceError, VoiceResult};
 use crate::layout::PIPER_CATALOGUE_URL;
 use crate::signature::TrustedKeys;
-use crate::transport::Transport;
+use crate::transport::{redacted, Transport};
 use std::io::Read;
 
 pub(crate) const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
@@ -119,7 +119,10 @@ fn get(transport: &impl Transport, url: &str, limit: usize) -> VoiceResult<Vec<u
     let response = transport.get(url, None)?;
     match response.status {
         200 => read_capped(response.body, limit),
-        status => Err(VoiceError::Network(format!("HTTP {status} for {url}"))),
+        status => Err(VoiceError::Network(format!(
+            "HTTP {status} for {}",
+            redacted(url)
+        ))),
     }
 }
 
@@ -143,7 +146,8 @@ impl<'a> Source<'a> {
     pub(crate) fn new(url: &'a str, keys: &'a TrustedKeys) -> VoiceResult<Self> {
         if UNSIGNED_PIPER_URLS.iter().any(|old| same_file(url, old)) {
             return Err(VoiceError::CatalogueParse(format!(
-                "{url} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}"
+                "{} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}",
+                redacted(url)
             )));
         }
         let (kind, url) = if same_file(url, PIPER_CATALOGUE_URL) {
@@ -195,7 +199,7 @@ impl<'a> Source<'a> {
         } else {
             "has no valid signature"
         };
-        VoiceError::CatalogueParse(format!("{} {reason}", self.url))
+        VoiceError::CatalogueParse(format!("{} {reason}", redacted(self.url)))
     }
 
     fn download_signed(&self, transport: &impl Transport) -> VoiceResult<Signed> {
@@ -228,7 +232,7 @@ impl<'a> Source<'a> {
         }
         let held = read_cache()?.and_then(|cached| self.cached_version(&cached));
         if fetched.version < held {
-            return Err(VoiceError::OlderCatalogue(self.url.to_owned()));
+            return Err(VoiceError::OlderCatalogue(redacted(self.url)));
         }
         Ok(())
     }
@@ -238,7 +242,7 @@ impl<'a> Source<'a> {
         if version.is_none() {
             log::warn!(
                 "the cached copy of {} is not validly signed, so any version may replace it",
-                self.url
+                redacted(self.url)
             );
         }
         version
@@ -253,5 +257,35 @@ impl<'a> Source<'a> {
                 .map(|signed| signed.list)
                 .ok_or(VoiceError::NoCatalogue),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::Response;
+
+    struct Missing;
+
+    impl Transport for Missing {
+        fn get(&self, _: &str, _: Option<u64>) -> VoiceResult<Response> {
+            Ok(Response {
+                status: 404,
+                content_range_total: None,
+                body: Box::new(std::io::empty()),
+            })
+        }
+    }
+
+    #[test]
+    fn a_failed_list_download_is_reported_without_the_url_credentials() {
+        let keys = TrustedKeys::shipped();
+        let source = Source::new("https://u:secret@host/v.json?t=secret", &keys).unwrap();
+        assert_eq!(
+            source.fetch(&Missing).map(|list| list.list),
+            Err(VoiceError::Network(
+                "HTTP 404 for https://host/v.json".into()
+            ))
+        );
     }
 }

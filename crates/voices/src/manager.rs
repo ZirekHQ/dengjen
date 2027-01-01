@@ -628,7 +628,9 @@ mod tests {
         let (dir, pair, web) = (tempfile::tempdir().unwrap(), key_pair(), Replies::default());
         for url in other_spellings(OLD_URL) {
             assert_ne!(url, OLD_URL);
-            let reason = format!("{url} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}");
+            let shown = url.replace("user:word@", "");
+            let shown = shown.split(['?', '#']).next().unwrap();
+            let reason = format!("{shown} has no SHA-256 digests; use {PIPER_CATALOGUE_URL}");
             let expected = Err(VoiceError::CatalogueParse(reason));
             assert_eq!(
                 at(&url, dir.path(), &pair, &web).fetch_catalogue(),

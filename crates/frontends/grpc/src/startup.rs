@@ -16,6 +16,7 @@ pub fn setup_logging() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with_writer(std::io::stderr)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_env_filter(log_filter())
+        .fmt_fields(crate::log_text::EscapedFields)
         .try_init()
 }
 

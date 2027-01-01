@@ -2,6 +2,7 @@
 
 - `contract.rs` is a black-box suite. It launches the server binary that cargo builds for the test run and
   drives it with a tonic client.
+- `tls.rs` is a black-box suite for the TLS configuration.
 - `config_parsing.rs` is an in-process test of the library API.
 - `../src/service_tests/` holds the in-process tests of the service, with its fake models and stores.
 - `piper_token_ids.rs` pins the phoneme-to-token-ID encoding that every Piper voice loaded over gRPC uses.
@@ -18,7 +19,7 @@ cargo test -p dengjen-tts-grpc --test contract --no-fail-fast
 
 - Real-voice tests self-skip (and print `SKIP`) when `DENGJEN_TEST_PIPER_VOICE` is unset. If it is set and the voice does not load, they fail. A voice with eSpeak phonemes also needs the `espeak` feature.
 - The suite makes no third-party network calls. Catalogue tests serve files from 127.0.0.1.
-- All tokens are fake (`fake-test-token-0000`).
+- All tokens are fake (`fake-test-token-0000-padding-0000`).
 
 ## Add a case
 

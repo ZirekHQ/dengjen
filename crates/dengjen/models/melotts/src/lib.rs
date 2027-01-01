@@ -13,7 +13,7 @@ mod phone_sequence;
 mod phonemize;
 mod synth_config;
 
-use dengjen_tts_core::{DengjenModel, DengjenResult};
+use dengjen_tts_core::{config_path_in, ConfinedFolder, DengjenModel, DengjenResult};
 use model::MeloTtsModel;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,7 +37,30 @@ pub use synth_config::MeloSynthesisConfig;
 /// - The error of the pinyin phonemizer if its model folder cannot be loaded.
 #[tracing::instrument(skip_all, fields(config_path = %config_path.display()), err)]
 pub fn from_config_path(config_path: &Path) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
-    let config = config::load_config(config_path)?;
-    let folder = config::voice_folder(config_path);
+    let folder = ConfinedFolder::containing(config_path);
+    load_files(config::load_config(config_path)?, &folder)
+}
+
+/// [`from_config_path`] for the config file `config_name` in `folder`, already read into `config`.
+/// The config is not opened again, and every other file of the voice is read through `folder`.
+///
+/// # Errors
+///
+/// Returns the same errors as [`from_config_path`], and rejects a `config_name` that is not a single
+/// file name.
+#[tracing::instrument(skip_all, fields(config_path = %folder.path().join(config_name).display()), err)]
+pub fn from_config_bytes(
+    folder: &ConfinedFolder,
+    config_name: &str,
+    config: &[u8],
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
+    let config_path = config_path_in(folder, config_name)?;
+    load_files(config::parse_config(&config_path, config)?, folder)
+}
+
+fn load_files(
+    config: MeloVoiceConfig,
+    folder: &ConfinedFolder,
+) -> DengjenResult<Arc<dyn DengjenModel + Send + Sync>> {
     Ok(Arc::new(MeloTtsModel::load(config, folder)?))
 }

@@ -6,13 +6,14 @@ use std::io;
 use std::process::ExitCode;
 
 use dengjen_speechd::engine::{start_runtime, Engine};
+use dengjen_speechd::log_text::escaped;
 use dengjen_speechd::voices::voices_dir;
 
 fn main() -> ExitCode {
     match serve() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("sd_dengjen: {error}");
+            eprintln!("sd_dengjen: {}", escaped(&error));
             ExitCode::FAILURE
         }
     }

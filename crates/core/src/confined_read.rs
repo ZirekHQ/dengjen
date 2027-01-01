@@ -1,7 +1,7 @@
 //! Confined reads of files named in voice configs (RULE-089, SEC-005): race-free on Unix.
 
-use crate::confined_path::{lexically_confined, or_current_dir, PathEscapesBase};
-use crate::open_beneath::open_beneath;
+use crate::confined_folder::ConfinedFolder;
+use crate::confined_path::PathEscapesBase;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
@@ -43,21 +43,23 @@ impl std::error::Error for ConfinedReadError {
 /// `base_dir` are followed while their targets stay inside it. On Unix the file is opened one
 /// path component at a time without letting the kernel follow a symlink, so a symlink swapped
 /// at any moment never yields bytes from outside `base_dir`. Elsewhere the opened file is
-/// compared with the file at the canonical path, which leaves a narrow window open.
+/// compared with the file at the canonical path, which leaves a narrow window open. `base_dir`
+/// itself is trusted: use [`ConfinedFolder`] when someone else can replace it.
 pub fn read_within(base_dir: &Path, relative: &str) -> Result<Vec<u8>, ConfinedReadError> {
-    let joined = lexically_confined(base_dir, relative).map_err(ConfinedReadError::Escapes)?;
-    let io_error = |source| ConfinedReadError::Io {
-        path: joined.clone(),
-        source,
-    };
-    let mut file = open_beneath(or_current_dir(base_dir), relative)
-        .map_err(io_error)?
-        .ok_or_else(|| ConfinedReadError::Escapes(PathEscapesBase::new(relative)))?;
-    read_to_end(&mut file).map_err(io_error)
+    read_prefix_within(base_dir, relative, u64::MAX)
 }
 
-fn read_to_end(file: &mut File) -> io::Result<Vec<u8>> {
+/// [`read_within`], but returns no more than the first `limit` bytes of the file.
+pub fn read_prefix_within(
+    base_dir: &Path,
+    relative: &str,
+    limit: u64,
+) -> Result<Vec<u8>, ConfinedReadError> {
+    ConfinedFolder::new(base_dir).read_prefix(relative, limit)
+}
+
+pub(crate) fn read_at_most(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.take(limit).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
