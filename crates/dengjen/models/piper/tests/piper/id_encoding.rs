@@ -86,6 +86,11 @@ fn rule002_pinyin_pads_only_after_tones_and_pauses_and_not_after_bos() {
 }
 
 #[test]
+fn edeng_uses_the_padded_layout() {
+    assert_eq!(model_ids("edeng", latin_map(), "a"), [1, 0, 14, 0, 2]);
+}
+
+#[test]
 fn rule002_hebrew_and_kurmanji_use_the_padded_layout() {
     for phoneme_type in ["hebrew", "kurmanji"] {
         let ids = model_ids(phoneme_type, latin_map(), "a");

@@ -23,7 +23,9 @@ The server stops at startup when:
 
 With no token (`DENGJEN_GRPC_ALLOW_UNAUTHENTICATED=1`) and no TLS variable, the server serves plaintext.
 
-The server closes a connection that does not finish the TLS handshake within 10 seconds. It does not limit an idle connection after the handshake, or a plaintext one.
+The server closes a connection that does not finish the TLS handshake within 10 seconds.
+
+With or without TLS, the server also closes a connection that sends no accepted request within 30 seconds. A request with a missing or wrong token is not accepted, and a ping is not a request. At most 64 connections can wait for their first accepted request; a new one above that number closes the oldest. After its first accepted request, a connection can stay idle. Without a token, the server accepts requests from every local program, so set a token to stop other programs from holding a connection open for more than 30 seconds. A local program that opens many connections can still push out a new client that has not sent its first accepted request.
 
 A program that starts the server itself can set `DENGJEN_GRPC_TLS_EPHEMERAL=1` in place of the two files. The server then creates a self-signed certificate for `localhost` and `127.0.0.1` and keeps the private key in memory. Before the `DENGJEN_GRPC_LISTENING port=<port>` line, it prints `DENGJEN_GRPC_TLS_CERT_DER=<base64>` on stdout. The client trusts that certificate for this run only. The server accepts TLS connections only. It stops at startup when the value is not `1`, or when either file variable is also set.
 

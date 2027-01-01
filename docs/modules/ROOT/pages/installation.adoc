@@ -42,6 +42,18 @@ to it with:
 export DENGJEN_ESPEAKNG_DATA_DIRECTORY=/path/to/directory/containing/espeak-ng-data
 ----
 
+When the variable names a directory without usable data, phonemizing with eSpeak-ng fails, and the
+error names the variable. Dengjen does not fall back to another copy of the data. An empty value
+counts as unset. The path must be valid UTF-8; on Windows, every character must exist in the system
+code page. If the host program sets a UTF-8 C runtime locale and the system code page is not UTF-8,
+use a path with only ASCII characters. Dengjen checks the locale only when eSpeak-ng starts. It
+does not detect a later switch to a UTF-8 locale, which can make eSpeak-ng open a different
+directory.
+
+The same path rules apply to a program that has `espeak-ng-data` next to it. When eSpeak-ng cannot
+read the path of that folder, phonemizing with eSpeak-ng fails. Move the program, or point the
+variable at a copy of the data in another folder.
+
 On Windows you also need `espeak-ng.dll` on your `PATH` — see xref:testing.adoc[Testing] for the
 exact variable to set.
 

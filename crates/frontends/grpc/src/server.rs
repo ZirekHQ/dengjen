@@ -2,6 +2,7 @@
 
 use crate::auth::Authenticator;
 use crate::config::env_lookup;
+use crate::connection::{AcceptedMark, WaitingConnections};
 use crate::grpc::dengjen_grpc_server::DengjenGrpcServer;
 use crate::limits::Limits;
 use crate::recognition::{load_transcriber, stt_config_from_lookup, Transcriber};
@@ -21,8 +22,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
+use tokio_stream::StreamExt;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Server;
+use tonic::{Request, Status};
 
 /// Everything read from the environment; any invalid value stops startup before the bind.
 struct Startup {
@@ -123,13 +126,24 @@ async fn serve(startup: Startup, listener: TcpListener) -> Result<(), Box<dyn Er
         .max_decoding_message_size(startup.limits.max_message_bytes)
         .max_encoding_message_size(startup.limits.max_message_bytes);
     let authenticator = startup.authenticator;
-    let guarded = InterceptedService::new(server, move |request| authenticator.intercept(request));
+    let guarded = InterceptedService::new(server, move |request| admit(&authenticator, request));
+    let waiting = WaitingConnections::default();
+    let incoming = TcpListenerStream::new(listener).map(move |io| io.map(|io| waiting.guard(io)));
     let mut transport = startup.transport;
     transport
         .add_service(guarded)
-        .serve_with_incoming(TcpListenerStream::new(listener))
+        .serve_with_incoming(incoming)
         .await?;
     Ok(())
+}
+
+/// Checks the request's token and, when it is accepted, ends the wait of its connection.
+fn admit(authenticator: &Authenticator, request: Request<()>) -> Result<Request<()>, Status> {
+    let request = authenticator.intercept(request)?;
+    if let Some(mark) = request.extensions().get::<AcceptedMark>() {
+        mark.set();
+    }
+    Ok(request)
 }
 
 #[cfg(test)]

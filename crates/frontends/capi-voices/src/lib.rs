@@ -28,6 +28,7 @@ pub mod error_codes {
     pub const VOICES_ERR_IO: i32 = 70;
     pub const VOICES_ERR_NO_CATALOGUE: i32 = 71;
     pub const VOICES_ERR_OLDER_CATALOGUE: i32 = 72;
+    pub const VOICES_ERR_UNSUPPORTED_PHONEME_TYPE: i32 = 73;
 }
 
 /// Bumped on any incompatible change to the exported functions or structs.
@@ -82,6 +83,9 @@ impl From<VoiceError> for VoicesFFIError {
             VoiceError::Network(_) => error_codes::VOICES_ERR_NETWORK,
             VoiceError::CatalogueParse(_) => error_codes::VOICES_ERR_CATALOGUE_PARSE,
             VoiceError::OlderCatalogue(_) => error_codes::VOICES_ERR_OLDER_CATALOGUE,
+            VoiceError::UnsupportedPhonemeType { .. } => {
+                error_codes::VOICES_ERR_UNSUPPORTED_PHONEME_TYPE
+            }
             VoiceError::NoCatalogue => error_codes::VOICES_ERR_NO_CATALOGUE,
             VoiceError::UnknownVoice(_) => error_codes::VOICES_ERR_UNKNOWN_VOICE,
             VoiceError::InvalidKey(_) => error_codes::VOICES_ERR_INVALID_KEY,
@@ -713,6 +717,10 @@ mod tests {
             VoiceError::Busy(String::new()),
             VoiceError::NotInstalled(String::new()),
             VoiceError::Io(PathBuf::new(), std::io::ErrorKind::NotFound),
+            VoiceError::UnsupportedPhonemeType {
+                key: String::new(),
+                phoneme_type: String::new(),
+            },
         ];
         let mut codes: Vec<i32> = errors
             .into_iter()
@@ -720,7 +728,21 @@ mod tests {
             .collect();
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 13);
+        assert_eq!(codes.len(), 14);
+    }
+
+    #[test]
+    fn an_unsupported_phoneme_type_is_code_73() {
+        let VoicesFFIError(code, message) = VoiceError::UnsupportedPhonemeType {
+            key: "st".into(),
+            phoneme_type: "rules".into(),
+        }
+        .into();
+        assert_eq!(code, 73);
+        assert_eq!(
+            message,
+            "voice st needs the phoneme type `rules`, which Dengjen does not support"
+        );
     }
 
     #[test]

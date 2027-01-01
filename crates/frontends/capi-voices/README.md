@@ -71,3 +71,6 @@ libdengjenVoicesClose(v);
 - Error codes are the `VOICES_ERR_*` constants in `libdengjen_voices.h`; `VOICES_ERR_BUSY` means
   another call (or process) is installing or removing the same voice. `VOICES_ERR_OLDER_CATALOGUE`
   means the official address served a list with a lower version than the cached one, which stays.
+  `VOICES_ERR_UNSUPPORTED_PHONEME_TYPE` means Dengjen cannot speak the voice; nothing is downloaded.
+- A voice in the JSON of `libdengjenVoicesListJson` has a `phoneme_type` only when the catalogue
+  names one.

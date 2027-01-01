@@ -81,7 +81,10 @@ Working state lives in `.staging/`, `.locks/`, `.old/` and `.trash/`, each names
   concurrent fetch waits for it, so an older list never replaces a newer one.
 - A catalogue is rejected as a whole when it has an unsafe path, a path segment over 255 bytes, a
   file without a digest or a voice without files. The same holds when two files of one voice share a
-  name, or when a file is named `voice.json` or like the partial download of another file.
+  name, or when a file is named `voice.json` or like the partial download of another file. A
+  `phoneme_type` that is not 1 to 32 characters from `a-z`, `0-9`, `_` and `-` also rejects it.
+- `install` refuses a voice whose `phoneme_type` is not in `PIPER_PHONEME_TYPES` with
+  `VoiceError::UnsupportedPhonemeType`, before any download. A voice without the field is not checked.
 - `UreqTransport` honours `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, follows up to
   five `https` redirects (also to other hosts; digests still gate every file) and fails a body read
   that stalls for 30 seconds (`UreqTransport::with_stall_timeout` changes that). One connection

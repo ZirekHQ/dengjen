@@ -15,6 +15,7 @@ pub mod grpc {
 mod admission;
 pub mod auth;
 pub mod config;
+mod connection;
 pub mod error;
 pub mod limits;
 mod log_text;

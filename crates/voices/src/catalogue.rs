@@ -11,6 +11,19 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_CATALOGUE_BYTES: usize = 4 * 1024 * 1024;
 
+/// The phoneme types of the Piper voices that Dengjen supports, whatever features a build has.
+pub const PIPER_PHONEME_TYPES: &[&str] = &[
+    "espeak",
+    "text",
+    "pinyin",
+    "hebrew",
+    "edeng",
+    "kurmanji",
+    "openjtalk",
+];
+
+const MAX_PHONEME_TYPE_BYTES: usize = 32;
+
 /// The file the store writes beside a voice's own files.
 pub(crate) const SIDECAR: &str = "voice.json";
 
@@ -43,9 +56,19 @@ pub struct Voice {
     pub quality: String,
     pub num_speakers: u32,
     pub files: Vec<VoiceFile>,
+    /// The phoneme type that the voice needs, when the list names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phoneme_type: Option<String>,
 }
 
 impl Voice {
+    /// The phoneme type of the voice when it is not one of [`PIPER_PHONEME_TYPES`].
+    pub fn unsupported_phoneme_type(&self) -> Option<&str> {
+        self.phoneme_type
+            .as_deref()
+            .filter(|name| !PIPER_PHONEME_TYPES.contains(name))
+    }
+
     pub fn total_bytes(&self) -> u64 {
         self.files
             .iter()
@@ -71,6 +94,8 @@ struct ListedVoice {
     #[serde(default)]
     num_speakers: u32,
     files: BTreeMap<String, ListedFile>,
+    #[serde(default)]
+    phoneme_type: Option<String>,
 }
 
 fn invalid(reason: impl Into<String>) -> VoiceError {
@@ -131,9 +156,23 @@ fn check_total(files: &[VoiceFile]) -> VoiceResult<()> {
         .ok_or_else(|| invalid("voice size overflows"))
 }
 
+fn is_phoneme_type_name(name: &str) -> bool {
+    (1..=MAX_PHONEME_TYPE_BYTES).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
+}
+
+fn check_phoneme_type(key: &str, name: Option<&str>) -> VoiceResult<()> {
+    name.is_none_or(is_phoneme_type_name)
+        .then_some(())
+        .ok_or_else(|| invalid(format!("{key} has a malformed phoneme type")))
+}
+
 impl ListedVoice {
     fn into_voice(self, listed_as: &str) -> VoiceResult<Voice> {
         validate_key(&self.key)?;
+        check_phoneme_type(&self.key, self.phoneme_type.as_deref())?;
         let voice = Voice {
             files: files_of(&self.key, self.files)?,
             key: self.key,
@@ -141,6 +180,7 @@ impl ListedVoice {
             language: self.language,
             quality: self.quality,
             num_speakers: self.num_speakers,
+            phoneme_type: self.phoneme_type,
         };
         if voice.key != listed_as {
             let inner = &voice.key;

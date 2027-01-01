@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 use dengjen_voices::{Catalogue, InstalledVoice, Progress, VoiceError};
+use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -259,6 +260,47 @@ fn rule204_cancelling_before_any_byte_installs_nothing() {
     assert_eq!(result, Err(VoiceError::Cancelled));
     assert!(manager.installed().unwrap().is_empty());
     assert!(!installed_dir(dir.path()).exists());
+}
+
+fn listed_with(phoneme_type: Value) -> Vec<u8> {
+    let mut list: Value = serde_json::from_slice(&Fixture::new().catalogue_json()).unwrap();
+    list[KEY]["phoneme_type"] = phoneme_type;
+    serde_json::to_vec(&list).unwrap()
+}
+
+#[test]
+fn an_unsupported_phoneme_type_is_refused_before_any_request() {
+    let (f, dir) = (Fixture::new(), tmp());
+    let (fake, state) = Fake::serving(&f);
+    state.put(CATALOGUE_URL, &listed_with(json!("rules")));
+    let manager = ready(dir.path(), fake);
+
+    assert_eq!(
+        install(&manager),
+        Err(VoiceError::UnsupportedPhonemeType {
+            key: KEY.into(),
+            phoneme_type: "rules".into()
+        })
+    );
+    assert_eq!(state.file_requests(), Vec::<String>::new());
+    assert!(!dir.path().join(".staging").exists());
+}
+
+#[test]
+fn a_supported_absent_or_null_phoneme_type_installs() {
+    let f = Fixture::new();
+    for list in [
+        listed_with(json!("espeak")),
+        listed_with(Value::Null),
+        f.catalogue_json(),
+    ] {
+        let dir = tmp();
+        let (fake, state) = Fake::serving(&f);
+        state.put(CATALOGUE_URL, &list);
+        let manager = ready(dir.path(), fake);
+        assert_eq!(install(&manager), Ok(()));
+        assert_eq!(manager.installed().unwrap(), [only_voice()]);
+    }
 }
 
 // ---- RULE-102 / RULE-085 a complete install ----

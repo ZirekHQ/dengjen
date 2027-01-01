@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Re-pins espeak-ng.lock, the espeak-ng source that build.rs downloads and verifies.
 
-Usage: update_espeak.py [COMMIT_OR_REF]   (default: upstream master)
+Usage: update_espeak.py [COMMIT_OR_REF]   (default: the fork's backport branch)
 """
 import gzip
 import hashlib
@@ -12,7 +12,8 @@ import urllib.request
 from pathlib import Path
 
 LOCK = Path(__file__).resolve().parent.parent / "espeak-ng.lock"
-REPO = "espeak-ng/espeak-ng"
+REPO = "austek/espeak-ng"
+REF = "fix/NO_ISSUE_backport_memory_fixes"
 HEADER = "# espeak-ng source that build.rs downloads and verifies. Re-pin with scripts/update_espeak.py.\n"
 
 
@@ -37,7 +38,7 @@ def tar_sha256(commit: str) -> str:
 
 
 def main(argv: list) -> int:
-    commit = resolve(argv[0] if argv else "master")
+    commit = resolve(argv[0] if argv else REF)
     sha256 = tar_sha256(commit)
     LOCK.write_text(f"{HEADER}commit = {commit}\nsha256 = {sha256}\n")
     print(f"pinned {commit}")

@@ -56,6 +56,8 @@
 
 #define VOICES_ERR_OLDER_CATALOGUE 72
 
+#define VOICES_ERR_UNSUPPORTED_PHONEME_TYPE 73
+
 typedef struct DengjenVoices DengjenVoices;
 
 typedef struct VoicesConfig {

@@ -9,7 +9,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$dll = Join-Path $Stage 'dengjen_sapi.dll'
+function Copy-Stage([string]$Destination) {
+    if (Test-Path $Destination) { Remove-Item $Destination -Recurse -Force }
+    Copy-Item $Stage $Destination -Recurse
+}
+
+# Machine-wide registration refuses folders that non-administrators can change.
+$protected = Join-Path $env:ProgramFiles 'dengjen-sapi-smoke'
+Copy-Stage $protected
+$dll = Join-Path $protected 'dengjen_sapi.dll'
 $is32 = [IntPtr]::Size -eq 4
 $regsvr32 = if ($is32 -and [Environment]::Is64BitOperatingSystem) {
     "$env:WINDIR\SysWOW64\regsvr32.exe"
@@ -17,10 +25,14 @@ $regsvr32 = if ($is32 -and [Environment]::Is64BitOperatingSystem) {
     "$env:WINDIR\System32\regsvr32.exe"
 }
 
+function Get-Regsvr32ExitCode([string[]]$Arguments, [string]$Target) {
+    (Start-Process -FilePath $regsvr32 -ArgumentList ($Arguments + "`"$Target`"") -Wait -PassThru).ExitCode
+}
+
 function Invoke-Regsvr32([string[]]$Arguments) {
-    $process = Start-Process -FilePath $regsvr32 -ArgumentList ($Arguments + "`"$dll`"") -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-        throw "regsvr32 $Arguments failed with exit code $($process.ExitCode)"
+    $exitCode = Get-Regsvr32ExitCode $Arguments $dll
+    if ($exitCode -ne 0) {
+        throw "regsvr32 $Arguments failed with exit code $exitCode"
     }
 }
 
@@ -73,6 +85,31 @@ $userTokens = 'HKCU:\SOFTWARE\Microsoft\Speech\Voices\Tokens'
 Assert (@(Get-ChildItem $userTokens | Where-Object { $_.PSChildName -like 'Dengjen-*' }).Count -gt 0) 'user registration adds a token'
 Invoke-Regsvr32 @('/s', '/u', '/n', '/i:user')
 Assert (@(Get-ChildItem $userTokens -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'Dengjen-*' }).Count -eq 0) 'user unregistration removes it'
+
+$weak = "$protected-weak"
+Copy-Stage $weak
+& icacls.exe $weak /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+$weakExit = Get-Regsvr32ExitCode @('/s') (Join-Path $weak 'dengjen_sapi.dll')
+Remove-Item $weak -Recurse -Force
+# regsvr32 exits with 5 when the DLL loads and its registration fails.
+Assert ($weakExit -eq 5) 'machine-wide registration refuses a folder that users can change'
+
+$linked = "$protected-linked"
+Copy-Stage $linked
+$junction = Join-Path $linked 'voices\linked'
+& cmd.exe /c mklink /J "$junction" "$Stage" | Out-Null
+$env:DENGJEN_SAPI_LOG = Join-Path $env:TEMP 'dengjen-sapi-link.log'
+Remove-Item $env:DENGJEN_SAPI_LOG -ErrorAction SilentlyContinue
+try {
+    $linkExit = Get-Regsvr32ExitCode @('/s') (Join-Path $linked 'dengjen_sapi.dll')
+    $linkLog = Get-Content $env:DENGJEN_SAPI_LOG -Raw
+} finally {
+    Remove-Item Env:\DENGJEN_SAPI_LOG
+    # Remove the junction itself first: a recursive delete would follow it.
+    & cmd.exe /c rmdir "$junction"
+    Remove-Item $linked -Recurse -Force
+}
+Assert ($linkExit -eq 5 -and $linkLog -like '*linked is a link*') 'machine-wide registration refuses a link in the voices folder'
 
 Invoke-Regsvr32 @('/s')
 $voice = New-DengjenVoice

@@ -4,12 +4,13 @@
 mod build_script;
 
 use build_script::{
-    BUILD_CONFIG_ENV_VARS, EspeakNgSource, SOURCE_PATCHES, SourcePatch, apply_source_patches,
-    copy_folder, discard_stale_patched_source, ensure_libs_installed, entry_is_safe,
-    espeak_ng_data_dir_const_source, extract_lib_assets, extract_tar_gz, is_below_a_symlink,
-    materialize_espeak_ng_source, parse_clang_libraries_dir, parse_source_lock,
-    prepare_espeak_ng_source, resolve_espeak_ng_source, resolved_pcaudio_lib, resolved_sonic_lib,
-    source_url, stripped_path, system_link_libs, verify_tar_sha256,
+    BUILD_CONFIG_ENV_VARS, EspeakNgSource, SOURCE_PATCHES, SourcePatch, SymlinkMode,
+    apply_source_patches, copy_folder, copy_link_target, discard_stale_patched_source,
+    ensure_libs_installed, entry_is_safe, espeak_ng_data_dir_const_source, extract_lib_assets,
+    extract_tar_gz, is_below_a_symlink, materialize_espeak_ng_source, parse_clang_libraries_dir,
+    parse_source_lock, prepare_espeak_ng_source, resolve_espeak_ng_source, resolved_pcaudio_lib,
+    resolved_sonic_lib, source_url, stripped_path, system_link_libs, unpack_stripped,
+    verify_tar_sha256,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -440,7 +441,7 @@ fn rejects_a_lock_with_an_empty_value() {
 fn points_the_download_at_the_pinned_commit() {
     assert_eq!(
         source_url("abc123"),
-        "https://github.com/espeak-ng/espeak-ng/archive/abc123.tar.gz"
+        "https://github.com/austek/espeak-ng/archive/abc123.tar.gz"
     );
 }
 
@@ -644,6 +645,111 @@ fn refuses_hard_links_and_special_files() {
     assert!(entry_is_safe(tar::EntryType::Char, relative, None).is_err());
 }
 
+fn archive_with_a_link_before_its_file() -> Vec<u8> {
+    let mut tar_bytes = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut tar_bytes);
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        builder
+            .append_link(&mut link, "espeak-ng-abc/espeak/h.h", "../espeak-ng/h.h")
+            .unwrap();
+        let mut file = tar::Header::new_gnu();
+        file.set_size(6);
+        file.set_mode(0o644);
+        builder
+            .append_data(&mut file, "espeak-ng-abc/espeak-ng/h.h", &b"int a;"[..])
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    gzip(&tar_bytes, flate2::Compression::fast())
+}
+
+#[test]
+fn a_linked_file_is_readable_when_the_link_comes_first() {
+    let dst = scratch_path("extract-link-first-dst");
+
+    extract_tar_gz(&archive_with_a_link_before_its_file(), &dst);
+
+    let linked = dst.join("espeak").join("h.h");
+    assert_eq!(std::fs::read(&linked).unwrap(), b"int a;");
+    let is_symlink = linked.symlink_metadata().unwrap().is_symlink();
+    assert_eq!(is_symlink, cfg!(unix));
+
+    std::fs::remove_dir_all(&dst).unwrap();
+}
+
+#[test]
+fn copying_links_waits_for_a_file_that_comes_later_in_the_archive() {
+    let dst = scratch_path("unpack-copy-link-first-dst");
+    let archive = archive_with_a_link_before_its_file();
+
+    unpack_stripped(&archive, &dst, SymlinkMode::Copy).unwrap();
+
+    let copy = dst.join("espeak").join("h.h");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"int a;");
+    assert!(copy.symlink_metadata().unwrap().is_file());
+
+    std::fs::remove_dir_all(&dst).unwrap();
+}
+
+#[test]
+fn copying_links_refuses_a_link_to_a_missing_file() {
+    let dst = scratch_path("unpack-copy-dangling-dst");
+    let archive = symlink_tar_gz_fixture("espeak-ng-abc/src/h.h", "missing.h");
+
+    let error = unpack_stripped(&archive, &dst, SymlinkMode::Copy).unwrap_err();
+
+    let link = Path::new("src").join("h.h");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "symlink {} does not point to a file in the archive: missing.h",
+            link.display()
+        )
+    );
+
+    std::fs::remove_dir_all(&dst).unwrap();
+}
+
+#[test]
+fn copy_link_target_writes_a_regular_file_in_the_links_place() {
+    let root = scratch_path("copy-link-target");
+    std::fs::create_dir_all(root.join("espeak-ng")).unwrap();
+    std::fs::write(root.join("espeak-ng").join("h.h"), b"int a;").unwrap();
+
+    copy_link_target(
+        &root,
+        Path::new("espeak/h.h"),
+        Path::new("../espeak-ng/h.h"),
+    )
+    .unwrap();
+
+    let copy = root.join("espeak").join("h.h");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"int a;");
+    assert!(copy.symlink_metadata().unwrap().is_file());
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn copy_link_target_refuses_a_directory_and_a_missing_file() {
+    let root = scratch_path("copy-link-target-refused");
+    std::fs::create_dir_all(root.join("dir")).unwrap();
+
+    for target in ["dir", "missing.h"] {
+        let error = copy_link_target(&root, Path::new("link"), Path::new(target)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("symlink link does not point to a file in the archive: {target}")
+        );
+    }
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn extracts_a_symlink_that_stays_inside() {
     let dst = scratch_path("extract-symlink-inside-dst");
@@ -665,9 +771,14 @@ fn extract_tar_gz_refuses_a_symlink_that_leaves_the_destination() {
     let dst = scratch_path("extract-symlink-escape-dst");
     let archive = symlink_tar_gz_fixture("espeak-ng-abc/escape", "../../../../etc/passwd");
 
-    let panicked = catch_unwind(AssertUnwindSafe(|| extract_tar_gz(&archive, &dst))).is_err();
+    let panic = catch_unwind(AssertUnwindSafe(|| extract_tar_gz(&archive, &dst)))
+        .expect_err("an escaping symlink should abort the build");
 
-    assert!(panicked, "an escaping symlink should abort the build");
+    assert_eq!(
+        panic.downcast_ref::<String>().unwrap(),
+        "failed to unpack the espeak-ng archive: \
+         symlink escape points outside the archive: ../../../../etc/passwd"
+    );
     assert!(
         !dst.exists(),
         "a refused archive must not leave the destination behind"

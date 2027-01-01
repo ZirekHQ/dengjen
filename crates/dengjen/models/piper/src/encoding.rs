@@ -59,9 +59,11 @@ pub(crate) fn encode(
         PhonemeType::Openjtalk => encode_openjtalk(map, phonemes, bos, eos),
         // Upstream Piper's pinyin layout has no PAD after BOS and pads whole syllables.
         PhonemeType::Pinyin => encode_padded(&[bos], map, phonemes, tokens, ends_pinyin_group),
-        PhonemeType::Espeak | PhonemeType::Text | PhonemeType::Hebrew | PhonemeType::Kurmanji => {
-            encode_padded(&[bos, pad], map, phonemes, tokens, |_| true)
-        }
+        PhonemeType::Espeak
+        | PhonemeType::Edeng
+        | PhonemeType::Text
+        | PhonemeType::Hebrew
+        | PhonemeType::Kurmanji => encode_padded(&[bos, pad], map, phonemes, tokens, |_| true),
     }
 }
 
@@ -432,6 +434,7 @@ mod tests {
         let map = map_of(&[("a", 4)]);
         for phoneme_type in [
             PhonemeType::Espeak,
+            PhonemeType::Edeng,
             PhonemeType::Text,
             PhonemeType::Hebrew,
             PhonemeType::Kurmanji,

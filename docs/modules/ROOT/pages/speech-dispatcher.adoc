@@ -194,7 +194,8 @@ Orca requests language `C`, so it gets that fallback voice. With several voices 
 Kurmanji one in Orca's voice settings.
 
 The Kurmanji voice needs no eSpeak data. A voice that phonemizes with eSpeak-ng finds `espeak-ng-data`
-next to the module binary, or in the directory named by `DENGJEN_ESPEAKNG_DATA_DIRECTORY`.
+next to the module binary. When `DENGJEN_ESPEAKNG_DATA_DIRECTORY` is set, such a voice reads the data only from
+the directory it names, and fails when that directory has none.
 
 == Settings
 

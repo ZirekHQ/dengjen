@@ -39,7 +39,7 @@ pub(crate) struct PiperPlusConfig {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 #[non_exhaustive]
 pub enum PhonemeType {
     #[default]
@@ -47,8 +47,42 @@ pub enum PhonemeType {
     Text,
     Pinyin,
     Hebrew,
+    /// eDeng's Kurmanji phonemes, whatever `espeak.voice` says.
     Kurmanji,
     Openjtalk,
+    /// eDeng's phonemes for the language that `espeak.voice` names.
+    Edeng,
+}
+
+const PHONEME_TYPES: &[(&str, PhonemeType)] = &[
+    ("espeak", PhonemeType::Espeak),
+    ("text", PhonemeType::Text),
+    ("pinyin", PhonemeType::Pinyin),
+    ("hebrew", PhonemeType::Hebrew),
+    ("edeng", PhonemeType::Edeng),
+    ("kurmanji", PhonemeType::Kurmanji),
+    ("openjtalk", PhonemeType::Openjtalk),
+];
+
+impl PhonemeType {
+    /// The names that a voice config can use in `phoneme_type`.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        PHONEME_TYPES.iter().map(|(name, _)| *name)
+    }
+}
+
+impl TryFrom<String> for PhonemeType {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        PHONEME_TYPES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, phoneme_type)| *phoneme_type)
+            .ok_or_else(|| {
+                format!("the voice needs the phoneme type `{name}`, which Dengjen does not support")
+            })
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -82,7 +116,7 @@ pub struct ModelConfig {
 
 impl ModelConfig {
     /// Phoneme type to dispatch on. `ku` espeak voices resolve to `Kurmanji` when
-    /// [`Self::espeak_backend`] picks eDeng for them.
+    /// [`Self::language_backend`] picks eDeng for them.
     pub(crate) fn effective_phoneme_type(&self) -> PhonemeType {
         match self.phoneme_type.unwrap_or_default() {
             PhonemeType::Espeak if self.routes_to_kurmanji() => PhonemeType::Kurmanji,
@@ -90,23 +124,29 @@ impl ModelConfig {
         }
     }
 
-    /// The backend for an `espeak` voice: `dengjen-phonemizer`'s choice, except that a `ku`
-    /// voice stays on eSpeak NG when it sets `kurmanji_use_espeak` or when this crate's own
-    /// `kurmanji` feature is off, even if feature unification turned on eDeng's Kurmanji pack.
-    pub(crate) fn espeak_backend(&self) -> Backend {
-        let voice = self.espeak.voice.as_str();
-        match backend_for(voice) {
-            Backend::Edeng
-                if voice == "ku" && (self.kurmanji_use_espeak || !cfg!(feature = "kurmanji")) =>
-            {
-                Backend::Espeak
+    /// The backend that reads the language `espeak.voice` names: the one this voice pins, or
+    /// else `dengjen-phonemizer`'s choice.
+    pub(crate) fn language_backend(&self) -> Backend {
+        self.pinned_backend()
+            .unwrap_or_else(|| backend_for(&self.espeak.voice))
+    }
+
+    /// An `edeng` voice pins eDeng. An `espeak` voice for `ku` pins eSpeak NG when it sets
+    /// `kurmanji_use_espeak` or when this crate's own `kurmanji` feature is off, even if feature
+    /// unification turned on eDeng's Kurmanji pack.
+    fn pinned_backend(&self) -> Option<Backend> {
+        let ku_on_espeak = self.kurmanji_use_espeak || !cfg!(feature = "kurmanji");
+        match self.phoneme_type.unwrap_or_default() {
+            PhonemeType::Edeng => Some(Backend::Edeng),
+            PhonemeType::Espeak if self.espeak.voice == "ku" && ku_on_espeak => {
+                Some(Backend::Espeak)
             }
-            other => other,
+            _ => None,
         }
     }
 
     fn routes_to_kurmanji(&self) -> bool {
-        self.espeak.voice == "ku" && self.espeak_backend() == Backend::Edeng
+        self.espeak.voice == "ku" && self.language_backend() == Backend::Edeng
     }
 
     /// Reads the voice config at `path`.

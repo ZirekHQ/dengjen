@@ -22,6 +22,12 @@ fn settings(language: Option<&str>, voice: Option<&str>) -> Settings {
 }
 
 #[test]
+fn the_voice_manager_knows_the_same_phoneme_types_as_piper() {
+    let piper: Vec<&str> = dengjen_tts_piper::PhonemeType::names().collect();
+    assert_eq!(dengjen_voices::PIPER_PHONEME_TYPES, piper);
+}
+
+#[test]
 fn rule229_installed_keys_are_the_sorted_directories_with_a_config_file() {
     let dir = tempfile::tempdir().unwrap();
     assert!(installed_keys(dir.path()).is_empty());

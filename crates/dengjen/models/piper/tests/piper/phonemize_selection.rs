@@ -57,6 +57,32 @@ fn rule216_ku_voices_and_kurmanji_type_use_the_kurmanji_phonemizer() {
     }
 }
 
+#[cfg(feature = "kurmanji")]
+#[test]
+fn edeng_voices_read_the_language_of_their_espeak_voice_through_edeng() {
+    for extra in [
+        json!({"espeak": {"voice": "ku"}, "phoneme_type": "edeng"}),
+        json!({"espeak": {"voice": "ku"}, "phoneme_type": "edeng", "kurmanji_use_espeak": true}),
+        // The routing table does not list `kmr`, so only the voice's own config picks eDeng.
+        json!({"espeak": {"voice": "kmr"}, "phoneme_type": "edeng"}),
+    ] {
+        assert_phonemes(
+            &load(extra),
+            &[
+                ("Silav! Tu çawa yî?", &["sɪlˈav!", "tʊ tʃˈawa jˈi?"]),
+                ("مرحبا", &[]),
+            ],
+        );
+    }
+}
+
+#[test]
+fn an_edeng_voice_never_falls_back_to_espeak() {
+    let model = load(json!({"espeak": {"voice": "en-us"}, "phoneme_type": "edeng"}));
+    let error = phonemize_error(&model, "hello");
+    assert_phonemization_error(&error, "eDeng has no language pack for `en-us`");
+}
+
 #[cfg(feature = "espeak")]
 fn assert_ku_on_espeak(use_espeak: bool) {
     let model = load(json!({"espeak": {"voice": "ku"}, "kurmanji_use_espeak": use_espeak}));

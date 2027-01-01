@@ -15,6 +15,7 @@ pub mod english;
 pub mod fragments;
 pub mod language;
 pub mod log;
+pub mod permissions;
 pub mod prosody;
 pub mod registration;
 pub mod speak;

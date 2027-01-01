@@ -60,6 +60,16 @@ fn require_sha256(voice: &Voice) -> VoiceResult<()> {
     }
 }
 
+fn require_supported_phoneme_type(voice: &Voice) -> VoiceResult<()> {
+    match voice.unsupported_phoneme_type() {
+        Some(phoneme_type) => Err(VoiceError::UnsupportedPhonemeType {
+            key: voice.key.clone(),
+            phoneme_type: phoneme_type.to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
 pub struct VoiceManager<T: Transport> {
     config: Config,
     store: Store,
@@ -200,6 +210,7 @@ impl<T: Transport> VoiceManager<T> {
     ) -> VoiceResult<()> {
         let (voice, packed) = self.voice(validate_key(key)?)?;
         require_sha256(&voice)?;
+        require_supported_phoneme_type(&voice)?;
         self.store.with_lock(key, || {
             let staging = self.stage(&voice, on_progress, cancelled)?;
             let installed = match &packed {

@@ -44,7 +44,7 @@ class DownloadAuthorization(unittest.TestCase):
 
     def test_other_urls_receive_no_token(self):
         for url in (
-            "https://github.com/espeak-ng/espeak-ng/archive/abc.tar.gz",
+            "https://github.com/austek/espeak-ng/archive/abc.tar.gz",
             "https://api.github.com.example.test/repos",
             "https://example.test/api.github.com",
             "http://api.github.com/repos",

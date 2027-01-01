@@ -121,7 +121,7 @@ after it binds its port, and writes its log to stderr. Three environment variabl
 
 |`DENGJEN_ESPEAKNG_DATA_DIRECTORY`
 |the executable's directory
-|Directory that _contains_ the `espeak-ng-data` folder.
+|Directory that _contains_ the `espeak-ng-data` folder. An empty value means the default. When the directory has no usable data, phonemizing with eSpeak-ng fails.
 |===
 
 For example, `$env:DENGJEN_GRPC_SERVER_PORT = 0` before the command above picks a free port. The examples
@@ -139,7 +139,14 @@ ephemeral option below), only one of the two variables, an unreadable or invalid
 certificate stops the server at startup. A server without authentication needs no pair.
 
 With TLS, the server closes a connection that does not finish the TLS handshake within 10 seconds.
-It does not limit an idle connection after the handshake, or a plaintext one.
+
+With or without TLS, the server also closes a connection that sends no accepted request within 30 seconds.
+A request with a missing or wrong token is not accepted, and a ping is not a request. At most 64 connections
+can wait for their first accepted request; a new one above that number closes the oldest. After its first
+accepted request, a connection can stay idle. Without a token, the server accepts requests from every local
+program, so set a token to stop other programs from holding a connection open for more than 30 seconds. A
+local program that opens many connections can still push out a new client that has not sent its first accepted
+request.
 
 A program that starts the server itself can set `DENGJEN_GRPC_TLS_EPHEMERAL=1` in place of the pair.
 The server then creates a self-signed certificate for `localhost` and `127.0.0.1` and keeps the private

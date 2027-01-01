@@ -3,7 +3,8 @@ name: SAPI5 voice
 # Builds the Windows SAPI5 voice DLL for 64- and 32-bit processes; the 64-bit one is staged with ONNX Runtime,
 # the eSpeak-ng data and the Kurmanji voice, and speaks through SAPI's own SpVoice: registration,
 # speech, bookmarks, word events and a purge. The same files are then packed into the Inno Setup
-# installer, which is installed, used and uninstalled silently.
+# installer, which is installed, used and uninstalled silently. The 64-bit job also runs the tests
+# that check which directory eSpeak-ng reads its data from.
 on:
   push:
     branches:
@@ -11,6 +12,7 @@ on:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/text/espeak-rs-sys/**"
       - "crates/text/phonemizer/**"
       - "crates/voices/**"
       - "crates/dengjen/loader/**"
@@ -19,6 +21,7 @@ on:
     paths:
       - "crates/frontends/sapi/**"
       - "crates/text/espeak-phonemizer/**"
+      - "crates/text/espeak-rs-sys/**"
       - "crates/text/phonemizer/**"
       - "crates/voices/**"
       - "crates/dengjen/loader/**"
@@ -94,6 +97,17 @@ jobs:
       - name: Stage the eSpeak-ng data built from source
         shell: bash
         run: bash scripts/stage-espeak-data.sh "$RUNNER_TEMP/stage" --release
+      # `data_directory_non_ascii` runs only on Windows, and most of these tests skip without data.
+      - name: Test where eSpeak-ng reads its data
+        if: matrix.platform.speak
+        # Git Bash finds its own link.exe before MSVC's.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DENGJEN_ESPEAKNG_DATA_DIRECTORY = Join-Path $env:RUNNER_TEMP 'stage'
+          if (-not (Test-Path "$env:DENGJEN_ESPEAKNG_DATA_DIRECTORY/espeak-ng-data/phontab")) { throw 'no staged eSpeak-ng data' }
+          cargo test --locked --no-fail-fast -p dengjen-espeak-phonemizer --test 'data_directory_*'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: ${{ matrix.platform.msvc }}

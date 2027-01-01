@@ -71,6 +71,7 @@ fn voice(entry: &ModelEntry) -> VoiceResult<Voice> {
         language: multilingual(),
         quality: entry.parameters.to_owned(),
         num_speakers: 0,
+        phoneme_type: None,
     })
 }
 

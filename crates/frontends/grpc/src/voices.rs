@@ -218,6 +218,11 @@ pub fn voice_status(error: VoiceError) -> Status {
         VoiceError::OlderCatalogue(_) => Status::failed_precondition(
             "The voice catalogue is older than the one already downloaded",
         ),
+        VoiceError::UnsupportedPhonemeType { key, phoneme_type } => {
+            Status::failed_precondition(format!(
+                "Voice {key} needs the phoneme type `{phoneme_type}`, which Dengjen does not support"
+            ))
+        }
         VoiceError::Network(_) => Status::unavailable("Could not reach the voice server"),
         VoiceError::DigestMismatch(_) | VoiceError::SizeMismatch(_) => {
             Status::data_loss("A downloaded voice file failed verification")
