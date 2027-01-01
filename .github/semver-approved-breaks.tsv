@@ -2,3 +2,4 @@
 # scripts/bump-version.sh removes the entries when the version changes.
 # crate	lint	item	pull request
 # In the release baseline, the C header declared neither the _internal_* symbols nor DengjenFFIError, whose fields and constructors were private. The v5.1.0 library still exported the _internal_* symbols; no binding used them.
+dengjen-tts-grpc	enum_variant_added	variant AuthConfigError:TooShort	#933
