@@ -1,0 +1,63 @@
+= Windows voice
+
+The Dengjen voice for Windows installs once and works in any 64-bit program that uses SAPI5, the speech system built into Windows. It comes with the Kurmanji voice and speaks without the internet.
+
+[WARNING]
+====
+This voice is out for testing. Keep another voice installed, and know how to switch back to it, before you rely on this one.
+
+It has been checked with NVDA and Narrator on Windows 10 and 11. It has not been checked yet with JAWS, on the lock screen or in UAC prompts (https://github.com/ZirekHQ/dengjen/issues/575[#575]).
+====
+
+If you only need a voice for NVDA, the https://github.com/ZirekHQ/dengjen-nvda[NVDA add-on] is the one to use for now.
+
+== Install
+
+You need 64-bit Windows 10 or 11 and an administrator account.
+
+. Open the https://github.com/ZirekHQ/dengjen/releases[releases page] and find the newest release named like `v6.0.1`. Releases named `grpc-release-...` or `java-...` don't have the installer.
+. Download `dengjen-sapi-<version>-x64-setup.exe`.
+. Run it. Windows warns about the file, because it isn't signed yet: see <<smartscreen>>.
+. If Setup asks you to restart Windows, restart and run it again. This can happen when it installs the Microsoft Visual C++ runtime.
+
+[#smartscreen]
+=== "Windows protected your PC"
+
+Before you continue past this message, check that you have the file we published:
+
+. Each release has a `SHA256SUMS-sapi.txt` file next to the installer. Open it.
+. In PowerShell, in the folder with the installer, run this command with your file's name:
++
+[source,powershell]
+----
+(Get-FileHash .\dengjen-sapi-<version>-x64-setup.exe -Algorithm SHA256).Hash
+----
+. Compare the two values. Capital and small letters make no difference.
+
+If they match, select *More info* and then *Run anyway*. If they don't, delete the file and download it again from the releases page.
+
+https://github.com/ZirekHQ/dengjen/issues/574[#574] tracks signing the installer, which will remove this step.
+
+== Choose the voice
+
+Programs list it as *Dengjen Berfin Renas (ku_TR, medium)*.
+
+NVDA:: Press kbd:[NVDA+Ctrl+S] and choose *Microsoft Speech API version 5*. Then press kbd:[NVDA+Ctrl+V] and choose the Dengjen voice.
+Narrator:: In Narrator's settings, use *Add legacy voices*, then choose the Dengjen voice.
+Other programs:: Choose it where the program lists SAPI5 voices.
+
+== What to expect
+
+* Windows has no language code for Kurmanji, so some programs label the voice as Central Kurdish. It speaks Kurmanji.
+* 32-bit programs can't use the voice, because Microsoft no longer publishes the 32-bit library it needs (https://github.com/ZirekHQ/dengjen/issues/573[#573]).
+* If your screen reader says its own messages in English, the voice pronounces a short list of those words as English. It reads other English words with Kurmanji rules.
+
+== Remove
+
+Switch your screen reader to another voice first. Then open *Settings* > *Apps* and uninstall *Dengjen SAPI5 voice*.
+
+== Report a problem
+
+Open an https://github.com/ZirekHQ/dengjen/issues[issue] with your Windows version, the program and its version, and the text that was being read.
+
+The https://github.com/ZirekHQ/dengjen/blob/main/crates/frontends/sapi/README.md[developer guide] covers silent installs, manual registration, diagnostic logs and building the voice.

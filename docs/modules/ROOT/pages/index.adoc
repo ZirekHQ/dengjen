@@ -15,7 +15,10 @@ A cross-platform Rust engine for neural TTS models.
 RHVoice-style formant/statistical synthesis is a different synthesis paradigm from this engine's
 neural-ONNX pipeline and isn't planned.
 
-To start using dengjen-tts, follow xref:start-grpc.adoc[Get started with the gRPC server] or
+To give your screen reader a Dengjen voice, install the xref:windows-voice.adoc[Windows voice] or the
+xref:speech-dispatcher.adoc[Linux voice].
+
+To use dengjen-tts in your own program, follow xref:start-grpc.adoc[Get started with the gRPC server] or
 xref:start-python.adoc[Get started with Python].
 
 [#what-each-model-supports]

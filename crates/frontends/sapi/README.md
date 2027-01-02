@@ -5,6 +5,9 @@ in-process COM server, so Narrator (through "Add legacy voices"), NVDA's SAPI5 d
 any other SAPI5 program can use it, on the logon screen and in UAC prompts too when registered
 machine-wide.
 
+To install and use the voice, read [Windows voice](https://zirekhq.github.io/dengjen/next/windows-voice.html).
+This page has the details for developers.
+
 **Status: spike.** It speaks, aborts within one 40 ms slice of audio, and reports sentence, word
 and bookmark events. dengjen releases from v3.2.0 include a 64-bit installer.
 

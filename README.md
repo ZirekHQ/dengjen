@@ -36,6 +36,8 @@ The Hebrew and pinyin phonemizers are opt-in Cargo features (`hebrew`, `pinyin`)
 The documentation lives at <https://zirekhq.github.io/dengjen/next/index.html>:
 
 - [Overview and crate list](https://zirekhq.github.io/dengjen/next/index.html)
+- [Windows voice](https://zirekhq.github.io/dengjen/next/windows-voice.html), for NVDA, Narrator and other SAPI5 programs
+- [Linux voice](https://zirekhq.github.io/dengjen/next/speech-dispatcher.html), for Orca and other Speech Dispatcher programs
 - [Get started with the gRPC server](https://zirekhq.github.io/dengjen/next/start-grpc.html)
 - [Get started with Python](https://zirekhq.github.io/dengjen/next/start-python.html)
 - [Build from source](https://zirekhq.github.io/dengjen/next/installation.html): the workspace build and the eSpeak-ng data directory
