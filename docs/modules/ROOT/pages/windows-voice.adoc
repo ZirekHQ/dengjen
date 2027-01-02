@@ -1,6 +1,6 @@
 = Windows voice
 
-The Dengjen voice for Windows installs once and works in any 64-bit program that uses SAPI5, the speech system built into Windows. It comes with the Kurmanji voice and speaks without the internet.
+The Dengjen voice for Windows installs once and works in any x64 program that uses SAPI5, the speech system built into Windows. It comes with the Kurmanji voice and speaks without the internet.
 
 [WARNING]
 ====
@@ -13,7 +13,7 @@ If you only need a voice for NVDA, the https://github.com/ZirekHQ/dengjen-nvda[N
 
 == Install
 
-You need 64-bit Windows 10 or 11 and an administrator account.
+You need 64-bit Windows 10 or 11 on a computer with an Intel or AMD processor, and an administrator account. On a computer with an Arm processor, programs made for Arm, such as its Narrator, can't use the voice.
 
 . Open the https://github.com/ZirekHQ/dengjen/releases[releases page] and find the newest release named like `v6.0.1`. Releases named `grpc-release-...` or `java-...` don't have the installer.
 . Download `dengjen-sapi-<version>-x64-setup.exe`.
@@ -42,8 +42,8 @@ https://github.com/ZirekHQ/dengjen/issues/574[#574] tracks signing the installer
 
 Programs list it as *Dengjen Berfin Renas (ku_TR, medium)*.
 
-NVDA:: Press kbd:[NVDA+Ctrl+S] and choose *Microsoft Speech API version 5*. Then press kbd:[NVDA+Ctrl+V] and choose the Dengjen voice.
-Narrator:: In Narrator's settings, use *Add legacy voices*, then choose the Dengjen voice.
+NVDA:: You need NVDA 2026.1 or later, because earlier versions are 32-bit programs. Press kbd:[NVDA+Ctrl+S] and choose *Microsoft Speech API version 5 (64 bit)*, not the one that ends in _(32 bit)_. Then press kbd:[NVDA+Ctrl+V] and choose the Dengjen voice.
+Narrator:: Press kbd:[Windows+Ctrl+N] to open Narrator's settings. Under *Narrator's voice*, choose the Dengjen voice in *Choose a voice*.
 Other programs:: Choose it where the program lists SAPI5 voices.
 
 == What to expect
